@@ -81,6 +81,48 @@ public class KeysTests
         Assert.Equal("A\n\nY\nN\n", output);
     }
 
+    [Fact]
+    public void KeypadEnterAndDigitsClassifyAsTheirMainKeys()
+    {
+        // The keypad reports its own codes (Enter 335, digits 320..329),
+        // and ClassifyKey folds them onto the main keys, so a program that
+        // asks for EnterKey or IsKey(k, "5") takes either. The keypad's
+        // other keys and the punctuation keys stay OtherKey.
+        string output = RunWithKeys(string.Join('\n',
+            "Include \"machines/keys.shoddy\"",
+            "",
+            "Def Name(k As GameKey) As String",
+            "    Select Case k",
+            "        Case EnterKey",
+            "            \"ENTER\"",
+            "        Case CharKey(c)",
+            "            \"CHAR:\" & Chr(c)",
+            "        Case OtherKey(c)",
+            "            \"OTHER\"",
+            "        Case Else",
+            "            \"NAMED\"",
+            "",
+            "Def YN(b As Boolean) As String",
+            "    If b Then",
+            "        \"Y\"",
+            "    Else",
+            "        \"N\"",
+            "",
+            "Def Main()",
+            "    Print(Name(ClassifyKey(335)))",                 // keypad Enter
+            "    Print(Name(ClassifyKey(320)))",                 // keypad 0
+            "    Print(Name(ClassifyKey(325)))",                 // keypad 5
+            "    Print(Name(ClassifyKey(329)))",                 // keypad 9
+            "    Print(Name(ClassifyKey(330)))",                 // keypad .
+            "    Print(Name(ClassifyKey(59)))",                  // ; key
+            "    Print(KeyGlyph(ClassifyKey(327)))",             // keypad 7
+            "    Print(YN(IsKey(ClassifyKey(323), \"3\")))",     // keypad 3 is "3"
+            ""));
+        Assert.Equal(string.Join('\n',
+            "ENTER", "CHAR:0", "CHAR:5", "CHAR:9", "OTHER", "OTHER", "7", "Y",
+            ""), output);
+    }
+
     // ---- helper --------------------------------------------------------
 
     static string RunWithKeys(string src)

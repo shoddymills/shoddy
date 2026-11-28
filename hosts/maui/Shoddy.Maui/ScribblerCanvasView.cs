@@ -165,7 +165,7 @@ public sealed class ScribblerCanvasView : SKCanvasView
 
         box.KeyDown += (_, e) =>
         {
-            int code = MapKey(e.Key);
+            int code = MapKey(e.Key, e.KeyStatus);
             if (code == 0) return;
             Enqueue(new ScribblerEvent
             {
@@ -176,7 +176,7 @@ public sealed class ScribblerCanvasView : SKCanvasView
         };
         box.KeyUp += (_, e) =>
         {
-            int code = MapKey(e.Key);
+            int code = MapKey(e.Key, e.KeyStatus);
             if (code == 0) return;
             Enqueue(new ScribblerEvent
             {
@@ -252,19 +252,31 @@ public sealed class ScribblerCanvasView : SKCanvasView
 
     /// <summary>WinUI's VirtualKey mapped onto Shoddy's own stable
     /// ScribblerKeys codes — the platform enum never crosses the seam.
+    /// The keypad and the punctuation keys go by scancode first, because
+    /// a VirtualKey follows the layout and NumLock and a ScribblerKeys
+    /// code names the physical key, as GLFW's does at the desktop.
     /// Anything unmapped reports 0, exactly as at the desktop.</summary>
-    static int MapKey(Windows.System.VirtualKey k)
+    static int MapKey(Windows.System.VirtualKey k, Windows.UI.Core.CorePhysicalKeyStatus status)
     {
+        int byScan = MapScan(status.ScanCode, status.IsExtendedKey);
+        if (byScan != 0) return byScan;
         int v = (int)k;
         if (v is >= 'A' and <= 'Z') return v;               // letters sit on ASCII
         if (v is >= '0' and <= '9') return v;               // top-row digits too
+        // A synthetic event carries no scancode; its keypad VirtualKeys
+        // still report the keypad.
         if (k >= Windows.System.VirtualKey.NumberPad0
             && k <= Windows.System.VirtualKey.NumberPad9)
-            return '0' + (k - Windows.System.VirtualKey.NumberPad0);
+            return ScribblerKeys.Keypad0 + (k - Windows.System.VirtualKey.NumberPad0);
         if (k >= Windows.System.VirtualKey.F1 && k <= Windows.System.VirtualKey.F12)
             return ScribblerKeys.F1 + (k - Windows.System.VirtualKey.F1);
         return k switch
         {
+            Windows.System.VirtualKey.Decimal => ScribblerKeys.KeypadDecimal,
+            Windows.System.VirtualKey.Add => ScribblerKeys.KeypadAdd,
+            Windows.System.VirtualKey.Subtract => ScribblerKeys.KeypadSubtract,
+            Windows.System.VirtualKey.Multiply => ScribblerKeys.KeypadMultiply,
+            Windows.System.VirtualKey.Divide => ScribblerKeys.KeypadDivide,
             Windows.System.VirtualKey.Enter => ScribblerKeys.Enter,
             Windows.System.VirtualKey.Escape => ScribblerKeys.Escape,
             Windows.System.VirtualKey.Back => ScribblerKeys.Backspace,
@@ -291,6 +303,51 @@ public sealed class ScribblerCanvasView : SKCanvasView
             Windows.System.VirtualKey.RightMenu => ScribblerKeys.RightAlt,
             Windows.System.VirtualKey.LeftWindows => ScribblerKeys.LeftSuper,
             Windows.System.VirtualKey.RightWindows => ScribblerKeys.RightSuper,
+            _ => 0,
+        };
+    }
+
+    /// <summary>The PC set-1 scancodes for the keypad and the punctuation
+    /// keys, the table GLFW keeps. The extended bit is what separates
+    /// keypad Enter and / from the main ones, and keypad 0..9 and . from
+    /// the navigation block, which sends the same codes extended.</summary>
+    static int MapScan(uint scan, bool extended)
+    {
+        if (extended)
+            return scan switch
+            {
+                0x1C => ScribblerKeys.KeypadEnter,
+                0x35 => ScribblerKeys.KeypadDivide,
+                _ => 0,
+            };
+        return scan switch
+        {
+            0x52 => ScribblerKeys.Keypad0,
+            0x4F => ScribblerKeys.Keypad1,
+            0x50 => ScribblerKeys.Keypad2,
+            0x51 => ScribblerKeys.Keypad3,
+            0x4B => ScribblerKeys.Keypad4,
+            0x4C => ScribblerKeys.Keypad5,
+            0x4D => ScribblerKeys.Keypad6,
+            0x47 => ScribblerKeys.Keypad7,
+            0x48 => ScribblerKeys.Keypad8,
+            0x49 => ScribblerKeys.Keypad9,
+            0x53 => ScribblerKeys.KeypadDecimal,
+            0x4E => ScribblerKeys.KeypadAdd,
+            0x4A => ScribblerKeys.KeypadSubtract,
+            0x37 => ScribblerKeys.KeypadMultiply,
+            0x28 => ScribblerKeys.Apostrophe,
+            0x33 => ScribblerKeys.Comma,
+            0x0C => ScribblerKeys.Minus,
+            0x34 => ScribblerKeys.Period,
+            0x35 => ScribblerKeys.Slash,
+            0x27 => ScribblerKeys.Semicolon,
+            0x0D => ScribblerKeys.Equal,
+            0x1A => ScribblerKeys.LeftBracket,
+            0x2B => ScribblerKeys.Backslash,
+            0x1B => ScribblerKeys.RightBracket,
+            0x29 => ScribblerKeys.Grave,
+            0x56 => ScribblerKeys.IsoBackslash,
             _ => 0,
         };
     }

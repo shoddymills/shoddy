@@ -108,8 +108,10 @@ public sealed class ScribblerEvent
 
 /// <summary>Shoddy's own key codes — stable numbers, never renumbered,
 /// never a windowing library's enum leaked through the seam. Letters,
-/// digits and the classic control keys sit on their ASCII codes; named
-/// keys live at 256 and up. Anything unmapped reports 0.</summary>
+/// digits and the classic control keys sit on their ASCII codes, and so
+/// does each punctuation key, on the code of its unshifted US character;
+/// named keys live at 256 and up, the keypad at 320 to 335. A code names
+/// a physical key, never a character. Anything unmapped reports 0.</summary>
 public static class ScribblerKeys
 {
     // Letters are 'A'..'Z' (65..90), digits '0'..'9' (48..57).
@@ -118,6 +120,20 @@ public static class ScribblerKeys
     public const int Enter = 13;
     public const int Escape = 27;
     public const int Space = 32;
+
+    // Punctuation, by position: a UK board's #~ key is Backslash, the key
+    // a US board has in that place.
+    public const int Apostrophe = 39;
+    public const int Comma = 44;
+    public const int Minus = 45;
+    public const int Period = 46;
+    public const int Slash = 47;
+    public const int Semicolon = 59;
+    public const int Equal = 61;
+    public const int LeftBracket = 91;
+    public const int Backslash = 92;
+    public const int RightBracket = 93;
+    public const int Grave = 96;
 
     public const int Insert = 256;
     public const int Delete = 257;
@@ -129,6 +145,8 @@ public static class ScribblerKeys
     public const int Right = 263;
     public const int Up = 264;
     public const int Down = 265;
+    /// <summary>The extra key left of Z on an ISO board (\| on a UK one).</summary>
+    public const int IsoBackslash = 266;
 
     public const int F1 = 281;
     public const int F2 = 282;
@@ -151,6 +169,25 @@ public static class ScribblerKeys
     public const int RightAlt = 306;
     public const int LeftSuper = 307;
     public const int RightSuper = 308;
+
+    // The keypad, distinct from the main-block keys that type the same
+    // characters, and the same whatever the NumLock state.
+    public const int Keypad0 = 320;
+    public const int Keypad1 = 321;
+    public const int Keypad2 = 322;
+    public const int Keypad3 = 323;
+    public const int Keypad4 = 324;
+    public const int Keypad5 = 325;
+    public const int Keypad6 = 326;
+    public const int Keypad7 = 327;
+    public const int Keypad8 = 328;
+    public const int Keypad9 = 329;
+    public const int KeypadDecimal = 330;
+    public const int KeypadAdd = 331;
+    public const int KeypadSubtract = 332;
+    public const int KeypadMultiply = 333;
+    public const int KeypadDivide = 334;
+    public const int KeypadEnter = 335;
 }
 
 public static class ScribblerRegistry

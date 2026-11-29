@@ -6,7 +6,7 @@ Rem bool.shoddy — Shoddy standard library: the binary layer
 Rem
 Rem Number bases, bit patterns, masks and fields, two's complement, the
 Rem codes (Gray, BCD, parity, Hamming), the logic gates the operators do
-Rem not supply, truth tables, and Quine–McCluskey minimisation. Every
+Rem not supply, the common checksums by name, truth tables, and Quine–McCluskey minimisation. Every
 Rem word and type is prefixed Bool.
 Rem
 Rem THERE ARE BIT BUILTINS, AND STILL NO BITWISE OPERATORS. The runtime
@@ -794,6 +794,45 @@ Def BoolFromBcdOr(b As Number, dflt As Number) As Number
             n
         Case Else
             dflt
+
+Rem ======================================================================
+Rem CHECKSUMS
+Rem ======================================================================
+Rem The common CRCs by name, so a caller need not know a CRC's seven
+Rem settings. Each takes a Bytes value and is one call of the builtin
+Rem BytesCrc, which bytes.shoddy documents. The settings are the ones Greg
+Rem Cook's catalogue of parametrised CRC algorithms gives, with the
+Rem polynomial in its plain form and in decimal, since Shoddy has no hex
+Rem literal. Each answer for the nine bytes of the text 123456789 is the
+Rem catalogue's check value.
+Rem
+Rem THE KIND IS CHECKED BY BYTESCRC. Shoddy has no word that asks a
+Rem value's kind, so a value that is not Bytes is refused under
+Rem BytesCrc's name and not under the Bool word's.
+Rem
+Rem THREE 16-BIT CRCS ARE CALLED CCITT. BoolCrc16Ccitt is the one the
+Rem catalogue calls CRC-16/IBM-3740, also known as CCITT-FALSE: it starts
+Rem at hex FFFF and answers 10673 (hex 29B1). The other two start at 0.
+Rem KERMIT reflects, and is BytesCrc(b, 16, 4129, 0, True, True, 0).
+Rem XMODEM does not, and is BytesCrc(b, 16, 4129, 0, False, False, 0).
+
+Rem CRC-8/SMBUS, the plain CRC-8. 244 (hex F4) for 123456789.
+Def BoolCrc8(b As Bytes) As Number
+    BytesCrc(b, 8, 7, 0, False, False, 0)
+
+Rem CRC-16/MODBUS. 19255 (hex 4B37) for 123456789. A Modbus frame sends
+Rem it low byte first, so read the last two bytes as "u16le" to compare.
+Def BoolCrc16Modbus(b As Bytes) As Number
+    BytesCrc(b, 16, 32773, 65535, True, True, 0)
+
+Rem CRC-16/IBM-3740, also CCITT-FALSE. 10673 (hex 29B1) for 123456789.
+Def BoolCrc16Ccitt(b As Bytes) As Number
+    BytesCrc(b, 16, 4129, 65535, False, False, 0)
+
+Rem CRC-32/ISO-HDLC, the CRC of zip and PNG. 3421780262 (hex CBF43926)
+Rem for 123456789, and 0 for no bytes at all.
+Def BoolCrc32(b As Bytes) As Number
+    BytesCrc(b, 32, 79764919, 4294967295, True, True, 4294967295)
 
 Rem ======================================================================
 Rem LOGIC GATES

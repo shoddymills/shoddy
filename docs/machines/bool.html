@@ -35,8 +35,8 @@ only. The runtime has four bit builtins: <code>BitAnd</code>,
 <code>BitCount</code>. <a href="#builtins">The bit builtins</a> below
 documents them. <code>bool</code> supplies the rest as ordinary words: number bases,
 bit patterns, masks and fields, two's complement (the standard binary form
-for negative numbers), the codes (Gray, BCD, parity, Hamming), the logic
-gates the operators do not give you, truth tables (every input combination
+for negative numbers), the codes (Gray, BCD, parity, Hamming), the common
+checksums by name, the logic gates the operators do not give you, truth tables (every input combination
 and its output), and Quine&ndash;McCluskey minimisation. Every word and type
 is prefixed <code>Bool</code>. Pure throughout: no word here touches
 anything outside its own answer.</p>
@@ -311,6 +311,51 @@ Booleans, and all take Numbers.</p>
 <tr><td>BoolBcd(n)</td><td>Decimal to packed BCD, one nibble (four bits) per digit. Packed BCD holds 13 nibbles in 53 bits, so <code>10 ^ 13</code> and above aborts.</td></tr>
 <tr><td>BoolFromBcd(b)</td><td><strong><code>Result</code></strong>: an encoding read from outside, so a nibble above 9 is a fact about the input, with <code>At</code> the 1-based nibble position from the low end.</td></tr>
 <tr><td>BoolFromBcdOr(b, dflt)</td><td>The one-liner over it.</td></tr>
+</table>
+
+<h3 id="checksums">Checksums</h3>
+<p>A <strong>checksum</strong> is a small number worked out from a message
+and sent with it, so that the receiver can tell whether the message was
+damaged. A <strong>CRC</strong> is the most common kind, and each CRC has
+seven settings. These four words name the common CRCs, so you need not know
+the settings. Each takes a Bytes value and is one call of the builtin
+<code>BytesCrc</code>, which the <a href="bytes.html">bytes page</a>
+documents. A value that is not Bytes stops the program under
+<code>BytesCrc</code>'s name, because Shoddy has no word that asks a value's
+kind.</p>
+<table>
+<tr><th>Word</th><th>The CRC</th><th>For the bytes of <code>123456789</code></th></tr>
+<tr><td>BoolCrc8(b)</td><td>CRC-8/SMBUS, the plain CRC-8.</td><td>244, hex F4</td></tr>
+<tr><td>BoolCrc16Modbus(b)</td><td>CRC-16/MODBUS. A Modbus frame sends it low byte first.</td><td>19255, hex 4B37</td></tr>
+<tr><td>BoolCrc16Ccitt(b)</td><td>CRC-16/IBM-3740, also known as CCITT-FALSE.</td><td>10673, hex 29B1</td></tr>
+<tr><td>BoolCrc32(b)</td><td>CRC-32/ISO-HDLC, the CRC of zip and PNG.</td><td>3421780262, hex CBF43926</td></tr>
+</table>
+<p>The names are those of Greg Cook's catalogue of parametrised CRC
+algorithms, a public list of every published CRC and its settings. The
+answer for the nine bytes of the text <code>123456789</code> is the check
+value the catalogue gives, so you can test a CRC against it.</p>
+<pre id="bool-crc-example"><code>Include "bool.shoddy"
+
+Def Main()
+    Let b = BytesOfText("123456789")
+    Print(BoolCrc32(b))
+    Print(BoolHex(BoolCrc16Modbus(b)))
+    Print(BoolCrc16Ccitt(b))
+    Print(BoolCrc8(b))</code></pre>
+<p>You should see:</p>
+<pre id="bool-crc-example-out"><code>3421780262
+4B37
+10673
+244</code></pre>
+<p class="note"><strong>Three 16-bit CRCs are called CCITT.</strong>
+<code>BoolCrc16Ccitt</code> is the one the catalogue calls CRC-16/IBM-3740,
+also known as CCITT-FALSE. It starts at hex FFFF. Data sheets use the name
+for two others as well, and both start at 0. For those, call
+<code>BytesCrc</code> with their settings:</p>
+<table>
+<tr><th>The CRC</th><th>The call</th><th>For <code>123456789</code></th></tr>
+<tr><td>CRC-16/KERMIT</td><td><code>BytesCrc(b, 16, 4129, 0, True, True, 0)</code></td><td>8585</td></tr>
+<tr><td>CRC-16/XMODEM</td><td><code>BytesCrc(b, 16, 4129, 0, False, False, 0)</code></td><td>12739</td></tr>
 </table>
 
 <h3>Logic gates</h3>

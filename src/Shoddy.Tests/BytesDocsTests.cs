@@ -36,7 +36,16 @@ public class BytesDocsTests
         "ReadBytes", "TryReadBytes", "WriteBytes", "TryWriteBytes", "AppendBytes",
         "BytesLookup", "BytesSpread", "BytesPick", "BytesTurn",
         "BytesAnd", "BytesOr", "BytesXor",
+        "BytesNum", "BytesPutNum", "BytesNums", "BytesOfNums",
+        "BytesFind", "BytesStarts", "BytesSplit",
+        "BytesHex", "BytesFromHex", "BytesBase64", "BytesFromBase64", "BytesDump",
+        "BytesOfUtf8", "BytesAsUtf8",
+        "BytesSum", "BytesXorAll", "BytesCrc",
     };
+
+    /// <summary>Bool's four checksum words of slice 3. They are Defs, so
+    /// they are listed where Bool's words are, and not with the builtins.</summary>
+    static readonly string[] CrcWords = { "BoolCrc8", "BoolCrc16Modbus", "BoolCrc16Ccitt", "BoolCrc32" };
 
     /// <summary>The four bit builtins of slice 2. They work on numbers, so
     /// bool.shoddy and its page document them, not the bytes page.</summary>
@@ -79,6 +88,40 @@ public class BytesDocsTests
         string text = Doc(file.Split('/'));
         foreach (string word in BitWords)
             Assert.True(Regex.IsMatch(text, $@"\b{word}\b"), $"{file} does not list {word}");
+    }
+
+    [Theory]
+    [InlineData("docs/spec.html")]
+    [InlineData("docs/quickref.html")]
+    [InlineData("docs/machines/bool.html")]
+    [InlineData("machines/bool.shoddy")]
+    public void S3_7_EachBoolCrcWordIsListedWhereBoolsWordsAreListed(string file)
+    {
+        string text = Doc(file.Split('/'));
+        foreach (string word in CrcWords)
+            Assert.True(Regex.IsMatch(text, $@"\b{word}\b"), $"{file} does not list {word}");
+    }
+
+    [Fact]
+    public void S3_7_TheBoolPageListsTheFourWordsWithAWorkedExampleAndNamesTheThreeCcittCrcs()
+    {
+        string page = Doc("docs", "machines", "bool.html");
+        string section = Between(page, "<h3 id=\"checksums\">", "<h3>");
+        foreach (string word in CrcWords)
+            Assert.Contains("<td>" + word + "(b)</td>", section);
+        Assert.Contains("CRC-16/IBM-3740", section);
+        Assert.Contains("CCITT-FALSE", section);
+        Assert.Matches(@"KERMIT</td><td><code>BytesCrc\(b, 16, 4129, 0, True, True, 0\)</code></td><td>8585", section);
+        Assert.Matches(@"XMODEM</td><td><code>BytesCrc\(b, 16, 4129, 0, False, False, 0\)</code></td><td>12739", section);
+
+        // The worked example includes bool.shoddy, so the Include is
+        // pointed at the repo's own copy before it runs.
+        string program = Code(Between(section, "<pre id=\"bool-crc-example\"><code>", "</code></pre>"))
+            .Replace("Include \"bool.shoddy\"", $"Include \"{BytesPrograms.Esc(Path.Combine(Root, "machines", "bool.shoddy"))}\"");
+        string expected = Code(Between(section, "<pre id=\"bool-crc-example-out\"><code>", "</code></pre>"));
+        var (exit, output, err) = Run(program);
+        Assert.True(exit == 0, err);
+        Assert.Equal(expected + "\n", output);
     }
 
     [Fact]
@@ -148,6 +191,17 @@ public class BytesDocsTests
     }
 
     [Fact]
+    public void S1_7_TheMessageExampleOnTheBytesPagePrintsWhatThePageSays()
+    {
+        string page = Doc("docs", "machines", "bytes.html");
+        string program = Code(Between(page, "<pre id=\"bytes-message-example\"><code>", "</code></pre>"));
+        string expected = Code(Between(page, "<pre id=\"bytes-message-example-out\"><code>", "</code></pre>"));
+        var (exit, output, err) = Run(program);
+        Assert.True(exit == 0, err);
+        Assert.Equal(expected + "\n", output);
+    }
+
+    [Fact]
     public void S1_7_TheBitWordsExampleOnTheErrorsPageDoesWhatItsLabelSays()
     {
         string block = Between(Doc("docs", "errors.html"), "<div class=\"err\" id=\"rt-bits\">", "<h3 id=\"rt-seq\">");
@@ -183,7 +237,7 @@ public class BytesDocsTests
             "<div class=\"bad\"><b>Broken</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
         var mended = Regex.Matches(section,
             "<div class=\"good\"><b>Fixed</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
-        Assert.Equal(8, broken.Count);
+        Assert.Equal(17, broken.Count);
         Assert.Equal(broken.Count, mended.Count);
 
         string[] stops =
@@ -196,6 +250,15 @@ public class BytesDocsTests
             "BYTESLOOKUP: the table is 255 bytes, and it must be 256",
             "BYTESTURN: distance 1.5 is not a whole number",
             "BYTESAND: a value of 2 bytes and a value of 1 bytes are not the same length",
+            "BYTESNUM: kind 'u16' is not one of u8, i8, u16le",
+            "BYTESPUTNUM: value 70000 is outside 0 to 65535, the range of u16le",
+            "BYTESNUM: the f32le at position 1 is infinite or not a number",
+            "BYTESNUMS: a value of 3 bytes is not a whole number of u16le, which are 2 bytes each",
+            "BYTESFIND: start 0 is outside 1 to 4",
+            "BYTESDUMP: a value of 2000000 bytes is longer than the limit of 1048576",
+            "BYTESOFUTF8: character 1 has code 55357, which is half of a pair",
+            "BYTESCRC: poly 79764919 is outside 0 to 65535",
+            "BYTESLEN expects BYTES, got ",
         };
         for (int k = 0; k < broken.Count; k++)
         {
@@ -214,6 +277,15 @@ public class BytesDocsTests
             "Bytes(2)\n",
             "Array(3, 1, 2)\n",
             "Array(15, 15)\n",
+            "4660\n",
+            "Array(112, 17, 1, 0)\n",
+            "2139095040\n",
+            "Array(1)\n",
+            "3\n",
+            "153\n",
+            "Array(240, 159, 152, 128)\n",
+            "19255\n",
+            "BYTESFROMHEX: CHARACTER 2 IS NOT A HEX DIGIT\n2 BYTES\n",
         };
         for (int k = 0; k < mended.Count; k++)
         {
@@ -249,6 +321,19 @@ public class BytesDocsTests
             ("BYTESTURN: distance {k} is not a whole number", "Print(BytesTurn(BytesNew(2, 0), 0.5))", "BYTESTURN: distance 0.5 is not a whole number"),
             ("{WORD}: a value of {a} bytes and a value of {b} bytes are not the same length", "Print(BytesXor(BytesNew(2, 0), BytesNew(3, 0)))", "BYTESXOR: a value of 2 bytes and a value of 3 bytes are not the same length"),
             ("{WORD}: position {k} is outside a value of {n} bytes", "Print(BytesPick(BytesNew(2, 0), ToArray({ 3 })))", "BYTESPICK: position 3 is outside a value of 2 bytes"),
+            ("{WORD}: kind '{name}' is not one of u8, i8, u16le, u16be, i16le, i16be, u32le, u32be, i32le, i32be, f32le, f32be, f64le, f64be", "Print(BytesNums(BytesNew(2, 0), \"x\"))", "BYTESNUMS: kind 'x' is not one of u8, i8, u16le, u16be, i16le, i16be, u32le, u32be, i32le, i32be, f32le, f32be, f64le, f64be"),
+            ("{WORD}: value {v} is outside {lo} to {hi}, the range of {kind}", "Print(BytesOfNums({ 0 - 129 }, \"i8\"))", "BYTESOFNUMS: value -129 is outside -128 to 127, the range of i8"),
+            ("{WORD}: value {v} is outside the range of {kind}", "Print(BytesPutNum(BytesNew(4, 0), 1, \"f32be\", 1e39))", "BYTESPUTNUM: value 1e+39 is outside the range of f32be"),
+            ("{WORD}: value {v} is not a finite number", "Print(BytesOfNums({ Exp(1000) }, \"f64le\"))", "BYTESOFNUMS: value inf is not a finite number"),
+            ("{WORD}: the {kind} at position {k} is infinite or not a number", "Print(BytesNums(BytesOf({ 0, 0, 192, 127 }), \"f32le\"))", "BYTESNUMS: the f32le at position 1 is infinite or not a number"),
+            ("BYTESNUMS: a value of {n} bytes is not a whole number of {kind}, which are {size} bytes each", "Print(BytesNums(BytesNew(7, 0), \"f64le\"))", "BYTESNUMS: a value of 7 bytes is not a whole number of f64le, which are 8 bytes each"),
+            ("{WORD}: the bytes to look for are empty", "Print(BytesSplit(BytesNew(2, 0), BytesNew(0, 0)))", "BYTESSPLIT: the bytes to look for are empty"),
+            ("BYTESFIND: start {s} is outside 1 to {n}", "Print(BytesFind(BytesNew(2, 0), BytesNew(1, 0), 4))", "BYTESFIND: start 4 is outside 1 to 3"),
+            ("BYTESDUMP: a value of {n} bytes is longer than the limit of 1048576", "Print(BytesDump(BytesNew(1048577, 0)))", "BYTESDUMP: a value of 1048577 bytes is longer than the limit of 1048576"),
+            ("BYTESOFUTF8: character {k} has code {c}, which is half of a pair", "Print(BytesOfUtf8(FromCodes({ 65, 56320 })))", "BYTESOFUTF8: character 2 has code 56320, which is half of a pair"),
+            ("BYTESCRC: width {w} is not 8, 16 or 32", "Print(BytesCrc(BytesNew(1, 0), 24, 1, 0, False, False, 0))", "BYTESCRC: width 24 is not 8, 16 or 32"),
+            ("BYTESCRC: {setting} {v} is not a whole number", "Print(BytesCrc(BytesNew(1, 0), 8, 7, 0.5, False, False, 0))", "BYTESCRC: init 0.5 is not a whole number"),
+            ("BYTESCRC: {setting} {v} is outside 0 to {max}", "Print(BytesCrc(BytesNew(1, 0), 8, 7, 0, False, False, 256))", "BYTESCRC: xorOut 256 is outside 0 to 255"),
         };
         foreach ((string shown, string program, string given) in cases)
         {
@@ -257,6 +342,34 @@ public class BytesDocsTests
             Assert.Equal(1, exit);
             Assert.Contains(given, err);
         }
+    }
+
+    [Fact]
+    public void S1_7_EveryErrTheTextWordsGiveIsInTheBytesSection()
+    {
+        // These do not stop a program, so the errors gate does not look
+        // for them. Each is the why of an Err, and each is shown on the
+        // page as the program sees it.
+        string section = Between(Doc("docs", "errors.html"), "<h3 id=\"rt-bytes\">", "<h3 id=\"rt-io\">");
+        (string Shown, Value Given)[] cases =
+        {
+            ("BYTESFROMHEX: CHARACTER {k} IS NOT A HEX DIGIT", Engine.BytesFromHexText("0x", Blob.MaxLength)),
+            ("BYTESFROMHEX: AN ODD NUMBER OF HEX DIGITS, THE LAST AT {k}", Engine.BytesFromHexText("0", Blob.MaxLength)),
+            ("BYTESFROMBASE64: CHARACTER {k} IS NOT IN THE BASE64 ALPHABET", Engine.BytesFromBase64Text("!", Blob.MaxLength)),
+            ("BYTESFROMBASE64: THE TEXT IS NOT A WHOLE NUMBER OF GROUPS OF FOUR", Engine.BytesFromBase64Text("A", Blob.MaxLength)),
+            ("BYTESFROMBASE64: THE PADDING IN THE GROUP AT {k} IS IN THE WRONG PLACE", Engine.BytesFromBase64Text("A===", Blob.MaxLength)),
+            ("BYTESFROMBASE64: CHARACTER {k} HOLDS SPARE BITS THAT ARE NOT ZERO", Engine.BytesFromBase64Text("AB==", Blob.MaxLength)),
+            ("{WORD}: THE RESULT WOULD BE {n} BYTES, AND THE LIMIT IS 268435456", Engine.BytesFromHexText("00", 0)),
+        };
+        foreach ((string shown, Value given) in cases)
+        {
+            Assert.Contains("<code>" + shown + "</code>", section);
+            string why = given.Elems![0].Str!;
+            string pattern = "^" + Regex.Escape(shown).Replace(@"\{k}", @"\d+").Replace(@"\{n}", @"\d+")
+                .Replace(@"\{WORD}", "BYTESFROMHEX").Replace("268435456", @"\d+") + "$";
+            Assert.Matches(pattern, why);
+        }
+        Assert.Contains("<code>BYTESASUTF8: THE BYTES FROM POSITION {k} ARE NOT GOOD UTF-8</code>", section);
     }
 
     // ---- helpers ------------------------------------------------------------

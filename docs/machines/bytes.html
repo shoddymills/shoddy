@@ -29,7 +29,8 @@
 <p>A <strong>byte</strong> is a whole number from 0 to 255. Files, networks
 and devices all store and send their data as bytes. A <strong>Bytes
 value</strong> is a row of bytes held as one value, with words to make it,
-read it, change it, cut it, join it and file it.</p>
+read it, change it, cut it, join it and file it. Other words read numbers
+out of it, find bytes in it, show it as text and work out a checksum.</p>
 <p><strong>This machine declares no words of its own.</strong> A machine is
 a library file, and this one is documentation only. Every word on this page
 is a <strong>builtin</strong>: a word the runtime carries out itself. So you
@@ -224,6 +225,140 @@ Def Main()
 Array(60, 129)
 Array(1, 12)</code></pre>
 
+<h3>Numbers by kind</h3>
+<p>A file format or a network message stores a number in a fixed number of
+bytes. A <strong>kind</strong> is a short name that says how: how many
+bytes, whether the number can be negative, and which end comes first. There
+are fourteen kinds.</p>
+<table>
+<tr><th>Kind</th><th>Bytes</th><th>What it holds</th></tr>
+<tr><td><code>"u8"</code>, <code>"i8"</code></td><td>1</td><td>A whole number from 0 to 255, or from -128 to 127.</td></tr>
+<tr><td><code>"u16le"</code>, <code>"u16be"</code>, <code>"i16le"</code>, <code>"i16be"</code></td><td>2</td><td>A whole number from 0 to 65535, or from -32768 to 32767.</td></tr>
+<tr><td><code>"u32le"</code>, <code>"u32be"</code>, <code>"i32le"</code>, <code>"i32be"</code></td><td>4</td><td>A whole number from 0 to 4294967295, or from -2147483648 to 2147483647.</td></tr>
+<tr><td><code>"f32le"</code>, <code>"f32be"</code></td><td>4</td><td>A number with a fraction, held to about 7 digits.</td></tr>
+<tr><td><code>"f64le"</code>, <code>"f64be"</code></td><td>8</td><td>A number with a fraction, held as a Number is.</td></tr>
+</table>
+<p>In a name, <code>u</code> means the number cannot be negative, <code>i</code>
+that it can, and <code>f</code> that it may have a fraction. The ending
+<code>le</code> means the small end comes first, and <code>be</code> means
+the big end comes first. A data sheet says which. A name is matched in any
+case, so <code>"U16LE"</code> is <code>"u16le"</code>.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesNum(b, k, kind)</td><td>The number of that kind held in the
+bytes from position <code>k</code>. <code>BytesNum(BytesOf({ 52, 18 }), 1,
+"u16le")</code> is 4660.</td></tr>
+<tr><td>BytesPutNum(b, k, kind, x)</td><td>A value like <code>b</code> with
+<code>x</code> written as that kind from position <code>k</code>. A number
+the kind cannot hold stops the program.</td></tr>
+<tr><td>BytesNums(b, kind)</td><td>Every number <code>b</code> holds, one
+after another, as an array. The length must be a whole number of
+them.</td></tr>
+<tr><td>BytesOfNums(xs, kind)</td><td>The numbers of a list or an array,
+written one after another as that kind.</td></tr>
+</table>
+
+<h3>Finding and splitting</h3>
+<p>Bytes from a network often arrive in pieces. These words find where one
+message ends, so that you can cut the stream into messages.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesFind(b, part, from)</td><td>The position of the first place at or
+after <code>from</code> where <code>part</code> appears, or 0 when it does
+not. <code>from</code> is a whole number from 1 to the length plus
+1.</td></tr>
+<tr><td>BytesStarts(b, part)</td><td>True when <code>b</code> begins with
+<code>part</code>.</td></tr>
+<tr><td>BytesSplit(b, sep)</td><td>The pieces of <code>b</code> between each
+<code>sep</code>, as a list. The last piece is what follows the last
+<code>sep</code>, so it holds a message that has not finished
+arriving.</td></tr>
+</table>
+<p>An empty <code>part</code> or <code>sep</code> stops the program.</p>
+
+<h3>Text forms</h3>
+<p>These show bytes as text, so that you can log them, test with them and
+put them in a text message. <strong>Hex</strong> writes each byte as two
+digits from 0 to 9 and A to F. <strong>Base64</strong> writes every three
+bytes as four letters, digits or signs. <strong>UTF-8</strong> is the form
+most files and networks use for text in any language.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesHex(b)</td><td>Two upper-case hex digits for each byte, with no
+spaces. The bytes 0, 255, 16 are <code>00FF10</code>.</td></tr>
+<tr><td>BytesFromHex(s)</td><td><code>Ok(bytes)</code> from hex digits in
+either case. Spaces, tabs and line ends are skipped.</td></tr>
+<tr><td>BytesBase64(b)</td><td>The bytes as Base64, in the standard alphabet
+with <code>=</code> to pad the last group. The bytes of <code>Man</code> are
+<code>TWFu</code>.</td></tr>
+<tr><td>BytesFromBase64(s)</td><td><code>Ok(bytes)</code> from Base64 text.
+It skips nothing, so the text must be in exactly that form.</td></tr>
+<tr><td>BytesDump(b)</td><td>The bytes laid out to read, one row for each
+sixteen: the position of the row's first byte, the bytes in hex, and the
+same bytes as characters, with a dot for a byte that is not a printable
+character. A value longer than 1,048,576 stops the program.</td></tr>
+<tr><td>BytesOfUtf8(s)</td><td>Any text as UTF-8 bytes. A plain ASCII
+character is one byte, and others are two to four.</td></tr>
+<tr><td>BytesAsUtf8(b)</td><td><code>Ok(text)</code> from UTF-8
+bytes.</td></tr>
+</table>
+<p><strong>Text from outside gives an <code>Err</code>.</strong>
+<code>BytesFromHex</code>, <code>BytesFromBase64</code> and
+<code>BytesAsUtf8</code> read text or bytes that your program did not make,
+so a fault in them is a fact about the input. Each gives a
+<code>Result</code>: <code>Ok</code> with the answer, or <code>Err(why,
+at)</code>, where <code>at</code> is the position of the fault, counted
+from 1. A hex position counts the skipped spaces too.</p>
+<p><strong>Which text word to use.</strong> <code>ReadFile</code> gives a
+string that carries one byte in each character, so it goes through
+<code>BytesOfText</code>. Text you typed in a program, such as a string in
+quotes, goes through <code>BytesOfUtf8</code>. To read a UTF-8 file as text,
+use <code>BytesAsUtf8(ReadBytes(path))</code>.</p>
+
+<h3>Checksums</h3>
+<p>A <strong>checksum</strong> is a small number worked out from a message
+and sent with it, so that the receiver can tell whether the message was
+damaged. A <strong>CRC</strong> is the most common kind.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesSum(b)</td><td>The sum of the bytes, modulo 256.</td></tr>
+<tr><td>BytesXorAll(b)</td><td>Every byte XORed together.</td></tr>
+<tr><td>BytesCrc(b, width, poly, init, reflectIn, reflectOut, xorOut)</td><td>Any
+CRC of 8, 16 or 32 bits, from the seven settings a catalogue of CRCs
+publishes. <code>poly</code> is the polynomial in its plain form, not
+reflected. The CRC of zip and PNG is <code>BytesCrc(b, 32, 79764919,
+4294967295, True, True, 4294967295)</code>.</td></tr>
+</table>
+<p>The <a href="bool.html#checksums">bool page</a> names the common CRCs,
+so you need not know their settings.</p>
+<p>This program takes apart a reply from a Modbus device, held as the hex a
+log shows. It reads the value in the reply, checks its CRC, cuts a stream
+into lines and dumps three bytes:</p>
+<pre id="bytes-message-example"><code>Def Frame(r As Result) As Bytes
+    Select Case r
+        Case Ok(b)
+            b
+        Case Else
+            BytesNew(0, 0)
+
+Def Main()
+    Let reply = Frame(BytesFromHex("01 03 02 12 34 B5 33"))
+    Print(BytesNum(reply, 4, "u16be"))
+    Let crc = BytesCrc(BytesPart(reply, 1, 5), 16, 32773, 65535, True, True, 0)
+    Print(crc = BytesNum(reply, 6, "u16le"))
+    Print(BytesHex(BytesPart(reply, 4, 2)))
+    Let stream = BytesOfText("GET /" &amp; FromCodes({ 13, 10 }) &amp; "Ho")
+    Print(Map(BytesSplit(stream, BytesOf({ 13, 10 })), BytesText))
+    Print(BytesDump(BytesOfText("Hi!")))</code></pre>
+<p>You should see:</p>
+<pre id="bytes-message-example-out"><code>4660
+True
+1234
+[ "GET /" "Ho" ]
+        1  48 69 21                                         Hi!</code></pre>
+<p>Notice the CRC. Modbus sends it low byte first, so the last two bytes
+are read as <code>"u16le"</code> to compare.</p>
+
 <h3>Files</h3>
 <p>A mill is a complete Shoddy program, and its manifest lists the
 capabilities it needs. These five words need the <code>file</code>
@@ -286,7 +421,8 @@ value.</td><td></td></tr>
 <p><strong>The limit.</strong> No word makes a Bytes value longer than
 268,435,456 bytes. A word that would stops the program before it asks for
 the memory. <code>TryReadBytes</code> gives an <code>Err</code> that says
-TOO LONG.</p>
+TOO LONG. <code>BytesFromHex</code> and <code>BytesFromBase64</code> give an
+<code>Err</code> too.</p>
 <p><strong>A constant in a machine.</strong> A top-level <code>Let</code> in
 a machine may make a Bytes value with <code>BytesOf</code> or
 <code>BytesNew</code>. The value is then built once, and not again on every

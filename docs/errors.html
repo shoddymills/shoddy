@@ -1583,6 +1583,127 @@ from 1 like every other position in the language. Note what is
 </div>
 </div>
 
+<h3 id="rt-bytes">Bytes</h3>
+
+<p>A Bytes value is a row of bytes, and a byte is a whole number from 0 to
+255. The <a href="machines/bytes.html">bytes page</a> lists the words. Each
+message below starts with the name of the word that stopped, written here as
+<code>{WORD}</code>, and gives the number at fault. No Bytes word cuts a
+number down to make it fit.</p>
+
+<div class="err">
+<p class="emsg"><code>{WORD} expects BYTES, got {KIND}</code></p>
+<p>A Bytes word was handed a value of another kind, such as a string or an
+array. A Bytes value is a kind of its own. It is not the string that
+<code>ReadFile</code> gives, and it is not an array of numbers. Turn the
+value into Bytes first: <code>BytesOfText</code> for a string that carries
+one byte in each character, <code>BytesOf</code> for a list or an array of
+numbers.</p>
+<p>The mistake also happens the other way round. If you hand a Bytes value to
+a string word or a list word, that word stops with its usual message, such as
+<code>LEN expects a STRING, got BYTES</code>. Use <code>BytesText</code> or
+<code>BytesArray</code> first.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesLen("HELLO"))      ' a string is not Bytes</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BytesLen(BytesOfText("HELLO")))   ' 5
+    Print(Len(BytesText(BytesNew(3, 65))))  ' 3</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: value {v} is outside 0 to 255</code>
+<code>{WORD}: value {v} is not a whole number</code>
+<code>BYTESOFTEXT: character {k} has code {c}, which is above 255</code></p>
+<p>A number that is not a byte. <code>BytesNew</code>, <code>BytesOf</code>,
+<code>BytesSet</code> and <code>BytesFill</code> take only whole numbers from
+0 to 255. If a number may be larger, decide what you mean before you store
+it. <code>n Mod 256</code> keeps the low byte, and that is your choice to
+make, not the word's.</p>
+<p><code>BytesOfText</code> stops on a character whose code is above 255,
+and names its position in the string. A string read with
+<code>ReadFile</code> never holds one. A string literal with an accented or
+non-Latin letter can.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesOf({ 72, 300 }))   ' 300 is not a byte</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BytesOf({ 72, 300 Mod 256 }))   ' Bytes(2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: position {k} is outside a value of {n} bytes</code>
+<code>{WORD}: position {k} is not a whole number</code>
+<code>{WORD}: {n} bytes from position {s} run past the end of a value of {len} bytes</code>
+<code>{WORD}: start {s} is below 1</code>
+<code>{WORD}: start {s} is not a whole number</code>
+<code>{WORD}: length {n} is below 0</code>
+<code>{WORD}: length {n} is not a whole number</code></p>
+<p>The program read or changed a byte that is not there. Positions count
+from 1, so the last byte of a value is at <code>BytesLen(b)</code>. The
+message gives the length of the value, so an off-by-one shows. The usual
+cause is a memory address or an offset from a data sheet, which counts from
+0. Add 1 to it.</p>
+<p><code>BytesFill</code>, <code>BytesPut</code> and <code>BytesPart</code>
+work on a run of bytes: a start and a length. The run must end at or before
+the end of the value. A run of length 0 may start anywhere from 1 to the
+length plus 1.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let memory = BytesNew(4, 7)
+    Print(ByteAt(memory, 0))      ' address 0 is position 1</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let memory = BytesNew(4, 7)
+    Print(ByteAt(memory, 0 + 1))          ' 7
+    Print(BytesPart(memory, 3, 2))        ' Bytes(2), the last two bytes</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>BYTESNEW: length {n} is outside 0 to 268435456</code>
+<code>{WORD}: the result would be {n} bytes, and the limit is 268435456</code>
+<code>READBYTES: '{path}' is {n} bytes, and the limit is 268435456</code></p>
+<p>No Bytes value is longer than 268,435,456 bytes. A word that would make a
+longer one stops before it asks for the memory. A negative length gives the
+first message too. If a file may be too long, ask with
+<code>TryReadBytes</code>. It answers an <code>Err</code> that ends
+<code>TOO LONG</code> in place of stopping.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesNew(0 - 1, 0))     ' a length cannot be negative</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BytesNew(Max(0, 0 - 1), 0))     ' Bytes(0)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>READBYTES: cannot open '{path}'</code>
+<code>WRITEBYTES: cannot open '{path}'</code>
+<code>APPENDBYTES: cannot open '{path}'</code></p>
+<p>The path is wrong, is a folder, or may not be read or written. These
+three words stop, as <code>ReadFile</code>, <code>WriteFile</code> and
+<code>AppendFile</code> do. When a missing file is an ordinary case, ask
+with <code>TryReadBytes</code>, which gives a <code>Result</code>, or with
+<code>TryWriteBytes</code>, which answers True or False.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(ReadBytes("no-such-file.bin"))   ' may not exist</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Show(r As Result) As String
+    Select Case r
+        Case Ok(b)
+            Str(BytesLen(b)) &amp; " BYTES"
+        Case Err(why, at)
+            why
+        Case Else
+            "UNREACHABLE"
+
+Def Main()
+    Print(Show(TryReadBytes("no-such-file.bin")))</code></pre></div>
+</div>
+</div>
+
 <h3 id="rt-io">Files, records, network, and devices</h3>
 
 <div class="err">

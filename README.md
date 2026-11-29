@@ -403,6 +403,7 @@ batteries included. Full word references in
 
 <table>
   <tr>
+    <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/bytes.html"><img src="docs/media/icons/bytes.svg" alt="bytes" width="120"></a><br><b>bytes</b><br><sub>raw bytes as one value</sub></td>
     <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/dict.html"><img src="docs/media/icons/dict.svg" alt="dict" width="120"></a><br><b>dict</b><br><sub>key/value over Pair lists</sub></td>
     <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/file.html"><img src="docs/media/icons/file.svg" alt="file" width="120"></a><br><b>file</b><br><sub>line-oriented text I/O</sub></td>
     <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/isam.html"><img src="docs/media/icons/isam.svg" alt="isam" width="120"></a><br><b>isam</b><br><sub>keyed files, B+tree index</sub></td>

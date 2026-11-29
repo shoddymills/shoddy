@@ -7,8 +7,8 @@ namespace Shoddy.Hosting;
 
 /// <summary>
 /// A Shoddy value as a host sees it: construction for what a caller
-/// hands in (numbers, strings, booleans, lists), destructuring for what
-/// a word hands back (including record fields by name). Wraps the
+/// hands in (numbers, strings, booleans, lists, bytes), destructuring for
+/// what a word hands back (including record fields by name). Wraps the
 /// runtime's own <c>Value</c> so nothing is copied and record identity
 /// — which is reference identity on the shared TypeDef — survives the
 /// crossing intact.
@@ -44,6 +44,13 @@ public readonly struct ShoddyValue
         return new ShoddyValue(Value.OfList(Cell.FromValues(xs.Select(x => x.Val).ToArray())));
     }
 
+    /// <summary>A Bytes value that holds a copy of the array. A Bytes
+    /// value never changes once made, so the host's array is not kept.
+    /// An array longer than 268,435,456 bytes is refused, as every word
+    /// that makes a Bytes value refuses one.</summary>
+    public static ShoddyValue Bytes(byte[] data) =>
+        new(Value.OfBytes(Blob.FromArray(data ?? throw new ArgumentNullException(nameof(data)))));
+
     // ---- destructuring ----
 
     public double AsNum() => Val.T == VType.Num ? Val.Num
@@ -54,6 +61,10 @@ public readonly struct ShoddyValue
 
     public bool AsBool() => Val.T == VType.Bool ? Val.B
         : throw Mismatch("a BOOLEAN");
+
+    /// <summary>The bytes of a Bytes value, as a new array the host owns.</summary>
+    public byte[] AsBytes() => Val.T == VType.Bytes ? Val.Bytes!.ToArray()
+        : throw Mismatch("BYTES");
 
     /// <summary>The record's type name (SOME, ERR, RCKSTATE, …), for
     /// dispatching on what a word answered — the host-side echo of

@@ -68,6 +68,16 @@ public static class Effects
         ["PUTNUM"] = new(2, 0), ["GETNUM"] = new(1, 1),
         ["PUTBOOL"] = new(2, 0), ["GETBOOL"] = new(1, 1),
         ["PUTSTR"] = new(3, 0), ["GETSTR"] = new(2, 1),
+        // bytes
+        ["BYTESNEW"] = new(2, 1), ["BYTESOF"] = new(1, 1),
+        ["BYTESARRAY"] = new(1, 1), ["BYTESLEN"] = new(1, 1),
+        ["BYTEAT"] = new(2, 1), ["BYTESSET"] = new(3, 1),
+        ["BYTESFILL"] = new(4, 1), ["BYTESPUT"] = new(3, 1),
+        ["BYTESPART"] = new(3, 1), ["BYTESJOIN"] = new(2, 1),
+        ["BYTESOFTEXT"] = new(1, 1), ["BYTESTEXT"] = new(1, 1),
+        ["READBYTES"] = new(1, 1), ["TRYREADBYTES"] = new(1, 1),
+        ["WRITEBYTES"] = new(2, 0), ["TRYWRITEBYTES"] = new(2, 1),
+        ["APPENDBYTES"] = new(2, 0),
         // network (gated)
         ["TCPCONNECT"] = new(2, 1), ["TRYTCPCONNECT"] = new(2, 1),
         ["TRYTCPREQUEST"] = new(4, 1),

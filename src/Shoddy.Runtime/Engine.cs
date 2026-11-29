@@ -195,6 +195,86 @@ public sealed partial class Engine
         return v;
     }
 
+    // ---- bytes --------------------------------------------------------
+    // The checks every Bytes word shares. A value, a position or a length
+    // that is out of range stops the program and is never cut to fit, and
+    // each message names the word and the number at fault. They are here
+    // and not in Blob.cs because the errors gate reads this file alone.
+
+    Blob PopBytes(int line, string who)
+    {
+        Value v = Pop(line);
+        if (v.T != VType.Bytes) throw Die(line, $"{who} expects BYTES, got {Value.TypeName(v.T)}");
+        return v.Bytes!;
+    }
+
+    /// <summary>The numbers 0 to 255 as values, made once. A byte read
+    /// out of a Bytes value is one of these, so a read makes nothing.</summary>
+    static readonly Value[] ByteNums = MakeByteNums();
+
+    static Value[] MakeByteNums()
+    {
+        var nums = new Value[256];
+        for (int k = 0; k < nums.Length; k++) nums[k] = Value.OfNum(k);
+        return nums;
+    }
+
+    static bool IsWhole(double d) => d == Math.Floor(d) && !double.IsInfinity(d);
+
+    /// <summary>A number as one byte: whole, from 0 to 255.</summary>
+    static byte ByteOf(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: value {Format.Num(d)} is not a whole number");
+        if (d < 0 || d > 255) throw Die(line, $"{w}: value {Format.Num(d)} is outside 0 to 255");
+        return (byte)d;
+    }
+
+    /// <summary>A position in a value, counted from 1, as the index
+    /// counted from 0. The message carries the length, so an off-by-one
+    /// shows.</summary>
+    static int IndexIn(double d, Blob b, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: position {Format.Num(d)} is not a whole number");
+        if (d < 1 || d > b.Length)
+            throw Die(line, $"{w}: position {Format.Num(d)} is outside a value of {b.Length} bytes");
+        return (int)d - 1;
+    }
+
+    /// <summary>A range of count bytes from start, counted from 1, as
+    /// the index of its first byte counted from 0. An empty range may
+    /// start anywhere from 1 to the length plus 1. The sum is worked out
+    /// before either number is narrowed, so nothing overflows.</summary>
+    static int RangeIn(double start, double count, Blob b, int line, string w)
+    {
+        if (!IsWhole(start)) throw Die(line, $"{w}: start {Format.Num(start)} is not a whole number");
+        if (!IsWhole(count)) throw Die(line, $"{w}: length {Format.Num(count)} is not a whole number");
+        if (start < 1) throw Die(line, $"{w}: start {Format.Num(start)} is below 1");
+        if (count < 0) throw Die(line, $"{w}: length {Format.Num(count)} is below 0");
+        if (start - 1 + count > b.Length)
+            throw Die(line, $"{w}: {Format.Num(count)} bytes from position {Format.Num(start)} run past the end of a value of {b.Length} bytes");
+        return (int)start - 1;
+    }
+
+    /// <summary>The length a word is about to make, checked against the
+    /// limit before any memory is asked for.</summary>
+    static int WithinLimit(long length, int line, string w)
+    {
+        if (length > Blob.MaxLength)
+            throw Die(line, $"{w}: the result would be {length} bytes, and the limit is {Blob.MaxLength}");
+        return (int)length;
+    }
+
+    /// <summary>A whole file as bytes, or null when it is longer than the
+    /// limit, decided from its length before a byte is read. A file that
+    /// cannot be opened throws what the platform throws, and each caller
+    /// answers that in its own shape.</summary>
+    static Blob? ReadBlob(string path, out long size)
+    {
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        size = f.Length;
+        return size > Blob.MaxLength ? null : Blob.ReadFrom(f, (int)size);
+    }
+
     /// <summary>For list construction: assert a compiled element left
     /// exactly one value since depth d0, and take it.</summary>
     public Value TakeOne(int d0, int line)
@@ -320,6 +400,8 @@ public sealed partial class Engine
                 return true;
             case VType.Scribbler:               // opaque mutable reference
                 return ReferenceEquals(a.Scribbler, b.Scribbler);
+            case VType.Bytes:                   // the same bytes, however each was made
+                return a.Bytes!.SameBytes(b.Bytes!);
         }
         return false;
     }
@@ -2358,6 +2440,179 @@ public sealed partial class Engine
                 return true;
             }
         }
+        return BytesBuiltin(w, line);
+    }
+
+    /// <summary>The Bytes words: a row of bytes, held packed. A change
+    /// gives a new value, and positions count from 1.
+    ///
+    /// THEY HAVE A SWITCH OF THEIR OWN, reached when the one above knows
+    /// no such word. That method is entered on every builtin call a
+    /// program makes, so its size is paid by every program. With these
+    /// seventeen cases inside it the bytes bench ran 100,000 calls of
+    /// BoolBitAnd about twelve percent slower, though BoolBitAnd calls
+    /// none of them. Out here they cost a program that uses no Bytes
+    /// nothing, and a Bytes word pays one missed lookup.</summary>
+    bool BytesBuiltin(string w, int line)
+    {
+        switch (w)
+        {
+            case "BYTESNEW":                    // ( n v -- b ), n bytes of v
+            {
+                double v = PopNum(line, w), n = PopNum(line, w);
+                if (!IsWhole(n)) throw Die(line, $"{w}: length {Format.Num(n)} is not a whole number");
+                if (n < 0 || n > Blob.MaxLength)
+                    throw Die(line, $"{w}: length {Format.Num(n)} is outside 0 to {Blob.MaxLength}");
+                Push(Value.OfBytes(Blob.Filled((int)n, ByteOf(v, line, w))));
+                return true;
+            }
+            case "BYTESOF":                     // ( seq -- b ), the inverse of BYTESARRAY
+            {
+                Value a = PopSeq(line, w);
+                var made = new Blob.Builder(WithinLimit(SeqLen(a), line, w));
+                foreach (Value v in SeqValues(a, line, w))
+                {
+                    if (v.T != VType.Num)
+                        throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+                    made.Add(ByteOf(v.Num, line, w));
+                }
+                Push(Value.OfBytes(made.Done()));
+                return true;
+            }
+            case "BYTESARRAY":                  // ( b -- arr )
+            {
+                Blob b = PopBytes(line, w);
+                var res = new Value[b.Length];
+                for (int i = 0; i < res.Length; i++) res[i] = ByteNums[b.At(i)];
+                Push(Value.OfArr(res)); return true;
+            }
+            case "BYTESLEN": PushNum(PopBytes(line, w).Length); return true;
+            case "BYTEAT":                      // ( b k -- n ), 1-based
+            {
+                double k = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                Push(ByteNums[b.At(IndexIn(k, b, line, w))]); return true;
+            }
+            case "BYTESSET":                    // ( b k v -- b' ), one block copied
+            {
+                double v = PopNum(line, w), k = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                int at = IndexIn(k, b, line, w);
+                Push(Value.OfBytes(b.Set(at, ByteOf(v, line, w)))); return true;
+            }
+            case "BYTESFILL":                   // ( b start len v -- b' )
+            {
+                double v = PopNum(line, w), len = PopNum(line, w), start = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                byte fill = ByteOf(v, line, w);
+                int at = RangeIn(start, len, b, line, w);
+                Push(Value.OfBytes(b.Fill(at, (int)len, fill))); return true;
+            }
+            case "BYTESPUT":                    // ( b start src -- b' ), the length of b is kept
+            {
+                Blob src = PopBytes(line, w);
+                double start = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                int at = RangeIn(start, src.Length, b, line, w);
+                Push(Value.OfBytes(b.Put(at, src))); return true;
+            }
+            case "BYTESPART":                   // ( b start len -- b' )
+            {
+                double len = PopNum(line, w), start = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                int at = RangeIn(start, len, b, line, w);
+                Push(Value.OfBytes(b.Part(at, (int)len))); return true;
+            }
+            case "BYTESJOIN":                   // ( a b -- ab )
+            {
+                Blob b = PopBytes(line, w), a = PopBytes(line, w);
+                WithinLimit((long)a.Length + b.Length, line, w);
+                Push(Value.OfBytes(Blob.Join(a, b))); return true;
+            }
+            case "BYTESOFTEXT":                 // ( s -- b ), one byte for each character
+            {
+                // The string that READFILE and the socket words give carries
+                // one byte in each character. A character above 255 is not
+                // a byte, and keeping its low eight bits would hide that.
+                string s = PopStr(line, w);
+                var made = new Blob.Builder(WithinLimit(s.Length, line, w));
+                for (int i = 0; i < s.Length; i++)
+                {
+                    if (s[i] > 255)
+                        throw Die(line, $"{w}: character {i + 1} has code {(int)s[i]}, which is above 255");
+                    made.Add((byte)s[i]);
+                }
+                Push(Value.OfBytes(made.Done())); return true;
+            }
+            case "BYTESTEXT": PushStr(PopBytes(line, w).ToLatin1()); return true;   // ( b -- s )
+            case "READBYTES":                   // ( path -- b ) whole file
+            {
+                string path = PopPath(line, w);
+                Blob? read;
+                long size;
+                try { read = ReadBlob(path, out size); }
+                catch (Exception e) when (e is not ShoddyError) { throw Die(line, $"{w}: cannot open '{path}'"); }
+                if (read is null)
+                    throw Die(line, $"{w}: '{path}' is {size} bytes, and the limit is {Blob.MaxLength}");
+                Push(Value.OfBytes(read));
+                return true;
+            }
+            case "TRYREADBYTES":                // ( path -- Result )
+            {
+                // READBYTES with the failure reported, in TRYREADFILE's
+                // shape and with its phrases: Ok(bytes) or Err(why, 0).
+                string? path = PopPathOr(line, w, out string bytesAsked);
+                if (path is null)
+                {
+                    PushErrAt($"CANNOT READ '{bytesAsked}' (OUTSIDE THE FILE ROOT)");
+                    return true;
+                }
+                Blob? read;
+                try { read = ReadBlob(path, out _); }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    PushErrAt($"CANNOT READ '{bytesAsked}' ({ReadWhy(e, path)})");
+                    return true;
+                }
+                if (read is null) PushErrAt($"CANNOT READ '{bytesAsked}' (TOO LONG)");
+                else Push(Value.OfRec(Prelude.Ok, new[] { Value.OfBytes(read) }));
+                return true;
+            }
+            case "WRITEBYTES":
+            case "APPENDBYTES":                 // ( path b -- )
+            {
+                Blob b = PopBytes(line, w);
+                string path = PopPath(line, w);
+                try
+                {
+                    using var f = new FileStream(path,
+                        w == "WRITEBYTES" ? FileMode.Create : FileMode.Append, FileAccess.Write);
+                    b.WriteTo(f);
+                }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    throw Die(line, $"{w}: cannot open '{path}'");
+                }
+                return true;
+            }
+            case "TRYWRITEBYTES":               // ( path b -- ok )
+            {
+                Blob b = PopBytes(line, w);
+                string? path = PopPathOr(line, w, out _);
+                if (path is null) { PushBool(false); return true; }
+                try
+                {
+                    using var f = new FileStream(path, FileMode.Create, FileAccess.Write);
+                    b.WriteTo(f);
+                    PushBool(true);
+                }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    PushBool(false);
+                }
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2404,7 +2659,8 @@ public sealed partial class Engine
     });
 
     /// <summary>The full builtin vocabulary — used by the compiler to
-    /// resolve words at weave time. Must match the switch above.</summary>
+    /// resolve words at weave time. Must match the two switches above:
+    /// Builtin, and BytesBuiltin, which it falls through to.</summary>
     public static readonly HashSet<string> BuiltinWords = new()
     {
         "DUP", "DROP", "SWAP", "OVER", "ROT", "NIP", "TUCK", "DEPTH",
@@ -2418,6 +2674,10 @@ public sealed partial class Engine
         "&", "LEN", "STR", "VAL", "ISNUMERIC", "VALOR", "LEFT", "RIGHT", "MID", "CHR", "ASC",
         "CODES", "FROMCODES", "CODEAT", "INSTRFROM",
         "UPPER", "LOWER", "JOIN", "SPLIT",
+        "BYTESNEW", "BYTESOF", "BYTESARRAY", "BYTESLEN", "BYTEAT",
+        "BYTESSET", "BYTESFILL", "BYTESPUT", "BYTESPART", "BYTESJOIN",
+        "BYTESOFTEXT", "BYTESTEXT",
+        "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES",
         "PRINT", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
         "TRYWRITEFILE", "FILEEXISTS",
         "DELETEFILE", "TRYDELETEFILE",

@@ -59,6 +59,8 @@ public static class CapabilityLint
         ["SEEK"] = "file", ["BPOS"] = "file", ["BSIZE"] = "file",
         ["PUTNUM"] = "file", ["GETNUM"] = "file", ["PUTBOOL"] = "file",
         ["GETBOOL"] = "file", ["PUTSTR"] = "file", ["GETSTR"] = "file",
+        ["READBYTES"] = "file", ["TRYREADBYTES"] = "file", ["WRITEBYTES"] = "file",
+        ["TRYWRITEBYTES"] = "file", ["APPENDBYTES"] = "file",
 
         ["CLOCK"] = "clock", ["TICKS"] = "clock", ["SLEEP"] = "clock",
         ["RND"] = "random", ["SEED"] = "random",

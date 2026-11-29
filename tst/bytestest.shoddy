@@ -1,0 +1,308 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem bytestest.shoddy - the Bytes value, as a program sees it
+Rem
+Rem Assert-driven, in the libtest / representation pattern: it prints
+Rem what it is doing and stops the run at the first assertion that
+Rem fails, ending with ALL ASSERTIONS PASSED when none does.
+Rem
+Rem WHAT THIS IS FOR. A Bytes value is a row of bytes, held packed. A
+Rem change gives a new value and leaves the old one as it was. This
+Rem suite holds the words that make, read, change, cut, join and file
+Rem one to their answers. Each assertion names its story in the bytes
+Rem feature file, S1.1 to S1.6.
+Rem
+Rem WHAT IS NOT HERE. A word that stops the program ends a suite, so
+Rem every stop is a C# test in src/Shoddy.Tests/BytesTests.cs, with its
+Rem message. What Print shows is there too, because a suite cannot read
+Rem its own output.
+Rem
+Rem THE BLOCK EDGE. The runtime holds a value as blocks of 4,096 bytes.
+Rem A fault in that would show only where a range meets the edge of a
+Rem block, so several assertions here work at positions 4,096 and 4,097
+Rem on purpose.
+Rem
+Rem THE TIMES. The last section runs each loop of the bytes bench once
+Rem and holds it under five seconds. That is a loose ceiling, as the
+Rem representation suite has: it catches a large slowdown and fails no
+Rem build on a slow machine. The figures that matter are printed by
+Rem tst/bytes-bench.shoddy.
+Rem
+Rem Run: ./build.sh run tst/bytestest.shoddy   (from the repo root)
+Rem ==================================================================
+
+Let ceilingMs = 5000
+Let imageSize = 65536
+Let scratchFile = "_bytestest.tmp"
+
+Type Crate
+    Cargo As Bytes
+
+Rem ---- helpers ---------------------------------------------------------
+
+Def Total(b As Bytes) As Number
+    Fold(BytesArray(b), 0, +)
+
+Def Nothing() As Bytes
+    BytesNew(0, 0)
+
+Rem The numbers lo to hi, each taken modulo 251, as bytes. 251 is prime,
+Rem so the pattern never lines up with a block of 4,096.
+Def Ramp(lo As Number, hi As Number) As Bytes
+    BytesOf(RampList(lo, hi))
+
+Def RampList(lo As Number, hi As Number) As List Of Number
+    Map(Range(lo, hi), Fn(n) => n Mod 251)
+
+Def Unpack(c As Crate) As Bytes
+    Select Case c
+        Case Crate(b)
+            b
+        Case Else
+            Nothing()
+
+Def SecondOf(xs As List Of Bytes) As Bytes
+    Select Case xs
+        Case Prepend(x, rest)
+            First(rest)
+        Case Else
+            Nothing()
+
+Def OkBytes(r As Result) As Bytes
+    Select Case r
+        Case Ok(b)
+            b
+        Case Else
+            Nothing()
+
+Def WhyNot(r As Result) As String
+    Select Case r
+        Case Err(why, at)
+            why
+        Case Else
+            "NO ERR"
+
+Rem ---- the loops of the bench, each run once here -----------------------
+
+Rem n single changes, each at a different place. Change n puts n Mod 256
+Rem at position ((n * 7919) Mod 65536) + 1.
+Def PokeLoop(n As Number, image As Bytes) As Bytes
+    If n = 0 Then
+        image
+    Else
+        PokeLoop(n - 1, BytesSet(image, ((n * 7919) Mod imageSize) + 1, n Mod 256))
+
+Rem n reads at the same run of positions, added up.
+Def ReadLoop(n As Number, image As Bytes, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        ReadLoop(n - 1, image, acc + ByteAt(image, ((n * 7919) Mod imageSize) + 1))
+
+Rem The same reads from an array of the same numbers.
+Def NthLoop(n As Number, image As Array Of Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        NthLoop(n - 1, image, acc + Nth(image, ((n * 7919) Mod imageSize) + 1))
+
+Rem n pieces joined one at a time onto what has been joined so far.
+Def JoinLoop(n As Number, piece As Bytes, acc As Bytes) As Bytes
+    If n = 0 Then
+        acc
+    Else
+        JoinLoop(n - 1, piece, BytesJoin(acc, piece))
+
+Def Timed(what As String, ms As Number)
+    Print("  " & what & ": " & Str(Round(ms)) & " ms")
+    Assert(ms < ceilingMs, Upper(what) & " TAKES UNDER FIVE SECONDS")
+
+Rem ---- the suite ---------------------------------------------------------
+
+Def Main()
+    MakeAndRead()
+    Change()
+    CutAndJoin()
+    Text()
+    Files()
+    LikeAnyValue()
+    BenchLoops()
+    Print("")
+    Print("ALL ASSERTIONS PASSED")
+
+Def MakeAndRead()
+    Print("--- S1.1 make and read ---")
+    Let b = BytesNew(4, 7)
+    Assert(BytesLen(b) = 4, "S1.1 BYTESNEW(4, 7) IS FOUR LONG")
+    Assert(ByteAt(b, 1) = 7, "S1.1 AND ITS FIRST BYTE IS 7")
+    Assert(ByteAt(b, 2) = 7, "S1.1 AND ITS SECOND")
+    Assert(ByteAt(b, 3) = 7, "S1.1 AND ITS THIRD")
+    Assert(ByteAt(b, 4) = 7, "S1.1 AND ITS LAST")
+    Assert(BytesLen(BytesNew(0, 0)) = 0, "S1.1 BYTESNEW(0, 0) IS EMPTY")
+    Assert(BytesNew(0, 0) = BytesOf({ }), "S1.1 AND EQUALS THE BYTES OF AN EMPTY LIST")
+    Assert(Length(BytesArray(BytesNew(0, 0))) = 0, "S1.1 AND GIVES AN EMPTY ARRAY")
+    Let nums = { 0, 1, 127, 128, 255 }
+    Assert(BytesArray(BytesOf(nums)) = ToArray(nums), "S1.1 BYTESARRAY GIVES BACK THE NUMBERS OF A LIST")
+    Assert(BytesArray(BytesOf(ToArray(nums))) = ToArray(nums), "S1.1 AND THE NUMBERS OF AN ARRAY")
+    Assert(BytesLen(BytesOf(nums)) = 5, "S1.1 AND THE LENGTH IS THE COUNT OF NUMBERS")
+    Assert(ByteAt(BytesOf(nums), 5) = 255, "S1.1 AND 255 IS HELD AS 255")
+    Let wide = Ramp(1, 10000)
+    Assert(BytesLen(wide) = 10000, "S1.1 BYTESOF TAKES A LIST LONGER THAN ONE BLOCK")
+    Assert(BytesArray(wide) = ToArray(RampList(1, 10000)), "S1.1 AND GIVES EVERY NUMBER BACK IN ORDER")
+    Assert(ByteAt(wide, 4096) = 4096 Mod 251, "S1.1 THE LAST BYTE OF THE FIRST BLOCK IS RIGHT")
+    Assert(ByteAt(wide, 4097) = 4097 Mod 251, "S1.1 AND THE FIRST BYTE OF THE SECOND")
+    Let big = BytesSet(BytesNew(imageSize, 0), imageSize, 9)
+    Assert(BytesLen(big) = 65536, "S1.1 A VALUE OF 65,536 BYTES IS THAT LONG")
+    Assert(ByteAt(big, 65536) = 9, "S1.1 AND ITS LAST BYTE READS")
+    Assert(ByteAt(big, 1) = 0, "S1.1 AND ITS FIRST")
+
+Def Change()
+    Print("--- S1.2 change ---")
+    Let b = BytesOf({ 1, 2, 3, 4, 5 })
+    Let c = BytesSet(b, 2, 9)
+    Assert(ByteAt(c, 2) = 9, "S1.2 BYTESSET GIVES A VALUE WITH THE NEW BYTE")
+    Assert(ByteAt(b, 2) = 2, "S1.2 AND THE OLD VALUE IS WHAT IT WAS")
+    Assert(c = BytesOf({ 1, 9, 3, 4, 5 }), "S1.2 AND NO OTHER BYTE CHANGED")
+    Assert(BytesFill(b, 2, 3, 0) = BytesOf({ 1, 0, 0, 0, 5 }), "S1.2 BYTESFILL FILLS THE RANGE AND LEAVES THE REST")
+    Assert(BytesFill(b, 1, 5, 8) = BytesNew(5, 8), "S1.2 A FILL OF THE WHOLE VALUE")
+    Assert(BytesFill(b, 3, 0, 8) = b, "S1.2 A FILL OF LENGTH 0 CHANGES NOTHING")
+    Assert(BytesFill(b, 6, 0, 8) = b, "S1.2 EVEN ONE PAST THE END")
+    Assert(b = BytesOf({ 1, 2, 3, 4, 5 }), "S1.2 AND THE VALUE FILLED FROM IS WHAT IT WAS")
+    Let p = BytesPut(b, 2, BytesOf({ 8, 9 }))
+    Assert(p = BytesOf({ 1, 8, 9, 4, 5 }), "S1.2 BYTESPUT REPLACES THE BYTES FROM START")
+    Assert(BytesLen(p) = BytesLen(b), "S1.2 AND THE LENGTH DOES NOT CHANGE")
+    Assert(BytesPut(b, 4, BytesOf({ 8, 9 })) = BytesOf({ 1, 2, 3, 8, 9 }), "S1.2 A PUT THAT ENDS AT THE END")
+    Assert(BytesPut(b, 1, BytesOf({ 5, 4, 3, 2, 1 })) = BytesOf({ 5, 4, 3, 2, 1 }), "S1.2 A PUT OF THE WHOLE VALUE")
+    Assert(BytesPut(b, 6, Nothing()) = b, "S1.2 A PUT OF NOTHING ONE PAST THE END CHANGES NOTHING")
+    Let wide = BytesFill(BytesNew(10000, 1), 4000, 200, 2)
+    Assert(Total(wide) = 10200, "S1.2 A FILL ACROSS A BLOCK EDGE CHANGES ITS BYTES AND NO OTHERS")
+    Assert(ByteAt(wide, 3999) = 1 And ByteAt(wide, 4000) = 2, "S1.2 IT STARTS WHERE IT WAS TOLD")
+    Assert(ByteAt(wide, 4096) = 2 And ByteAt(wide, 4097) = 2, "S1.2 IT CROSSES THE EDGE")
+    Assert(ByteAt(wide, 4199) = 2 And ByteAt(wide, 4200) = 1, "S1.2 AND STOPS WHERE IT WAS TOLD")
+    Let block = BytesFill(BytesNew(12288, 1), 4097, 4096, 3)
+    Assert(Total(block) = 8192 + 3 * 4096, "S1.2 A FILL OF ONE WHOLE BLOCK")
+    Assert(ByteAt(block, 4096) = 1 And ByteAt(block, 4097) = 3, "S1.2 STARTS ON THE EDGE")
+    Assert(ByteAt(block, 8192) = 3 And ByteAt(block, 8193) = 1, "S1.2 AND ENDS ON THE NEXT")
+    Let laid = BytesPut(BytesNew(10000, 0), 4090, BytesNew(20, 5))
+    Assert(Total(laid) = 100, "S1.2 A PUT ACROSS A BLOCK EDGE")
+    Assert(ByteAt(laid, 4089) = 0 And ByteAt(laid, 4090) = 5, "S1.2 STARTS WHERE IT WAS TOLD")
+    Assert(ByteAt(laid, 4109) = 5 And ByteAt(laid, 4110) = 0, "S1.2 AND STOPS WHERE IT WAS TOLD")
+    Let ramp = Ramp(1, 10000)
+    Assert(BytesPut(BytesNew(10000, 0), 1, ramp) = ramp, "S1.2 A PUT OF WHOLE BLOCKS")
+    Assert(BytesPut(BytesNew(10000, 0), 4097, BytesPart(ramp, 4097, 5904)) = BytesFill(ramp, 1, 4096, 0), "S1.2 AND OF WHOLE BLOCKS FROM A BLOCK EDGE")
+    Let big = BytesSet(BytesNew(imageSize, 0), imageSize, 9)
+    Assert(ByteAt(big, 65536) = 9, "S1.2 BYTESSET CHANGES THE LAST BYTE OF 65,536")
+    Assert(Total(big) = 9, "S1.2 AND ONLY THAT BYTE")
+
+Def CutAndJoin()
+    Print("--- S1.3 cut and join ---")
+    Let b = BytesOf({ 1, 2, 3, 4, 5 })
+    Assert(BytesPart(b, 2, 3) = BytesOf({ 2, 3, 4 }), "S1.3 BYTESPART HOLDS THOSE BYTES")
+    Assert(BytesPart(b, 1, 5) = b, "S1.3 A PART OF THE WHOLE VALUE IS THE VALUE")
+    Assert(BytesPart(b, 5, 1) = BytesOf({ 5 }), "S1.3 A PART THAT ENDS AT THE END")
+    Assert(BytesPart(b, 3, 0) = Nothing(), "S1.3 A PART OF LENGTH 0 IS EMPTY")
+    Assert(BytesPart(b, 6, 0) = Nothing(), "S1.3 EVEN ONE PAST THE END")
+    Assert(BytesPart(Nothing(), 1, 0) = Nothing(), "S1.3 AND OF AN EMPTY VALUE")
+    Let ramp = Ramp(1, 10000)
+    Assert(BytesArray(BytesPart(ramp, 4097, 5000)) = ToArray(RampList(4097, 9096)), "S1.3 A PART THAT STARTS ON A BLOCK EDGE")
+    Assert(BytesArray(BytesPart(ramp, 4000, 300)) = ToArray(RampList(4000, 4299)), "S1.3 A PART THAT CROSSES ONE")
+    Assert(BytesArray(BytesPart(ramp, 4097, 4096)) = ToArray(RampList(4097, 8192)), "S1.3 A PART THAT IS ONE WHOLE BLOCK")
+    Assert(BytesJoin(BytesOf({ 1, 2 }), BytesOf({ 3 })) = BytesOf({ 1, 2, 3 }), "S1.3 BYTESJOIN HOLDS THE BYTES OF A AND THEN OF B")
+    Assert(BytesJoin(Nothing(), b) = b, "S1.3 AN EMPTY LEFT SIDE")
+    Assert(BytesJoin(b, Nothing()) = b, "S1.3 AN EMPTY RIGHT SIDE")
+    Assert(BytesJoin(Nothing(), Nothing()) = Nothing(), "S1.3 AND TWO EMPTY SIDES")
+    Assert(BytesJoin(BytesPart(ramp, 1, 4096), BytesPart(ramp, 4097, 5904)) = ramp, "S1.3 A JOIN AT A BLOCK EDGE")
+    Assert(BytesJoin(BytesPart(ramp, 1, 5000), BytesPart(ramp, 5001, 5000)) = ramp, "S1.3 AND A JOIN OFF ONE")
+    Assert(BytesJoin(BytesPart(ramp, 1, 100), BytesPart(ramp, 101, 9900)) = ramp, "S1.3 AND A SHORT LEFT SIDE WITH A LONG RIGHT")
+    Let t0 = Ticks()
+    Let joined = JoinLoop(1000, BytesNew(64, 7), Nothing())
+    Let t1 = Ticks()
+    Assert(BytesLen(joined) = 64000, "S1.3 A THOUSAND PIECES OF 64 MAKE 64,000")
+    Assert(Total(joined) = 448000, "S1.3 AND THEIR BYTES ADD UP TO 448,000")
+    Timed("a thousand joins of 64 bytes", t1 - t0)
+
+Def Text()
+    Print("--- S1.4 text, one character for each byte ---")
+    Let s = FromCodes({ 72, 0, 105, 255 })
+    Assert(BytesArray(BytesOfText(s)) = ToArray({ 72, 0, 105, 255 }), "S1.4 EACH CHARACTER BECOMES THE BYTE OF ITS CODE")
+    Assert(BytesText(BytesOfText(s)) = s, "S1.4 AND BYTESTEXT GIVES THE STRING BACK")
+    Assert(BytesOfText("") = Nothing(), "S1.4 THE EMPTY STRING IS THE EMPTY VALUE")
+    Assert(BytesText(Nothing()) = "", "S1.4 AND BACK")
+    Assert(BytesText(BytesOf({ 72, 73 })) = "HI", "S1.4 BYTES 72 AND 73 ARE THE TEXT HI")
+    Assert(Len(BytesText(BytesNew(5000, 65))) = 5000, "S1.4 A VALUE LONGER THAN A BLOCK BECOMES TEXT OF THAT LENGTH")
+    Assert(Codes(BytesText(Ramp(1, 9000))) = ToArray(RampList(1, 9000)), "S1.4 AND EVERY CHARACTER IS RIGHT")
+    WriteFile(scratchFile, FromCodes(Range(0, 255)) & FromCodes({ 13, 10 }))
+    Assert(BytesOfText(ReadFile(scratchFile)) = ReadBytes(scratchFile), "S1.4 A FILE READ AS TEXT AND AS BYTES HOLDS THE SAME BYTES")
+    DeleteFile(scratchFile)
+
+Def Files()
+    Print("--- S1.5 files ---")
+    Let all = BytesJoin(BytesOf(Range(0, 255)), BytesOf({ 13, 10 }))
+    WriteBytes(scratchFile, all)
+    Assert(ReadBytes(scratchFile) = all, "S1.5 EVERY BYTE VALUE AND THE PAIR 13, 10 READ BACK AS WRITTEN")
+    Assert(BytesText(all) = ReadFile(scratchFile), "S1.5 AND READFILE SEES THE SAME BYTES")
+    WriteBytes(scratchFile, Nothing())
+    Assert(BytesLen(ReadBytes(scratchFile)) = 0, "S1.5 AN EMPTY VALUE WRITES A FILE OF NO BYTES")
+    Assert(OkBytes(TryReadBytes(scratchFile)) = Nothing(), "S1.5 AND TRYREADBYTES READS IT AS AN EMPTY VALUE")
+    Assert(TryWriteBytes(scratchFile, BytesOf({ 1, 2 })), "S1.5 TRYWRITEBYTES ANSWERS TRUE WHEN THE FILE IS WRITTEN")
+    AppendBytes(scratchFile, BytesOf({ 3 }))
+    Assert(ReadBytes(scratchFile) = BytesOf({ 1, 2, 3 }), "S1.5 APPENDBYTES ADDS TO THE END OF THE FILE")
+    Assert(OkBytes(TryReadBytes(scratchFile)) = BytesOf({ 1, 2, 3 }), "S1.5 TRYREADBYTES GIVES OK WITH THE BYTES")
+    DeleteFile(scratchFile)
+    Assert(WhyNot(TryReadBytes(scratchFile)) = "CANNOT READ '_bytestest.tmp' (NO SUCH FILE)", "S1.5 A MISSING FILE IS AN ERR THAT SAYS SO")
+    AppendBytes(scratchFile, BytesOf({ 7 }))
+    Assert(ReadBytes(scratchFile) = BytesOf({ 7 }), "S1.5 APPENDBYTES MAKES A MISSING FILE")
+    Let wide = Ramp(1, 10000)
+    WriteBytes(scratchFile, wide)
+    Assert(ReadBytes(scratchFile) = wide, "S1.5 A VALUE LONGER THAN A BLOCK READS BACK AS WRITTEN")
+    DeleteFile(scratchFile)
+
+Def LikeAnyValue()
+    Print("--- S1.6 a value like any other ---")
+    Let b = BytesNew(3, 7)
+    Assert(b = BytesOf({ 7, 7, 7 }), "S1.6 THE SAME BYTES ARE EQUAL, MADE BY BYTESNEW AND BYTESOF")
+    Assert(b = BytesFill(BytesNew(3, 0), 1, 3, 7), "S1.6 OR BY A FILL")
+    Assert(b = BytesPart(BytesNew(10, 7), 4, 3), "S1.6 OR CUT FROM A LONGER VALUE")
+    Assert(b = BytesJoin(BytesNew(1, 7), BytesNew(2, 7)), "S1.6 OR JOINED FROM TWO")
+    Assert(b = BytesOfText(FromCodes({ 7, 7, 7 })), "S1.6 OR MADE FROM TEXT")
+    Assert(b <> BytesOf({ 7, 7, 8 }), "S1.6 ONE DIFFERENT BYTE MAKES THEM UNEQUAL")
+    Assert(b <> BytesNew(4, 7), "S1.6 AND SO DOES A DIFFERENT LENGTH")
+    Assert(b <> FromCodes({ 7, 7, 7 }), "S1.6 BYTES NEVER EQUAL A STRING")
+    Assert(b <> ToArray({ 7, 7, 7 }), "S1.6 OR AN ARRAY")
+    Assert(b <> { 7, 7, 7 }, "S1.6 OR A LIST")
+    Let wide = BytesNew(9000, 1)
+    Assert(BytesSet(wide, 9000, 2) <> wide, "S1.6 A DIFFERENCE IN THE LAST BLOCK IS SEEN")
+    Assert(BytesSet(wide, 1, 2) <> wide, "S1.6 AND IN THE FIRST")
+    Assert(BytesSet(BytesSet(wide, 5000, 3), 5000, 1) = wide, "S1.6 A BYTE CHANGED AND CHANGED BACK IS THE SAME VALUE")
+    Assert(Ramp(1, 9000) = BytesJoin(Ramp(1, 100), Ramp(101, 9000)), "S1.6 EQUAL ACROSS BLOCKS HOWEVER MADE")
+    Let c = BytesOf({ 1, 2 })
+    Assert(Crate(c) = Crate(BytesOf({ 1, 2 })), "S1.6 RECORDS THAT HOLD EQUAL BYTES ARE EQUAL")
+    Assert(Crate(c) <> Crate(b), "S1.6 AND UNEQUAL WHEN THE BYTES DIFFER")
+    Assert(Cargo(Crate(c)) = c, "S1.6 A FIELD GIVES THE BYTES BACK")
+    Assert(Unpack(Crate(c)) = c, "S1.6 AND SO DOES A PATTERN ON THE RECORD")
+    Assert({ b, c } = { BytesNew(3, 7), BytesOf({ 1, 2 }) }, "S1.6 LISTS THAT HOLD EQUAL BYTES ARE EQUAL")
+    Assert(Nth({ b, c }, 2) = c, "S1.6 NTH READS BYTES OUT OF A LIST")
+    Assert(SecondOf({ b, c }) = c, "S1.6 AND SO DOES A PATTERN ON THE LIST")
+    Assert(Length(Filter({ b, c, b }, Fn(x) => x = b)) = 2, "S1.6 AND FILTER COMPARES THEM")
+    Let arr = SetNth(Dim(3, Nothing()), 2, c)
+    Assert(Nth(arr, 2) = c, "S1.6 AN ARRAY HOLDS BYTES")
+    Assert(Nth(arr, 1) = Nothing(), "S1.6 AND DIM FILLS ONE WITH THEM")
+    Assert(arr = ToArray({ Nothing(), c, Nothing() }), "S1.6 ARRAYS THAT HOLD EQUAL BYTES ARE EQUAL")
+
+Def BenchLoops()
+    Print("--- the bench loops, each once, under a loose ceiling ---")
+    Let t0 = Ticks()
+    Let image = PokeLoop(10000, BytesNew(imageSize, 0))
+    Let t1 = Ticks()
+    Assert(Total(image) = 1273096, "S1.2 THE 10,000 CHANGES ADD UP TO 1,273,096")
+    Assert(BytesLen(image) = 65536, "S1.2 AND THE LENGTH DID NOT CHANGE")
+    Timed("ten thousand single changes", t1 - t0)
+    Let flat = BytesArray(image)
+    Let t2 = Ticks()
+    Let fromBytes = ReadLoop(100000, image, 0)
+    Let t3 = Ticks()
+    Assert(fromBytes = NthLoop(100000, flat, 0), "S1.1 THE 100,000 READS ADD UP AS THE SAME READS FROM AN ARRAY")
+    Assert(fromBytes > 0, "S1.1 AND THEY READ SOMETHING")
+    Timed("a hundred thousand reads", t3 - t2)

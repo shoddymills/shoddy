@@ -70,8 +70,11 @@ Def Builtins() As List Of String
 
 Def BuiltinsA() As List Of String
     { "&", "*", "+", "-", "/", "<", "<=", "<>", "=", ">", ">=",
-      "ABS", "ACOS", "AND", "APPENDFILE", "ARGS", "ASC", "ASIN", "ASSERT",
-      "ATN", "ATN2", "BCLOSE", "BETAI", "BOPEN", "BPOS", "BSIZE", "CALL",
+      "ABS", "ACOS", "AND", "APPENDBYTES", "APPENDFILE", "ARGS", "ASC", "ASIN", "ASSERT",
+      "ATN", "ATN2", "BCLOSE", "BETAI", "BOPEN", "BPOS", "BSIZE",
+      "BYTEAT", "BYTESARRAY", "BYTESFILL", "BYTESJOIN", "BYTESLEN", "BYTESNEW",
+      "BYTESOF", "BYTESOFTEXT", "BYTESPART", "BYTESPUT", "BYTESSET", "BYTESTEXT",
+      "CALL",
       "CEIL", "CHR", "CLOCK", "CODEAT", "CODES", "CONCAT", "COS",
       "DELETEFILE", "DEPTH", "DIM",
       "DROP", "DROPAT", "DROPN", "DUP", "EACH", "ERF", "ERROR", "EXP" }
@@ -87,7 +90,7 @@ Def BuiltinsB() As List Of String
       "PI" }
 
 Def BuiltinsC() As List Of String
-    { "PREPEND", "PRINT", "PUTBOOL", "PUTNUM", "PUTSTR", "RANGE", "READFILE",
+    { "PREPEND", "PRINT", "PUTBOOL", "PUTNUM", "PUTSTR", "RANGE", "READBYTES", "READFILE",
       "REST", "REVERSE", "RIGHT", "RND", "ROT", "ROUND", "SAMPLE",
       "SCRIBBLERBLIT", "SCRIBBLERCLOSE", "SCRIBBLERFILL", "SCRIBBLERGETPIXEL",
       "SCRIBBLERHEIGHT", "SCRIBBLEROF", "SCRIBBLEROPEN", "SCRIBBLERPIXEL",
@@ -102,9 +105,9 @@ Def BuiltinsD() As List Of String
       "STR", "SWAP", "TAKEN", "TAN", "TANH", "TCPACCEPT", "TCPCLOSE", "TCPCONNECT",
       "TCPEOF", "TCPLISTEN", "TCPPEER", "TCPPOLL", "TCPRECV", "TCPSECURE",
       "TCPSEND", "TICKS", "TIMES", "TOARRAY", "TOLIST", "TRUE", "TRYBOPEN",
-      "TRYDELETEFILE", "TRYREADFILE", "TRYREADLINES", "TRYSCRIBBLEROPEN", "TRYTCPCONNECT",
-      "TRYTCPREQUEST", "TRYWRITEFILE", "TUCK", "UPPER", "VAL", "VALOR", "WRAP",
-      "WRITEFILE", "ZIPWITH", "^" }
+      "TRYDELETEFILE", "TRYREADBYTES", "TRYREADFILE", "TRYREADLINES", "TRYSCRIBBLEROPEN", "TRYTCPCONNECT",
+      "TRYTCPREQUEST", "TRYWRITEBYTES", "TRYWRITEFILE", "TUCK", "UPPER", "VAL", "VALOR", "WRAP",
+      "WRITEBYTES", "WRITEFILE", "ZIPWITH", "^" }
 
 Rem ---- what is deliberately absent, and the rule that decides --------
 
@@ -117,7 +120,7 @@ Type Rule
     RuleNames As List Of String
 
 Def Excluded() As List Of Rule
-    { RuleHandle(), RuleSocket(), RuleDevice(), RuleEffect(), RuleNoCell(), RuleSpelled() }
+    { RuleHandle(), RuleSocket(), RuleDevice(), RuleEffect(), RuleNoCell(), RuleSpelled(), RuleBytes() }
 
 Rem THERE WAS A SEVENTH RULE HERE, and it is gone rather than emptied.
 Rem RuleNoTry excluded DELETEFILE alone, for "aborts on a failure it
@@ -274,6 +277,25 @@ Def RuleSpelled() As Rule
     Rule("already in the dictionary under the name it chose",
          { "SQR", "LOG10", "&", "RND", "SORT" })
 
+Rem A BYTES value is its own kind of value, and the calculator has no
+Rem cell that holds one. Every word here takes a Bytes value or gives
+Rem one, so none has anything to answer with at the keyboard.
+Rem
+Rem THE FIVE FILE WORDS ARE HERE and not beside READFILE and WRITEFILE,
+Rem which are seeded. Those two give and take a STRING, which is a cell.
+Rem These give and take BYTES, which is not. TRYREADBYTES and
+Rem TRYWRITEBYTES could stand under the rule for guarded twins as well;
+Rem the missing cell is the stronger reason, so it is the stated one.
+Rem
+Rem A calculator seed for bytes needs a cell for them first. That is
+Rem work of its own, and no part of the feature that added these words.
+Def RuleBytes() As Rule
+    Rule("a Bytes value has no cell at the calculator",
+         { "BYTESNEW", "BYTESOF", "BYTESARRAY", "BYTESLEN", "BYTEAT",
+           "BYTESSET", "BYTESFILL", "BYTESPUT", "BYTESPART", "BYTESJOIN",
+           "BYTESOFTEXT", "BYTESTEXT",
+           "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES" })
+
 Rem ---- what was left, and is now seedbuiltin's --------------------------
 
 Rem These were the free list — neither claimed nor excluded — and
@@ -348,7 +370,7 @@ Def Main()
     Rem rather than after. A name that is both excluded and in the
     Rem dictionary breaks the partition too — it is counted twice — so
     Rem the arithmetic would catch it either way, and say only that the
-    Rem numbers do not add up. These six say WHICH RULE was broken, which
+    Rem numbers do not add up. These seven say WHICH RULE was broken, which
     Rem is the whole difference between a failure and a diagnosis, so
     Rem they are asked first.
     Assert(NoneKnown(st, RuleHandle()), "NO HANDLE WORD REACHED THE DICTIONARY")
@@ -357,6 +379,7 @@ Def Main()
     Assert(NoneKnown(st, RuleEffect()), "NOR ANY OF THE THREE WAYS OF READING")
     Assert(NoneKnown(st, RuleNoCell()), "NOR THE ONES WITH NO CELL TO ANSWER WITH")
     Assert(NoneKnown(st, RuleSpelled()), "NOR A SECOND SPELLING OF A WORD THE DICTIONARY ALREADY HAS")
+    Assert(NoneKnown(st, RuleBytes()), "NOR A WORD THAT TAKES OR GIVES A BYTES VALUE")
 
     Print("--- the two parts cover the whole surface, once each ---")
     Assert(Length(claimed) + Length(excl) + Length(free) = Length(surface), "CLAIMED PLUS EXCLUDED PLUS FREE IS THE WHOLE DISPATCH, WITH NOTHING COUNTED TWICE")

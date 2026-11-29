@@ -1,0 +1,163 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem bytes.shoddy - Shoddy standard library: a value for raw bytes
+Rem
+Rem THIS MACHINE DECLARES NO WORDS. It is where the runtime's Bytes
+Rem words are documented. All of them are builtins, so they are callable
+Rem from any program with no Include at all. Including this file gives
+Rem you nothing, and is not needed to use them. lineshaft.shoddy does the
+Rem same for the control words.
+Rem
+Rem WHAT A BYTES VALUE IS. A byte is a whole number from 0 to 255. It is
+Rem the unit that files, networks and devices use. A Bytes value is a row
+Rem of bytes, held packed: one byte of memory for each byte, where an
+Rem array of numbers spends far more. It is a kind of value of its own,
+Rem beside Number, String, List, Array and record.
+Rem
+Rem NOTHING CHANGES ONCE MADE. BytesSet, BytesFill and BytesPut each
+Rem give a new value and leave the old one as it was, as SetNth does for
+Rem an array. The difference is the cost. The runtime holds the bytes in
+Rem blocks of 4,096, so a change copies one block and shares the rest. A
+Rem poke into a memory image of 65,536 bytes copies about four thousand
+Rem bytes, not all of them.
+Rem
+Rem POSITIONS COUNT FROM 1, as in every list, array and string in
+Rem Shoddy. A data sheet and a memory address count from 0. Add 1 to an
+Rem address or to an offset in a data sheet to get the position: the
+Rem byte at address 0 is ByteAt(b, 1).
+Rem
+Rem CHECKED, NEVER CUT. A value that is not a whole number from 0 to
+Rem 255, a position outside the value, or a range that runs past the end
+Rem stops the program. No word keeps the low eight bits of a number that
+Rem does not fit. A range of length 0 is allowed at any start from 1 to
+Rem the length plus 1, and it reads nothing and changes nothing.
+Rem
+Rem THE LIMIT. No word makes a Bytes value longer than 268,435,456
+Rem bytes. A word that would stops the program before it asks for the
+Rem memory. TryReadBytes answers an Err instead.
+Rem
+Rem TWO WAYS TO CARRY BYTES. ReadFile and the socket words give a
+Rem String that carries one byte in each character, and they still do.
+Rem BytesOfText and BytesText pass between that String and a Bytes value.
+Rem Use a Bytes value when you read or change single bytes, or when a
+Rem byte may be 0. Use the String when the bytes are text you will print.
+Rem
+Rem WHAT THE OTHER WORDS DO WITH A BYTES VALUE. Only =, <> and Print
+Rem know the kind. Two Bytes values are equal when their bytes are, and
+Rem a Bytes value never equals a String, an Array or a List. Print shows
+Rem Bytes(4) for a value of four bytes: the length, and no content. Every
+Rem other word stops, as it does for any kind it does not expect:
+Rem
+Rem   * Len, Left, Mid, Codes and the other string words stop with
+Rem     LEN expects a STRING, got BYTES. Use BytesText first.
+Rem   * Length, Nth, SetNth, Map, Fold and the other list and array
+Rem     words stop with NTH expects a LIST or ARRAY, got BYTES. Use
+Rem     BytesArray first, or the Bytes word: BytesLen, ByteAt, BytesSet.
+Rem   * WriteFile, AppendFile and TcpSend stop with
+Rem     WRITEFILE expects a STRING, got BYTES. Use WriteBytes, or
+Rem     BytesText first.
+Rem   * <, >, <= and >= stop: they compare two Numbers or two Strings.
+Rem
+Rem A list in braces, Dim, a record field and Let hold a Bytes value as
+Rem they hold any value.
+Rem
+Rem A MACHINE MAY HOLD ONE AS A CONSTANT. A top-level Let in a machine
+Rem may make a Bytes value with BytesOf or BytesNew, so a lookup table is
+Rem built once and not on every call. No other Bytes word may be used
+Rem there.
+Rem ==================================================================
+
+Rem ---- the builtins this machine documents ---------------------------
+Rem
+Rem NOT Defs. The engine dispatches these, and a Def whose name is a
+Rem builtin is refused. The flat reference is section 10 of
+Rem docs/spec.html, and the stack effects below are the ones the
+Rem compiler's own Effects.cs table declares.
+
+Rem ---- make and read ----
+
+Rem BytesNew(n As Number, v As Number) As Bytes          ( n v -- b )
+Rem     A value of n bytes, each of them v. BytesNew(0, 0) is the empty
+Rem     value. n is a whole number from 0 to 268,435,456.
+
+Rem BytesOf(xs As List Of Number) As Bytes               ( xs -- b )
+Rem     The numbers of a list or an array, as bytes, in order. Each must
+Rem     be a whole number from 0 to 255. BytesOf({ }) is the empty value.
+
+Rem BytesArray(b As Bytes) As Array Of Number            ( b -- arr )
+Rem     The bytes as an array of numbers: the inverse of BytesOf. Use it
+Rem     to hand the bytes to Map, Fold and the other sequence words.
+
+Rem BytesLen(b As Bytes) As Number                       ( b -- n )
+Rem     How many bytes the value holds.
+
+Rem ByteAt(b As Bytes, k As Number) As Number            ( b k -- n )
+Rem     The byte at position k, counted from 1. A position below 1 or
+Rem     above the length stops the program, and the message gives the
+Rem     length.
+
+Rem ---- change ----
+
+Rem BytesSet(b As Bytes, k As Number, v As Number) As Bytes
+Rem                                                      ( b k v -- b' )
+Rem     A value like b with v at position k. b is as it was.
+
+Rem BytesFill(b As Bytes, start As Number, len As Number, v As Number) As Bytes
+Rem                                                      ( b start len v -- b' )
+Rem     A value like b with v in each of the len bytes from start.
+
+Rem BytesPut(b As Bytes, start As Number, src As Bytes) As Bytes
+Rem                                                      ( b start src -- b' )
+Rem     A value like b with the bytes of src laid over it from start.
+Rem     The length does not change, so src must fit before the end.
+
+Rem ---- cut and join ----
+
+Rem BytesPart(b As Bytes, start As Number, len As Number) As Bytes
+Rem                                                      ( b start len -- b' )
+Rem     The len bytes of b from start, as a value of their own.
+
+Rem BytesJoin(a As Bytes, b As Bytes) As Bytes           ( a b -- ab )
+Rem     The bytes of a and then the bytes of b. Either may be empty. To
+Rem     build a value from many pieces, join them one at a time: a join
+Rem     copies at most one block of its left side.
+
+Rem ---- text, one character for each byte ----
+
+Rem BytesOfText(s As String) As Bytes                    ( s -- b )
+Rem     Each character of s as the byte of its code. A character whose
+Rem     code is above 255 stops the program. This is the way in from
+Rem     ReadFile and the socket words.
+
+Rem BytesText(b As Bytes) As String                      ( b -- s )
+Rem     Each byte as the character of that code: the inverse of
+Rem     BytesOfText. A byte of 0 becomes a real character of code 0.
+
+Rem ---- files ----
+Rem
+Rem The five file words need the file capability, and each passes the
+Rem file root check that every file word passes.
+
+Rem ReadBytes(path As String) As Bytes                   ( path -- b )
+Rem     The whole file as bytes. A file that cannot be opened stops the
+Rem     program, as ReadFile does. So does a file longer than the limit.
+
+Rem TryReadBytes(path As String) As Result               ( path -- r )
+Rem     ReadBytes with the failure reported: Ok(bytes), or Err(why, 0)
+Rem     where why is CANNOT READ 'path' (...) ending NO SUCH FILE,
+Rem     IS A DIRECTORY, ACCESS DENIED, UNREADABLE, TOO LONG or
+Rem     OUTSIDE THE FILE ROOT.
+
+Rem WriteBytes(path As String, b As Bytes)               ( path b -- )
+Rem     Write the bytes as the whole file, replacing what was there. An
+Rem     empty value writes a file of no bytes.
+
+Rem TryWriteBytes(path As String, b As Bytes) As Boolean ( path b -- ok )
+Rem     WriteBytes with the failure reported: True when the file is
+Rem     written, False when it cannot be.
+
+Rem AppendBytes(path As String, b As Bytes)              ( path b -- )
+Rem     Add the bytes to the end of the file. A missing file is made.
+Rem ==================================================================

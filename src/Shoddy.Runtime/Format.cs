@@ -84,6 +84,11 @@ public static class Printer
             case VType.Scribbler:
                 o.Write($"Scribbler({v.Scribbler!.Width}, {v.Scribbler.Height})");
                 break;
+            case VType.Bytes:
+                // The length and no content: a long value must not flood a
+                // log. BytesHex and BytesDump show the bytes when wanted.
+                o.Write($"Bytes({v.Bytes!.Length})");
+                break;
         }
     }
 

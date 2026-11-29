@@ -34,7 +34,13 @@ public class BytesDocsTests
         "BytesSet", "BytesFill", "BytesPut", "BytesPart", "BytesJoin",
         "BytesOfText", "BytesText",
         "ReadBytes", "TryReadBytes", "WriteBytes", "TryWriteBytes", "AppendBytes",
+        "BytesLookup", "BytesSpread", "BytesPick", "BytesTurn",
+        "BytesAnd", "BytesOr", "BytesXor",
     };
+
+    /// <summary>The four bit builtins of slice 2. They work on numbers, so
+    /// bool.shoddy and its page document them, not the bytes page.</summary>
+    static readonly string[] BitWords = { "BitAnd", "BitOr", "BitXor", "BitCount" };
 
     static string Doc(params string[] parts) =>
         File.ReadAllText(Path.Combine(new[] { Root }.Concat(parts).ToArray()));
@@ -60,6 +66,37 @@ public class BytesDocsTests
         string text = Doc(file.Split('/'));
         foreach (string word in Words)
             Assert.True(Regex.IsMatch(text, $@"\b{word}\b"), $"{file} does not list {word}");
+    }
+
+    [Theory]
+    [InlineData("docs/spec.html")]
+    [InlineData("docs/quickref.html")]
+    [InlineData("docs/machines/bool.html")]
+    [InlineData("machines/bool.shoddy")]
+    [InlineData("vscode-shoddy/syntaxes/shoddy.tmLanguage.json")]
+    public void S1_7_EachBitWordIsListedWhereWordsAreListed(string file)
+    {
+        string text = Doc(file.Split('/'));
+        foreach (string word in BitWords)
+            Assert.True(Regex.IsMatch(text, $@"\b{word}\b"), $"{file} does not list {word}");
+    }
+
+    [Fact]
+    public void S1_7_TheSurfaceTestPlacesTheFourBitWords()
+    {
+        // BITCOUNT is seedbool's POPCOUNT under another name, so it joins
+        // that rule. The other three are claimed: seedbool has calculator
+        // words of the same names, so no rule excludes them.
+        string text = Doc("tst", "builtinsurfacetest.shoddy");
+        string surface = Between(text, "Def BuiltinsA()", "Rem ---- what is deliberately absent");
+        string rules = Between(text, "Def Excluded()", "Rem ---- what was left");
+        string spelled = Between(text, "Def RuleSpelled() As Rule", "Def RuleBytes() As Rule");
+        foreach (string word in BitWords)
+            Assert.Contains("\"" + word.ToUpperInvariant() + "\"", surface);
+        Assert.Contains("\"BITCOUNT\"", spelled);
+        Assert.Single(Regex.Matches(rules, "\"BITCOUNT\""));
+        foreach (string word in new[] { "BITAND", "BITOR", "BITXOR" })
+            Assert.DoesNotContain("\"" + word + "\"", rules);
     }
 
     [Fact]
@@ -100,6 +137,45 @@ public class BytesDocsTests
     }
 
     [Fact]
+    public void S1_7_TheWholeValueExampleOnTheBytesPagePrintsWhatThePageSays()
+    {
+        string page = Doc("docs", "machines", "bytes.html");
+        string program = Code(Between(page, "<pre id=\"bytes-whole-example\"><code>", "</code></pre>"));
+        string expected = Code(Between(page, "<pre id=\"bytes-whole-example-out\"><code>", "</code></pre>"));
+        var (exit, output, err) = Run(program);
+        Assert.True(exit == 0, err);
+        Assert.Equal(expected + "\n", output);
+    }
+
+    [Fact]
+    public void S1_7_TheBitWordsExampleOnTheErrorsPageDoesWhatItsLabelSays()
+    {
+        string block = Between(Doc("docs", "errors.html"), "<div class=\"err\" id=\"rt-bits\">", "<h3 id=\"rt-seq\">");
+        string broken = Code(Regex.Match(block,
+            "<div class=\"bad\"><b>Broken</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline).Groups[1].Value);
+        string mended = Code(Regex.Match(block,
+            "<div class=\"good\"><b>Fixed</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline).Groups[1].Value);
+        var (badExit, _, badErr) = Run(broken);
+        Assert.Equal(1, badExit);
+        Assert.Contains("BITAND: value -1 is outside 0 to 2 ^ 53 - 1", badErr);
+        var (goodExit, goodOut, goodErr) = Run(mended);
+        Assert.True(goodExit == 0, goodErr);
+        Assert.Equal("255\n", goodOut);
+
+        foreach ((string shown, string program, string given) in new[]
+        {
+            ("{WORD}: value {v} is outside 0 to 2 ^ 53 - 1", "Print(BitCount(2 ^ 53))", "BITCOUNT: value 9.007199255e+15 is outside 0 to 2 ^ 53 - 1"),
+            ("{WORD}: value {v} is not a whole number", "Print(BitXor(0.5, 1))", "BITXOR: value 0.5 is not a whole number"),
+        })
+        {
+            Assert.Contains("<code>" + shown + "</code>", block);
+            var (exit, _, err) = Run("Def Main()\n    " + program + "\n");
+            Assert.Equal(1, exit);
+            Assert.Contains(given, err);
+        }
+    }
+
+    [Fact]
     public void S1_7_EveryExampleInTheBytesSectionOfTheErrorsPageDoesWhatItsLabelSays()
     {
         string section = Between(Doc("docs", "errors.html"), "<h3 id=\"rt-bytes\">", "<h3 id=\"rt-io\">");
@@ -107,7 +183,7 @@ public class BytesDocsTests
             "<div class=\"bad\"><b>Broken</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
         var mended = Regex.Matches(section,
             "<div class=\"good\"><b>Fixed</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
-        Assert.Equal(5, broken.Count);
+        Assert.Equal(8, broken.Count);
         Assert.Equal(broken.Count, mended.Count);
 
         string[] stops =
@@ -117,6 +193,9 @@ public class BytesDocsTests
             "BYTEAT: position 0 is outside a value of 4 bytes",
             "BYTESNEW: length -1 is outside 0 to 268435456",
             "READBYTES: cannot open 'no-such-file.bin'",
+            "BYTESLOOKUP: the table is 255 bytes, and it must be 256",
+            "BYTESTURN: distance 1.5 is not a whole number",
+            "BYTESAND: a value of 2 bytes and a value of 1 bytes are not the same length",
         };
         for (int k = 0; k < broken.Count; k++)
         {
@@ -132,6 +211,9 @@ public class BytesDocsTests
             "7\nBytes(2)\n",
             "Bytes(0)\n",
             "CANNOT READ 'no-such-file.bin' (NO SUCH FILE)\n",
+            "Bytes(2)\n",
+            "Array(3, 1, 2)\n",
+            "Array(15, 15)\n",
         };
         for (int k = 0; k < mended.Count; k++)
         {
@@ -161,6 +243,12 @@ public class BytesDocsTests
             ("{WORD}: the result would be {n} bytes, and the limit is 268435456", "Print(BytesJoin(BytesNew(268435456, 0), BytesNew(2, 0)))", "BYTESJOIN: the result would be 268435458 bytes, and the limit is 268435456"),
             ("WRITEBYTES: cannot open '{path}'", "WriteBytes(\".\", BytesNew(1, 0))", "WRITEBYTES: cannot open '.'"),
             ("APPENDBYTES: cannot open '{path}'", "AppendBytes(\".\", BytesNew(1, 0))", "APPENDBYTES: cannot open '.'"),
+            ("{WORD}: the table is {n} bytes, and it must be {m}", "Print(BytesSpread(BytesNew(2, 0), BytesNew(256, 0), 3))", "BYTESSPREAD: the table is 256 bytes, and it must be 768"),
+            ("BYTESSPREAD: count {n} is outside 1 to 256", "Print(BytesSpread(BytesNew(2, 0), BytesNew(256, 0), 0))", "BYTESSPREAD: count 0 is outside 1 to 256"),
+            ("BYTESSPREAD: count {n} is not a whole number", "Print(BytesSpread(BytesNew(2, 0), BytesNew(256, 0), 0.5))", "BYTESSPREAD: count 0.5 is not a whole number"),
+            ("BYTESTURN: distance {k} is not a whole number", "Print(BytesTurn(BytesNew(2, 0), 0.5))", "BYTESTURN: distance 0.5 is not a whole number"),
+            ("{WORD}: a value of {a} bytes and a value of {b} bytes are not the same length", "Print(BytesXor(BytesNew(2, 0), BytesNew(3, 0)))", "BYTESXOR: a value of 2 bytes and a value of 3 bytes are not the same length"),
+            ("{WORD}: position {k} is outside a value of {n} bytes", "Print(BytesPick(BytesNew(2, 0), ToArray({ 3 })))", "BYTESPICK: position 3 is outside a value of 2 bytes"),
         };
         foreach ((string shown, string program, string given) in cases)
         {

@@ -40,6 +40,9 @@ public static class Effects
         ["LOG"] = new(1, 1), ["LOG10"] = new(1, 1), ["PI"] = new(0, 1),
         ["RND"] = new(0, 1), ["SEED"] = new(1, 0),
         ["ERF"] = new(1, 1), ["GAMMAP"] = new(2, 1), ["BETAI"] = new(3, 1),
+        // bits
+        ["BITAND"] = new(2, 1), ["BITOR"] = new(2, 1), ["BITXOR"] = new(2, 1),
+        ["BITCOUNT"] = new(1, 1),
         // errors and testing
         ["ERROR"] = new(1, 0), ["ASSERT"] = new(2, 0), ["INSTR"] = new(2, 1),
         // comparison and logic
@@ -75,6 +78,9 @@ public static class Effects
         ["BYTESFILL"] = new(4, 1), ["BYTESPUT"] = new(3, 1),
         ["BYTESPART"] = new(3, 1), ["BYTESJOIN"] = new(2, 1),
         ["BYTESOFTEXT"] = new(1, 1), ["BYTESTEXT"] = new(1, 1),
+        ["BYTESLOOKUP"] = new(2, 1), ["BYTESSPREAD"] = new(3, 1),
+        ["BYTESPICK"] = new(2, 1), ["BYTESTURN"] = new(2, 1),
+        ["BYTESAND"] = new(2, 1), ["BYTESOR"] = new(2, 1), ["BYTESXOR"] = new(2, 1),
         ["READBYTES"] = new(1, 1), ["TRYREADBYTES"] = new(1, 1),
         ["WRITEBYTES"] = new(2, 0), ["TRYWRITEBYTES"] = new(2, 1),
         ["APPENDBYTES"] = new(2, 0),

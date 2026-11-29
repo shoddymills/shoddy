@@ -1435,6 +1435,28 @@ default is the right answer.</p>
 </div>
 </div>
 
+<div class="err" id="rt-bits">
+<p class="emsg"><code>{WORD}: value {v} is outside 0 to 2 ^ 53 - 1</code>
+<code>{WORD}: value {v} is not a whole number</code></p>
+<p><code>BitAnd</code>, <code>BitOr</code>, <code>BitXor</code> and
+<code>BitCount</code> work on a bit pattern: a whole number from 0 to
+2 ^ 53 - 1, the largest whole number a Number holds exactly. A negative
+number, a fraction, a larger number, an infinity and a value that is not a
+number each stop the program. No bit word keeps part of a number and drops
+the rest.</p>
+<p>A negative number has no bit pattern until you choose a width for it. In
+8 bits, -1 is the pattern 255: add 2 ^ 8 to it. <code>BoolUnsigned</code>
+in <a href="machines/bool.html">bool</a> does this for any width. The Bool
+bit words check their own arguments, so they stop with Bool's message and
+name the Bool word.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BitAnd(0 - 1, 255))     ' -1 is not a bit pattern</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BitAnd(0 - 1 + 2 ^ 8, 255))   ' 255, -1 in 8 bits</code></pre></div>
+</div>
+</div>
+
 <h3 id="rt-seq">Sequences and strings</h3>
 
 <div class="err">
@@ -1649,7 +1671,8 @@ cause is a memory address or an offset from a data sheet, which counts from
 <p><code>BytesFill</code>, <code>BytesPut</code> and <code>BytesPart</code>
 work on a run of bytes: a start and a length. The run must end at or before
 the end of the value. A run of length 0 may start anywhere from 1 to the
-length plus 1.</p>
+length plus 1. <code>BytesPick</code> stops on the first position in its
+order that is outside the value.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Let memory = BytesNew(4, 7)
@@ -1701,6 +1724,52 @@ with <code>TryReadBytes</code>, which gives a <code>Result</code>, or with
 
 Def Main()
     Print(Show(TryReadBytes("no-such-file.bin")))</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: the table is {n} bytes, and it must be {m}</code>
+<code>BYTESSPREAD: count {n} is outside 1 to 256</code>
+<code>BYTESSPREAD: count {n} is not a whole number</code></p>
+<p>A table for <code>BytesLookup</code> holds one byte for each of the 256
+byte values, so it is exactly 256 bytes long. A table for
+<code>BytesSpread(b, table, n)</code> holds <code>n</code> bytes for each
+byte value, so it is exactly <code>256 * n</code> bytes long, and
+<code>n</code> is a whole number from 1 to 256. The message gives the
+length the table has and the length it needs.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesLookup(BytesOf({ 1, 2 }), BytesNew(255, 0)))   ' one short</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BytesLookup(BytesOf({ 1, 2 }), BytesNew(256, 0)))   ' Bytes(2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>BYTESTURN: distance {k} is not a whole number</code></p>
+<p><code>BytesTurn(b, k)</code> turns a value round by <code>k</code>
+bytes. <code>k</code> may be negative or larger than the value, and it is
+taken modulo the length. It must still be a whole number: there is no half
+of a byte to turn by.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesTurn(BytesOf({ 1, 2, 3 }), 1.5))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BytesArray(BytesTurn(BytesOf({ 1, 2, 3 }), Round(1.5))))   ' Array(3, 1, 2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: a value of {a} bytes and a value of {b} bytes are not the same length</code></p>
+<p><code>BytesAnd</code>, <code>BytesOr</code> and <code>BytesXor</code>
+pair byte 1 with byte 1, byte 2 with byte 2, and so on. Two values of
+different lengths leave bytes with no partner, so the word stops. Make a
+mask as long as the value, for example with <code>BytesNew</code>.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesAnd(BytesOf({ 255, 15 }), BytesOf({ 15 })))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(BytesArray(BytesAnd(BytesOf({ 255, 15 }), BytesNew(2, 15))))   ' Array(15, 15)</code></pre></div>
 </div>
 </div>
 

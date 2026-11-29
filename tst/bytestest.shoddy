@@ -11,8 +11,10 @@ Rem
 Rem WHAT THIS IS FOR. A Bytes value is a row of bytes, held packed. A
 Rem change gives a new value and leaves the old one as it was. This
 Rem suite holds the words that make, read, change, cut, join and file
-Rem one to their answers. Each assertion names its story in the bytes
-Rem feature file, S1.1 to S1.6.
+Rem one to their answers, and the words that change a whole value in one
+Rem pass. It holds the four bit builtins to theirs, and Bool's bit words
+Rem to the answers they gave before they called the builtins. Each
+Rem assertion names its story in the bytes feature file, S1.1 to S2.4.
 Rem
 Rem WHAT IS NOT HERE. A word that stops the program ends a suite, so
 Rem every stop is a C# test in src/Shoddy.Tests/BytesTests.cs, with its
@@ -32,6 +34,8 @@ Rem tst/bytes-bench.shoddy.
 Rem
 Rem Run: ./build.sh run tst/bytestest.shoddy   (from the repo root)
 Rem ==================================================================
+
+Include "../machines/bool.shoddy"
 
 Let ceilingMs = 5000
 Let imageSize = 65536
@@ -115,6 +119,23 @@ Def JoinLoop(n As Number, piece As Bytes, acc As Bytes) As Bytes
     Else
         JoinLoop(n - 1, piece, BytesJoin(acc, piece))
 
+Rem n calls of BoolBitAnd, added up: the bench's Bit AND line.
+Def AndLoop(n As Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        AndLoop(n - 1, acc + BoolBitAnd(4042322160 + n, 16711935))
+
+Rem Byte i of a table of 2,048 for BytesSpread to eight bytes: the eight
+Rem bits of byte value Floor(i / 8), the high bit first, each as 0 or 1.
+Def SpreadBit(i As Number) As Number
+    Floor(Floor(i / 8) / 2 ^ (7 - (i Mod 8))) Mod 2
+
+Rem Position n of an order that reads 20,480 bytes as 8 rows of 2,560 and
+Rem gives them column by column, as a screen laid out in character cells.
+Def CellOrder(n As Number) As Number
+    ((n - 1) Mod 8) * 2560 + Floor((n - 1) / 8) + 1
+
 Def Timed(what As String, ms As Number)
     Print("  " & what & ": " & Str(Round(ms)) & " ms")
     Assert(ms < ceilingMs, Upper(what) & " TAKES UNDER FIVE SECONDS")
@@ -128,6 +149,10 @@ Def Main()
     Text()
     Files()
     LikeAnyValue()
+    BitWords()
+    BoolOnBits()
+    WholeValue()
+    AcrossTwo()
     BenchLoops()
     Print("")
     Print("ALL ASSERTIONS PASSED")
@@ -291,8 +316,105 @@ Def LikeAnyValue()
     Assert(Nth(arr, 1) = Nothing(), "S1.6 AND DIM FILLS ONE WITH THEM")
     Assert(arr = ToArray({ Nothing(), c, Nothing() }), "S1.6 ARRAYS THAT HOLD EQUAL BYTES ARE EQUAL")
 
+Def BitWords()
+    Print("--- S2.1 bit builtins ---")
+    Assert(BitAnd(12, 10) = 8, "S2.1 BITAND(12, 10) IS 8")
+    Assert(BitOr(12, 10) = 14, "S2.1 BITOR(12, 10) IS 14")
+    Assert(BitXor(12, 10) = 6, "S2.1 BITXOR(12, 10) IS 6")
+    Assert(BitCount(255) = 8, "S2.1 BITCOUNT(255) IS 8, THE BITS THAT ARE 1")
+    Assert(BitCount(0) = 0, "S2.1 BITCOUNT(0) IS 0")
+    Assert(BitCount(2 ^ 53 - 1) = 53, "S2.1 BITCOUNT(2 ^ 53 - 1) IS 53")
+    Assert(BitAnd(2 ^ 53 - 1, 2 ^ 52) = 2 ^ 52, "S2.1 BITAND AT THE TOP BIT IS EXACTLY 2 ^ 52")
+    Assert(BitOr(2 ^ 53 - 1, 1) = 2 ^ 53 - 1, "S2.1 BITOR AT THE TOP OF THE RANGE IS EXACT")
+    Assert(BitXor(2 ^ 53 - 1, 2 ^ 53 - 1) = 0, "S2.1 BITXOR OF THE TOP OF THE RANGE WITH ITSELF IS 0")
+    Assert(BitOr(Negate(0), 5) = 5, "S2.1 NEGATIVE ZERO IS TAKEN AS 0")
+    Assert(BitCount(Negate(0)) = 0, "S2.1 AND HAS NO BITS THAT ARE 1")
+    Assert(BitAnd(4042322160, 16711935) = 15728880, "S2.1 F0F0F0F0 AND 00FF00FF IS 00F000F0")
+    Assert(BitXor(BitXor(123456789, 987654321), 987654321) = 123456789, "S2.1 XOR TWICE WITH ONE MASK GIVES THE NUMBER BACK")
+
+Def BoolOnBits()
+    Print("--- S2.2 Bool on the builtins ---")
+    Assert(BoolBitAnd(12, 10) = BitAnd(12, 10), "S2.2 BOOLBITAND GIVES WHAT BITAND GIVES")
+    Assert(BoolBitOr(12, 10) = BitOr(12, 10), "S2.2 BOOLBITOR GIVES WHAT BITOR GIVES")
+    Assert(BoolBitXor(12, 10) = BitXor(12, 10), "S2.2 BOOLBITXOR GIVES WHAT BITXOR GIVES")
+    Assert(BoolBitNand(12, 10, 8) = 247, "S2.2 BOOLBITNAND IS THE COMPLEMENT OF AND WITHIN THE WIDTH")
+    Assert(BoolBitNor(12, 10, 8) = 241, "S2.2 BOOLBITNOR IS THE COMPLEMENT OF OR")
+    Assert(BoolBitXnor(12, 10, 8) = 249, "S2.2 BOOLBITXNOR IS THE COMPLEMENT OF XOR")
+    Assert(BoolPopCount(2 ^ 53 - 1) = BitCount(2 ^ 53 - 1), "S2.2 BOOLPOPCOUNT GIVES WHAT BITCOUNT GIVES")
+
+Def WholeValue()
+    Print("--- S2.3 whole-value words ---")
+    Let rev = BytesOf(Map(Range(0, 255), Fn(n) => 255 - n))
+    Assert(BytesLookup(BytesOf({ 0, 1, 2 }), rev) = BytesOf({ 255, 254, 253 }), "S2.3 BYTESLOOKUP LOOKS BYTE V UP AT POSITION V + 1")
+    Assert(BytesLookup(BytesOf(Range(0, 255)), rev) = rev, "S2.3 AND LOOKS UP EVERY BYTE VALUE")
+    Assert(BytesLookup(Nothing(), rev) = Nothing(), "S2.3 AN EMPTY VALUE LOOKS UP AS EMPTY")
+    Let tenK = Ramp(1, 10000)
+    Assert(BytesLookup(BytesLookup(tenK, rev), rev) = tenK, "S2.3 A VALUE LONGER THAN A BLOCK LOOKED UP TWICE IN THE REVERSE TABLE IS ITSELF")
+    Let pairs = BytesOf(Map(Range(0, 511), Fn(i) => Ifte(i Mod 2 = 0, Floor(i / 2), 255 - Floor(i / 2))))
+    Assert(BytesSpread(BytesOf({ 0, 7 }), pairs, 2) = BytesOf({ 0, 255, 7, 248 }), "S2.3 BYTESSPREAD TURNS BYTE V INTO THE N BYTES FROM POSITION V * N + 1")
+    Assert(BytesSpread(tenK, rev, 1) = BytesLookup(tenK, rev), "S2.3 A SPREAD TO ONE BYTE IS A LOOKUP")
+    Assert(BytesSpread(Nothing(), pairs, 2) = Nothing(), "S2.3 AN EMPTY VALUE SPREADS TO AN EMPTY VALUE")
+    Let spread = BytesSpread(Ramp(1, 3000), pairs, 2)
+    Assert(BytesLen(spread) = 6000, "S2.3 A SPREAD ACROSS A BLOCK EDGE IS N TIMES AS LONG")
+    Assert(ByteAt(spread, 4095) = 2048 Mod 251 And ByteAt(spread, 4096) = 255 - (2048 Mod 251), "S2.3 AND ITS BYTES ARE RIGHT AT THE EDGE")
+    Assert(ByteAt(spread, 4097) = 2049 Mod 251 And ByteAt(spread, 6000) = 255 - (3000 Mod 251), "S2.3 AND AFTER IT, TO THE END")
+    Let threes = BytesOf(Map(Range(0, 767), Fn(i) => Floor(i / 3)))
+    Let thrice = BytesSpread(Ramp(1, 2000), threes, 3)
+    Assert(BytesLen(thrice) = 6000, "S2.3 A SPREAD TO THREE BYTES IS THREE TIMES AS LONG")
+    Assert(ByteAt(thrice, 4096) = 1366 Mod 251 And ByteAt(thrice, 4097) = 1366 Mod 251 And ByteAt(thrice, 4098) = 1366 Mod 251, "S2.3 AND A GROUP THAT CROSSES A BLOCK EDGE IS WHOLE")
+    Assert(ByteAt(thrice, 4099) = 1367 Mod 251 And ByteAt(thrice, 6000) = 2000 Mod 251, "S2.3 AND THE GROUPS AFTER IT ARE RIGHT, TO THE END")
+    Let wide = BytesOf(Map(Range(0, 65535), Fn(i) => Floor(i / 256)))
+    Assert(BytesSpread(BytesOf({ 3, 250 }), wide, 256) = BytesJoin(BytesNew(256, 3), BytesNew(256, 250)), "S2.3 A SPREAD TO 256 BYTES, THE MOST THERE IS")
+    Assert(BytesPick(BytesOf({ 10, 20, 30 }), ToArray({ 3, 1, 1, 2 })) = BytesOf({ 30, 10, 10, 20 }), "S2.3 BYTESPICK TAKES BYTE I FROM POSITION ORDER(I)")
+    Assert(BytesPick(BytesOf({ 10, 20, 30 }), { 2, 2 }) = BytesOf({ 20, 20 }), "S2.3 THE ORDER MAY BE A LIST")
+    Assert(BytesPick(BytesOf({ 10, 20, 30 }), ToArray({ })) = Nothing(), "S2.3 AN EMPTY ORDER PICKS AN EMPTY VALUE")
+    Assert(BytesPick(tenK, ToArray(Range(1, 10000))) = tenK, "S2.3 PICKING EVERY POSITION IN ORDER GIVES THE VALUE BACK")
+    Assert(BytesPick(tenK, ToArray(Reverse(Range(1, 10000)))) = BytesOf(Reverse(RampList(1, 10000))), "S2.3 AND IN REVERSE GIVES IT BACKWARDS")
+    Let five = BytesOf({ 1, 2, 3, 4, 5 })
+    Assert(BytesTurn(five, 2) = BytesOf({ 3, 4, 5, 1, 2 }), "S2.3 BYTESTURN STARTS AT BYTE K + 1 AND WRAPS ROUND")
+    Assert(BytesTurn(five, 0 - 1) = BytesOf({ 5, 1, 2, 3, 4 }), "S2.3 A TURN OF -1 MOVES THE LAST BYTE TO THE FRONT")
+    Assert(BytesTurn(five, 0) = five, "S2.3 A TURN OF 0 IS THE VALUE ITSELF")
+    Assert(BytesTurn(five, 5) = five, "S2.3 AND SO IS A WHOLE TURN")
+    Assert(BytesTurn(five, 7) = BytesTurn(five, 2), "S2.3 K IS TAKEN MODULO THE LENGTH")
+    Assert(BytesTurn(five, 0 - 6) = BytesTurn(five, 0 - 1), "S2.3 AND SO IS A NEGATIVE K, AS WRAP TAKES IT")
+    Assert(BytesTurn(five, 10 ^ 15 + 2) = BytesTurn(five, 2), "S2.3 EVEN A VERY LARGE ONE")
+    Assert(BytesTurn(Nothing(), 3) = Nothing(), "S2.3 AN EMPTY VALUE TURNS TO AN EMPTY VALUE")
+    Assert(BytesTurn(tenK, 4096) = BytesJoin(BytesPart(tenK, 4097, 5904), BytesPart(tenK, 1, 4096)), "S2.3 A TURN FROM A BLOCK EDGE")
+    Assert(BytesTurn(tenK, 5000) = BytesJoin(BytesPart(tenK, 5001, 5000), BytesPart(tenK, 1, 5000)), "S2.3 AND FROM A POSITION OFF ONE")
+
+Def AcrossTwo()
+    Print("--- S2.4 AND, OR and XOR across two values ---")
+    Let a = BytesOf({ 12, 255 })
+    Let b = BytesOf({ 10, 15 })
+    Assert(BytesAnd(a, b) = BytesOf({ 8, 15 }), "S2.4 BYTESAND GIVES 8, 15")
+    Assert(BytesOr(a, b) = BytesOf({ 14, 255 }), "S2.4 BYTESOR GIVES 14, 255")
+    Assert(BytesXor(a, b) = BytesOf({ 6, 240 }), "S2.4 BYTESXOR GIVES 6, 240")
+    Assert(BytesAnd(Nothing(), Nothing()) = Nothing(), "S2.4 TWO EMPTY VALUES GIVE AN EMPTY VALUE")
+    Let tenK = Ramp(1, 10000)
+    Let other = Ramp(2, 10001)
+    Assert(BytesXor(tenK, tenK) = BytesNew(10000, 0), "S2.4 A VALUE XOR ITSELF ACROSS BLOCKS IS ALL ZERO")
+    Assert(BytesAnd(tenK, BytesNew(10000, 255)) = tenK, "S2.4 AND WITH ALL ONES IS THE VALUE")
+    Assert(BytesOr(tenK, BytesNew(10000, 0)) = tenK, "S2.4 OR WITH ZERO IS THE VALUE")
+    Assert(BytesXor(BytesXor(tenK, other), other) = tenK, "S2.4 XOR TWICE WITH ONE MASK GIVES THE VALUE BACK")
+    Assert(BytesArray(BytesAnd(tenK, other)) = ToArray(ZipWith(RampList(1, 10000), RampList(2, 10001), Fn(x, y) => BitAnd(x, y))), "S2.4 EACH BYTE OF BYTESAND IS BITAND OF THE TWO BYTES")
+    Assert(BytesArray(BytesOr(tenK, other)) = ToArray(ZipWith(RampList(1, 10000), RampList(2, 10001), Fn(x, y) => BitOr(x, y))), "S2.4 AND EACH BYTE OF BYTESOR IS BITOR")
+
 Def BenchLoops()
     Print("--- the bench loops, each once, under a loose ceiling ---")
+    Let a0 = Ticks()
+    Let anded = AndLoop(100000, 0)
+    Let a1 = Ticks()
+    Assert(anded = 1581183693904, "S2.2 THE 100,000 CALLS OF BOOLBITAND ADD UP TO 1,581,183,693,904")
+    Timed("a hundred thousand BoolBitAnd", a1 - a0)
+    Let screen = BytesOf(Map(Range(1, 20480), Fn(n) => n Mod 256))
+    Let order = ToArray(Map(Range(1, 20480), CellOrder))
+    Let pixels = BytesOf(Map(Range(0, 2047), SpreadBit))
+    Let w0 = Ticks()
+    Let shown = BytesSpread(BytesPick(BytesTurn(screen, 2560), order), pixels, 8)
+    Let w1 = Ticks()
+    Assert(BytesLen(shown) = 163840, "S2.3 THE THREE CALLS ON 20,480 BYTES GIVE 163,840")
+    Assert(Total(shown) = 81920, "S2.3 AND ONE BYTE FOR EACH BIT THAT WAS 1, 81,920 OF THEM")
+    Timed("a turn, a pick and a spread to eight", w1 - w0)
     Let t0 = Ticks()
     Let image = PokeLoop(10000, BytesNew(imageSize, 0))
     Let t1 = Ticks()

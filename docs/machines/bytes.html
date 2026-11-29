@@ -162,6 +162,68 @@ program.</td></tr>
 byte of 0 becomes a real character of code 0.</td></tr>
 </table>
 
+<h3>Change the whole value</h3>
+<p>Each of these reads every byte once and gives a new value. An emulator
+uses them to turn a block of memory into another layout, such as the bytes
+of a screen into its pixels, with no loop of its own. A <strong>table</strong>
+here is a Bytes value that holds one answer for each of the 256 byte
+values. A machine can hold a table as a constant made with
+<code>BytesOf</code>.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesLookup(b, table)</td><td>Each byte <code>v</code> of
+<code>b</code> replaced by the byte of the table at position
+<code>v + 1</code>. The table must be exactly 256 bytes long.</td></tr>
+<tr><td>BytesSpread(b, table, n)</td><td>Each byte <code>v</code> replaced by
+the <code>n</code> bytes of the table that start at position
+<code>v * n + 1</code>. <code>n</code> is a whole number from 1 to 256, and
+the table must be exactly <code>256 * n</code> bytes long. The result is
+<code>n</code> times as long as <code>b</code>.</td></tr>
+<tr><td>BytesPick(b, order)</td><td>A value as long as <code>order</code>.
+Its byte <code>i</code> is the byte of <code>b</code> at position
+<code>order(i)</code>. <code>order</code> is an array or a list of
+positions. A position may come twice, or not at all.</td></tr>
+<tr><td>BytesTurn(b, k)</td><td><code>b</code> turned round. The result
+starts at byte <code>k + 1</code> and wraps round to end with the first
+<code>k</code> bytes. <code>k</code> may be any whole number, and it is
+taken modulo the length as <code>Wrap</code> takes it, so a <code>k</code>
+of -1 moves the last byte to the front.</td></tr>
+</table>
+
+<h3>AND, OR and XOR across two values</h3>
+<p>These do the bit builtins <code>BitAnd</code>, <code>BitOr</code> and
+<code>BitXor</code> to each pair of bytes at once. The two values must be
+the same length. The <a href="bool.html">bool page</a> documents the bit
+builtins on numbers.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesAnd(a, b)</td><td>Byte <code>i</code> is
+<code>BitAnd</code> of byte <code>i</code> of <code>a</code> and byte
+<code>i</code> of <code>b</code>. Masking a block of memory is one
+call.</td></tr>
+<tr><td>BytesOr(a, b)</td><td>Byte <code>i</code> is <code>BitOr</code> of
+the two bytes.</td></tr>
+<tr><td>BytesXor(a, b)</td><td>Byte <code>i</code> is <code>BitXor</code> of
+the two bytes. XOR with the same value twice gives the first value
+back.</td></tr>
+</table>
+<p>This program spreads two bytes of a screen into sixteen pixels, one byte
+of 0 or 1 for each bit. The table holds the eight bits of each byte value,
+the high bit first. It also turns the two bytes round and masks them:</p>
+<pre id="bytes-whole-example"><code>Def Bit(i As Number) As Number
+    Floor(Floor(i / 8) / 2 ^ (7 - (i Mod 8))) Mod 2
+
+Def Main()
+    Let screen = BytesOf({ 129, 60 })
+    Let bits = BytesOf(Map(Range(0, 2047), Bit))
+    Print(BytesArray(BytesSpread(screen, bits, 8)))
+    Print(BytesArray(BytesTurn(screen, 1)))
+    Print(BytesArray(BytesAnd(screen, BytesOf({ 15, 15 }))))</code></pre>
+<p>You should see:</p>
+<pre id="bytes-whole-example-out"><code>Array(1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0)
+Array(60, 129)
+Array(1, 12)</code></pre>
+
 <h3>Files</h3>
 <p>A mill is a complete Shoddy program, and its manifest lists the
 capabilities it needs. These five words need the <code>file</code>

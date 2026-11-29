@@ -1,6 +1,7 @@
 // Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
 // Licensed under the MIT License. See the LICENSE file in the project root.
 
+using System.Numerics;
 using System.Text;
 
 namespace Shoddy.Runtime;
@@ -320,5 +321,79 @@ public sealed class Blob
             made[k] = block;
         }
         return new Blob(made, length);
+    }
+
+    // ---- whole-value changes: each reads every byte once ------------------
+
+    /// <summary>Each byte v replaced by table[v]. The table is 256 long.</summary>
+    public Blob Lookup(ReadOnlySpan<byte> table)
+    {
+        if (Length == 0) return Empty;
+        byte[][] made = NewBlocks(Length);
+        for (int k = 0; k < made.Length; k++)
+        {
+            byte[] from = blocks[k], to = made[k];
+            for (int i = 0; i < from.Length; i++) to[i] = table[from[i]];
+        }
+        return new Blob(made, Length);
+    }
+
+    /// <summary>Each byte v replaced by the n bytes of the table from
+    /// v * n. The table is 256 * n long, and the caller has checked the
+    /// length of the result. A group of n may cross a block edge of the
+    /// result, so it is copied in up to two pieces.</summary>
+    public Blob Spread(ReadOnlySpan<byte> table, int n)
+    {
+        int length = Length * n;
+        if (length == 0) return Empty;
+        byte[][] made = NewBlocks(length);
+        int outBlock = 0, outAt = 0;
+        foreach (byte[] from in blocks)
+            foreach (byte v in from)
+            {
+                ReadOnlySpan<byte> group = table.Slice(v * n, n);
+                while (group.Length > 0)
+                {
+                    byte[] to = made[outBlock];
+                    int room = to.Length - outAt;
+                    int take = Math.Min(room, group.Length);
+                    group[..take].CopyTo(to.AsSpan(outAt));
+                    group = group[take..];
+                    outAt += take;
+                    if (outAt == to.Length && outBlock + 1 < made.Length) { outBlock++; outAt = 0; }
+                }
+            }
+        return new Blob(made, length);
+    }
+
+    /// <summary>The bytes from k to the end, then the first k. k is from
+    /// 0 to the length. A turn from a block edge shares whole blocks.</summary>
+    public Blob Turn(int k) =>
+        k == 0 || k == Length ? this : Join(Part(k, Length - k), Part(0, k));
+
+    public enum BitOp { And, Or, Xor }
+
+    /// <summary>AND, OR or XOR of two values byte by byte. They are one
+    /// length, so their blocks line up one for one.</summary>
+    public static Blob Combine(Blob a, Blob b, BitOp op)
+    {
+        if (a.Length == 0) return Empty;
+        byte[][] made = NewBlocks(a.Length);
+        int lanes = Vector<byte>.Count;
+        for (int k = 0; k < made.Length; k++)
+        {
+            byte[] x = a.blocks[k], y = b.blocks[k], to = made[k];
+            int i = 0;
+            for (; i + lanes <= to.Length; i += lanes)
+            {
+                var vx = new Vector<byte>(x, i);
+                var vy = new Vector<byte>(y, i);
+                Vector<byte> r = op == BitOp.And ? vx & vy : op == BitOp.Or ? vx | vy : vx ^ vy;
+                r.CopyTo(to, i);
+            }
+            for (; i < to.Length; i++)
+                to[i] = (byte)(op == BitOp.And ? x[i] & y[i] : op == BitOp.Or ? x[i] | y[i] : x[i] ^ y[i]);
+        }
+        return new Blob(made, a.Length);
     }
 }

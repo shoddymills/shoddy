@@ -329,6 +329,10 @@ const grounding = [
 const facts = [
   ["only numeric type", /only\s+numeric\s+type/i],
   ["no bitwise operators", /no\s+bitwise\s+operators/i],
+  // The language has no bitwise operators and does have four bit builtins.
+  // An assistant told only the first writes a bit-at-a-time loop, as bool
+  // did before the builtins came, so each block names all four.
+  ["the bit builtins", /`BitAnd`[\s\S]*`BitOr`[\s\S]*`BitXor`[\s\S]*`BitCount`/],
   ["arrays vs lists", /recurse\s+over\s+lists/i],
   ["structural record equality", /compare\s+structurally/i],
   ["mutual recursion costs stack", /mutual\s+recursion/i],
@@ -385,6 +389,23 @@ for (const [label, file] of grounding) {
         console.log(file + ': names "' + n + '.shoddy", which is not a machine');
         bad++;
       }
+    }
+  }
+
+  // Every bit builtin a block names must still be a builtin. A block that
+  // kept the phrase and named a word the runtime had dropped would send an
+  // assistant to a word that is not there. Ground truth is the runtime's
+  // own list of builtin names.
+  {
+    const engine = read("src/Shoddy.Runtime/Engine.cs");
+    const dispatch = engine.slice(engine.indexOf("HashSet<string> BuiltinWords"));
+    for (const [label, file] of grounding) {
+      if (!fs.existsSync(path.join(root, file))) continue;
+      for (const m of read(file).matchAll(/`(Bit[A-Z][A-Za-z]*)`/g))
+        if (!dispatch.includes('"' + m[1].toUpperCase() + '"')) {
+          console.log(file + ": names `" + m[1] + "`, which is not a builtin");
+          bad++;
+        }
     }
   }
 

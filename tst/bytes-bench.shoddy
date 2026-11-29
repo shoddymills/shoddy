@@ -11,7 +11,8 @@ Rem
 Rem WHAT IT TIMES. Each line is the best of three runs after a short
 Rem warm-up, so the first compile of a Def is not in the figure:
 Rem
-Rem   * 100,000 calls of BoolBitAnd on 32-bit values.
+Rem   * 100,000 calls of BoolBitAnd on 32-bit values. BoolBitAnd checks
+Rem     its arguments and then calls the builtin BitAnd.
 Rem   * 10,000 single changes to an array of 65,536 numbers. SetNth
 Rem     copies the whole array on each change.
 Rem   * The same 10,000 changes to a Bytes value of 65,536 bytes.
@@ -19,6 +20,10 @@ Rem     BytesSet copies one block of 4,096.
 Rem   * 1,000 pieces of 64 bytes joined one at a time onto an empty
 Rem     Bytes value.
 Rem   * 100,000 reads with ByteAt from the value the changes made.
+Rem   * The whole value: one BytesTurn, one BytesPick and one BytesSpread
+Rem     to eight bytes each, on 20,480 bytes, as an emulator turns a
+Rem     screen's memory into pixels. The check value counts the bits
+Rem     that were 1, since the spread gives a byte of 1 for each.
 Rem   * The cost of one builtin call: a million turns of a loop that
 Rem     calls Abs, less a million turns of the same loop without it.
 Rem
@@ -76,6 +81,20 @@ Def ByteReadLoop(n As Number, image As Bytes, acc As Number) As Number
         acc
     Else
         ByteReadLoop(n - 1, image, acc + ByteAt(image, ((n * 7919) Mod imageSize) + 1))
+
+Rem Byte i of a table of 2,048 for BytesSpread to eight bytes: the eight
+Rem bits of byte value Floor(i / 8), the high bit first, each as 0 or 1.
+Def SpreadBit(i As Number) As Number
+    Floor(Floor(i / 8) / 2 ^ (7 - (i Mod 8))) Mod 2
+
+Rem Position n of an order that reads 20,480 bytes as 8 rows of 2,560 and
+Rem gives them column by column, as a screen laid out in character cells.
+Def CellOrder(n As Number) As Number
+    ((n - 1) Mod 8) * 2560 + Floor((n - 1) / 8) + 1
+
+Rem The three whole-value calls, in the order an emulator makes them.
+Def Shown(screen As Bytes, order As Array Of Number, pixels As Bytes) As Bytes
+    BytesSpread(BytesPick(BytesTurn(screen, 2560), order), pixels, 8)
 
 Rem The empty loop, and the same loop with one builtin call in it.
 Def Spin(n As Number, acc As Number) As Number
@@ -156,6 +175,19 @@ Def Main()
     Let read3 = ByteReadLoop(readCalls, poked3, 0)
     Let r3 = Ticks()
     Report("100,000 ByteAt on 65,536 bytes", Best(r1 - r0, r2 - r1, r3 - r2), readCalls, read3)
+
+    Let screen = BytesOf(Map(Range(1, 20480), Fn(n) => n Mod 256))
+    Let order = ToArray(Map(Range(1, 20480), CellOrder))
+    Let pixels = BytesOf(Map(Range(0, 2047), SpreadBit))
+    Let warmShown = BytesLen(Shown(screen, order, pixels))
+    Let v0 = Ticks()
+    Let shown1 = Shown(screen, order, pixels)
+    Let v1 = Ticks()
+    Let shown2 = Shown(screen, order, pixels)
+    Let v2 = Ticks()
+    Let shown3 = Shown(screen, order, pixels)
+    Let v3 = Ticks()
+    Report("one turn, pick and spread of 20,480 bytes", Best(v1 - v0, v2 - v1, v3 - v2), 1, Fold(BytesArray(shown3), 0, +))
 
     Let s0 = Ticks()
     Let e1 = Spin(spinCalls, 1)

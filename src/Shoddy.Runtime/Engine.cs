@@ -229,6 +229,18 @@ public sealed partial class Engine
         return (byte)d;
     }
 
+    /// <summary>A number as a bit pattern: a whole number from 0 to
+    /// 2 ^ 53 - 1, the whole numbers a Number holds exactly. Negative zero
+    /// is 0. The answer of AND, OR or XOR on two of these is one of these
+    /// too, so it goes back into a Number exactly.</summary>
+    static long BitsOf(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: value {Format.Num(d)} is not a whole number");
+        if (d < 0 || d >= 9007199254740992.0)
+            throw Die(line, $"{w}: value {Format.Num(d)} is outside 0 to 2 ^ 53 - 1");
+        return (long)d;
+    }
+
     /// <summary>A position in a value, counted from 1, as the index
     /// counted from 0. The message carries the length, so an off-by-one
     /// shows.</summary>
@@ -253,6 +265,14 @@ public sealed partial class Engine
         if (start - 1 + count > b.Length)
             throw Die(line, $"{w}: {Format.Num(count)} bytes from position {Format.Num(start)} run past the end of a value of {b.Length} bytes");
         return (int)start - 1;
+    }
+
+    /// <summary>A lookup table must hold exactly one entry, or one group
+    /// of entries, for each of the 256 byte values.</summary>
+    static void TableIs(Blob table, long want, int line, string w)
+    {
+        if (table.Length != want)
+            throw Die(line, $"{w}: the table is {table.Length} bytes, and it must be {want}");
     }
 
     /// <summary>The length a word is about to make, checked against the
@@ -625,6 +645,34 @@ public sealed partial class Engine
             case "SGN": { double a = PopNum(line, w); PushNum(a < 0 ? -1 : a > 0 ? 1 : 0); return true; }
             case "MIN": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a < b ? a : b); return true; }
             case "MAX": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a > b ? a : b); return true; }
+
+            /* ---- bits: whole numbers below 2 ^ 53, checked and never cut ----
+               These four are in this switch, and the Bytes words are not.
+               A bit word is called in a hot loop, and a missed lookup here
+               costs it about seven percent on the bench's Bit AND line. The
+               bench showed no rise in the empty loop or in one builtin call
+               with these four cases inside, as it did with seventeen. */
+            case "BITAND":                      // ( a b -- c )
+            {
+                double bd = PopNum(line, w), ad = PopNum(line, w);
+                long a = BitsOf(ad, line, w), b = BitsOf(bd, line, w);
+                PushNum(a & b); return true;
+            }
+            case "BITOR":                       // ( a b -- c )
+            {
+                double bd = PopNum(line, w), ad = PopNum(line, w);
+                long a = BitsOf(ad, line, w), b = BitsOf(bd, line, w);
+                PushNum(a | b); return true;
+            }
+            case "BITXOR":                      // ( a b -- c )
+            {
+                double bd = PopNum(line, w), ad = PopNum(line, w);
+                long a = BitsOf(ad, line, w), b = BitsOf(bd, line, w);
+                PushNum(a ^ b); return true;
+            }
+            case "BITCOUNT":                    // ( a -- n ), the bits that are 1
+                PushNum(System.Numerics.BitOperations.PopCount((ulong)BitsOf(PopNum(line, w), line, w)));
+                return true;
             case "SQR":
             {
                 double a = PopNum(line, w);
@@ -2449,9 +2497,9 @@ public sealed partial class Engine
     /// THEY HAVE A SWITCH OF THEIR OWN, reached when the one above knows
     /// no such word. That method is entered on every builtin call a
     /// program makes, so its size is paid by every program. With these
-    /// seventeen cases inside it the bytes bench ran 100,000 calls of
-    /// BoolBitAnd about twelve percent slower, though BoolBitAnd calls
-    /// none of them. Out here they cost a program that uses no Bytes
+    /// seventeen cases of slice 1 inside it the bytes bench ran 100,000
+    /// calls of the old BoolBitAnd about twelve percent slower, though it
+    /// called none of them. Out here they cost a program that uses no Bytes
     /// nothing, and a Bytes word pays one missed lookup.</summary>
     bool BytesBuiltin(string w, int line)
     {
@@ -2545,6 +2593,59 @@ public sealed partial class Engine
                 Push(Value.OfBytes(made.Done())); return true;
             }
             case "BYTESTEXT": PushStr(PopBytes(line, w).ToLatin1()); return true;   // ( b -- s )
+            case "BYTESLOOKUP":                 // ( b table -- b' ), byte v becomes table(v + 1)
+            {
+                Blob table = PopBytes(line, w), b = PopBytes(line, w);
+                TableIs(table, 256, line, w);
+                Push(Value.OfBytes(b.Lookup(table.ToArray()))); return true;
+            }
+            case "BYTESSPREAD":                 // ( b table n -- b' ), byte v becomes n bytes
+            {
+                double n = PopNum(line, w);
+                Blob table = PopBytes(line, w), b = PopBytes(line, w);
+                if (!IsWhole(n)) throw Die(line, $"{w}: count {Format.Num(n)} is not a whole number");
+                if (n < 1 || n > 256) throw Die(line, $"{w}: count {Format.Num(n)} is outside 1 to 256");
+                TableIs(table, 256 * (long)n, line, w);
+                WithinLimit((long)b.Length * (long)n, line, w);
+                Push(Value.OfBytes(b.Spread(table.ToArray(), (int)n))); return true;
+            }
+            case "BYTESPICK":                   // ( b order -- b' ), byte i is b(order(i))
+            {
+                Value order = PopSeq(line, w);
+                Blob b = PopBytes(line, w);
+                var made = new Blob.Builder(WithinLimit(SeqLen(order), line, w));
+                foreach (Value v in SeqValues(order, line, w))
+                {
+                    if (v.T != VType.Num)
+                        throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+                    made.Add(b.At(IndexIn(v.Num, b, line, w)));
+                }
+                Push(Value.OfBytes(made.Done())); return true;
+            }
+            case "BYTESTURN":                   // ( b k -- b' ), start at byte k + 1 and wrap round
+            {
+                double k = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                if (!IsWhole(k)) throw Die(line, $"{w}: distance {Format.Num(k)} is not a whole number");
+                if (b.Length == 0) { Push(Value.OfBytes(b)); return true; }
+                // Taken modulo the length as Wrap does, so -1 brings the
+                // last byte to the front. The remainder of two whole
+                // numbers is exact, however large k is.
+                double r = k % b.Length;
+                if (r < 0) r += b.Length;
+                Push(Value.OfBytes(b.Turn((int)r))); return true;
+            }
+            case "BYTESAND":
+            case "BYTESOR":
+            case "BYTESXOR":                    // ( a b -- c ), byte by byte
+            {
+                Blob b = PopBytes(line, w), a = PopBytes(line, w);
+                if (a.Length != b.Length)
+                    throw Die(line, $"{w}: a value of {a.Length} bytes and a value of {b.Length} bytes are not the same length");
+                Push(Value.OfBytes(Blob.Combine(a, b,
+                    w == "BYTESAND" ? Blob.BitOp.And : w == "BYTESOR" ? Blob.BitOp.Or : Blob.BitOp.Xor)));
+                return true;
+            }
             case "READBYTES":                   // ( path -- b ) whole file
             {
                 string path = PopPath(line, w);
@@ -2668,6 +2769,7 @@ public sealed partial class Engine
         "FLOOR", "CEIL", "ROUND", "FIX", "^", "SIN", "COS", "TAN", "ATN", "ATN2",
         "ASIN", "ACOS", "TANH", "EXP", "LOG", "LOG10", "PI", "RND", "SEED",
         "ERF", "GAMMAP", "BETAI",
+        "BITAND", "BITOR", "BITXOR", "BITCOUNT",
         "ERROR", "ASSERT", "INSTR",
         "=", "<>", "<", ">", "<=", ">=",
         "AND", "OR", "NOT", "TRUE", "FALSE",
@@ -2677,6 +2779,8 @@ public sealed partial class Engine
         "BYTESNEW", "BYTESOF", "BYTESARRAY", "BYTESLEN", "BYTEAT",
         "BYTESSET", "BYTESFILL", "BYTESPUT", "BYTESPART", "BYTESJOIN",
         "BYTESOFTEXT", "BYTESTEXT",
+        "BYTESLOOKUP", "BYTESSPREAD", "BYTESPICK", "BYTESTURN",
+        "BYTESAND", "BYTESOR", "BYTESXOR",
         "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES",
         "PRINT", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
         "TRYWRITEFILE", "FILEEXISTS",

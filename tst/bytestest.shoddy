@@ -13,11 +13,8 @@ Rem change gives a new value and leaves the old one as it was. This
 Rem suite holds the words that make, read, change, cut, join and file
 Rem one to their answers, and the words that change a whole value in one
 Rem pass. It holds the four bit builtins to theirs, and Bool's bit words
-Rem to the answers they gave before they called the builtins. It holds
-Rem the words that read numbers by kind, find and split, show bytes as
-Rem hex, Base64 and UTF-8 text, and work out checksums, with Bool's names
-Rem for the common CRCs. Each assertion names its story in the bytes
-Rem feature file, S1.1 to S3.7.
+Rem to the answers they gave before they called the builtins. Each
+Rem assertion names its story, S1.1 to S2.4.
 Rem
 Rem WHAT IS NOT HERE. A word that stops the program ends a suite, so
 Rem every stop is a C# test in src/Shoddy.Tests/BytesTests.cs, with its
@@ -91,37 +88,6 @@ Def WhyNot(r As Result) As String
         Case Else
             "NO ERR"
 
-Rem Where an Err points, counted from 1, or -1 when the answer is Ok.
-Def ErrAt(r As Result) As Number
-    Select Case r
-        Case Err(why, at)
-            at
-        Case Else
-            0 - 1
-
-Def OkText(r As Result) As String
-    Select Case r
-        Case Ok(s)
-            s
-        Case Else
-            "NO TEXT"
-
-Def Spaces(n As Number) As String
-    FromCodes(Map(Range(1, n), Fn(i) => 32))
-
-Rem Every kind name.
-Def KindNames() As List Of String
-    { "u8", "i8", "u16le", "u16be", "i16le", "i16be", "u32le", "u32be",
-      "i32le", "i32be", "f32le", "f32be", "f64le", "f64be" }
-
-Rem The round trip of S3.2 for one kind: 0, 1 and 100, with -1 and -100
-Rem where the kind can be negative, and 0.5 and -2.25 for a float kind.
-Def RoundTrips(kind As String) As Boolean
-    Let whole = { 0, 1, 100 }
-    Let signed = Concat(whole, { 0 - 1, 0 - 100 })
-    Let xs = Ifte(Left(kind, 1) = "u", whole, Ifte(Left(kind, 1) = "i", signed, Concat(signed, { 0.5, 0 - 2.25 })))
-    BytesNums(BytesOfNums(xs, kind), kind) = ToArray(xs)
-
 Rem ---- the loops of the bench, each run once here -----------------------
 
 Rem n single changes, each at a different place. Change n puts n Mod 256
@@ -187,13 +153,6 @@ Def Main()
     BoolOnBits()
     WholeValue()
     AcrossTwo()
-    NumbersByKind()
-    ManyNumbers()
-    FindAndSplit()
-    HexBase64AndDump()
-    Utf8()
-    Checksums()
-    BoolChecksums()
     BenchLoops()
     Print("")
     Print("ALL ASSERTIONS PASSED")
@@ -439,158 +398,6 @@ Def AcrossTwo()
     Assert(BytesXor(BytesXor(tenK, other), other) = tenK, "S2.4 XOR TWICE WITH ONE MASK GIVES THE VALUE BACK")
     Assert(BytesArray(BytesAnd(tenK, other)) = ToArray(ZipWith(RampList(1, 10000), RampList(2, 10001), Fn(x, y) => BitAnd(x, y))), "S2.4 EACH BYTE OF BYTESAND IS BITAND OF THE TWO BYTES")
     Assert(BytesArray(BytesOr(tenK, other)) = ToArray(ZipWith(RampList(1, 10000), RampList(2, 10001), Fn(x, y) => BitOr(x, y))), "S2.4 AND EACH BYTE OF BYTESOR IS BITOR")
-
-Def NumbersByKind()
-    Print("--- S3.1 numbers by kind ---")
-    Let z = BytesNew(8, 0)
-    Assert(Length(Filter(KindNames(), Fn(k) => BytesNum(BytesPutNum(z, 1, k, 1), 1, k) = 1)) = 14, "S3.1 EACH OF THE FOURTEEN KINDS WRITES AND READS 1")
-    Assert(Length(KindNames()) = 14, "S3.1 AND THERE ARE FOURTEEN")
-    Let b = BytesOf({ 52, 18 })
-    Assert(BytesNum(b, 1, "u16le") = 4660, "S3.1 52, 18 AS U16LE IS 4660")
-    Assert(BytesNum(b, 1, "u16be") = 13330, "S3.1 AND AS U16BE IS 13330")
-    Assert(BytesNum(b, 1, "U16LE") = 4660, "S3.1 A KIND NAME IS MATCHED IN ANY CASE")
-    Assert(BytesNum(b, 1, "U16bE") = 13330, "S3.1 EVEN MIXED CASE")
-    Assert(BytesNum(BytesOf({ 255, 255 }), 1, "i16le") = 0 - 1, "S3.1 255, 255 AS I16LE IS -1")
-    Assert(BytesNum(BytesOf({ 255, 255 }), 1, "u16le") = 65535, "S3.1 AND AS U16LE IS 65535")
-    Assert(BytesNum(BytesOf({ 0, 0, 128, 63 }), 1, "f32le") = 1, "S3.1 0, 0, 128, 63 AS F32LE IS 1")
-    Assert(BytesNum(BytesOf({ 0, 0, 0, 0, 0, 0, 240, 63 }), 1, "f64le") = 1, "S3.1 AND THE F64LE BYTES OF 1 ARE 1")
-    Assert(BytesNum(BytesOf({ 63, 240, 0, 0, 0, 0, 0, 0 }), 1, "f64be") = 1, "S3.1 AND SO ARE THE F64BE ONES")
-    Assert(BytesPutNum(BytesNew(2, 9), 1, "u16be", 250) = BytesOf({ 0, 250 }), "S3.1 250 AS U16BE IS 0, 250")
-    Assert(BytesNum(BytesPutNum(BytesNew(1, 0), 1, "i8", 127), 1, "i8") = 127, "S3.1 127 IS HELD AS I8")
-    Assert(BytesNum(BytesPutNum(BytesNew(1, 0), 1, "i8", 0 - 128), 1, "i8") = 0 - 128, "S3.1 AND SO IS -128")
-    Assert(BytesPutNum(BytesNew(1, 0), 1, "i8", 0 - 128) = BytesOf({ 128 }), "S3.1 AS THE BYTE 128")
-    Assert(BytesNum(BytesPutNum(z, 1, "u32le", 4294967295), 1, "u32le") = 4294967295, "S3.1 4294967295 IS HELD AS U32LE")
-    Assert(BytesNum(BytesPutNum(z, 1, "i32le", 0 - 2147483648), 1, "i32le") = 0 - 2147483648, "S3.1 AND -2147483648 AS I32LE")
-    Let half = BytesPutNum(BytesNew(4, 0), 1, "f32le", 0.5)
-    Assert(half = BytesOf({ 0, 0, 0, 63 }), "S3.1 0.5 AS F32LE IS 0, 0, 0, 63")
-    Assert(BytesNum(half, 1, "f32le") = 0.5, "S3.1 AND READS BACK AS 0.5")
-    Let tenth = BytesPutNum(BytesNew(4, 0), 1, "f32le", 0.1)
-    Assert(tenth = BytesOf({ 205, 204, 204, 61 }), "S3.1 0.1 AS F32LE IS THE NEAREST 32-BIT VALUE, 205, 204, 204, 61")
-    Assert(BytesPutNum(BytesNew(4, 0), 1, "f32le", BytesNum(tenth, 1, "f32le")) = tenth, "S3.1 AND WRITING WHAT IS READ GIVES THE SAME FOUR BYTES")
-    Let wide = BytesPutNum(BytesNew(10000, 0), 4094, "u32be", 16909060)
-    Assert(BytesPart(wide, 4094, 4) = BytesOf({ 1, 2, 3, 4 }), "S3.1 A NUMBER WRITTEN ACROSS A BLOCK EDGE")
-    Assert(BytesNum(wide, 4094, "u32be") = 16909060, "S3.1 AND READ BACK FROM ACROSS IT")
-    Assert(BytesNum(wide, 4094, "u32le") = 67305985, "S3.1 AND THE OTHER END FIRST IS ANOTHER NUMBER")
-
-Def ManyNumbers()
-    Print("--- S3.2 many numbers at once ---")
-    Assert(BytesNums(BytesOf({ 52, 18, 18, 52 }), "u16le") = ToArray({ 4660, 13330 }), "S3.2 BYTESNUMS READS THE NUMBERS ONE AFTER ANOTHER")
-    Assert(Length(BytesNums(Nothing(), "f64le")) = 0, "S3.2 AN EMPTY VALUE GIVES AN EMPTY ARRAY")
-    Assert(Length(Filter(KindNames(), RoundTrips)) = 14, "S3.2 BYTESNUMS OF BYTESOFNUMS GIVES THE NUMBERS BACK FOR EVERY KIND")
-    Assert(BytesOfNums({ }, "u32be") = Nothing(), "S3.2 AN EMPTY LIST GIVES AN EMPTY VALUE")
-    Assert(BytesOfNums(ToArray({ 1, 2 }), "u16be") = BytesOf({ 0, 1, 0, 2 }), "S3.2 BYTESOFNUMS TAKES AN ARRAY TOO")
-    Let readings = BytesOfNums(Range(1, 3000), "u16le")
-    Assert(BytesLen(readings) = 6000, "S3.2 THREE THOUSAND READINGS OF TWO BYTES ARE 6,000 BYTES")
-    Assert(BytesNums(readings, "u16le") = ToArray(Range(1, 3000)), "S3.2 AND THEY READ BACK ACROSS THE BLOCK EDGE")
-
-Def FindAndSplit()
-    Print("--- S3.3 find and split ---")
-    Let b = BytesOfText("ABCABC")
-    Let bc = BytesOfText("BC")
-    Assert(BytesFind(b, bc, 1) = 2, "S3.3 BYTESFIND GIVES THE FIRST PLACE")
-    Assert(BytesFind(b, bc, 3) = 5, "S3.3 AT OR AFTER FROM")
-    Assert(BytesFind(b, bc, 5) = 5, "S3.3 AT FROM ITSELF")
-    Assert(BytesFind(b, bc, 6) = 0, "S3.3 AND 0 WHEN IT IS NOT THERE")
-    Assert(BytesFind(b, bc, 7) = 0, "S3.3 FROM MAY BE THE LENGTH PLUS 1")
-    Assert(BytesFind(b, BytesOfText("ABCABCA"), 1) = 0, "S3.3 A PART LONGER THAN WHAT IS LEFT GIVES 0")
-    Assert(BytesFind(Nothing(), bc, 1) = 0, "S3.3 AND IN AN EMPTY VALUE")
-    Let wide = BytesPut(BytesNew(10000, 0), 4095, BytesOf({ 1, 2, 3, 4 }))
-    Assert(BytesFind(wide, BytesOf({ 1, 2, 3, 4 }), 1) = 4095, "S3.3 A PART THAT CROSSES A BLOCK EDGE IS FOUND")
-    Assert(BytesFind(wide, BytesOf({ 2, 3, 4 }), 1) = 4096, "S3.3 AND ONE THAT STARTS ON IT")
-    Assert(BytesStarts(b, BytesOfText("AB")), "S3.3 BYTESSTARTS IS TRUE WHEN B BEGINS WITH THE PART")
-    Assert(Not BytesStarts(b, bc), "S3.3 AND FALSE WHEN IT DOES NOT")
-    Assert(Not BytesStarts(bc, b), "S3.3 OR WHEN THE PART IS LONGER")
-    Let comma = BytesOfText(",")
-    Assert(Map(BytesSplit(BytesOfText("A,BC,D"), comma), BytesText) = { "A", "BC", "D" }, "S3.3 BYTESSPLIT GIVES THE PIECES BETWEEN EACH SEP")
-    Assert(Map(BytesSplit(BytesOfText("ABC"), comma), BytesText) = { "ABC" }, "S3.3 A VALUE WITH NO SEP IS ONE PIECE")
-    Assert(Map(BytesSplit(BytesOfText(",A,"), comma), BytesText) = { "", "A", "" }, "S3.3 A SEP AT EACH END GIVES AN EMPTY PIECE THERE")
-    Assert(BytesSplit(Nothing(), comma) = { Nothing() }, "S3.3 AN EMPTY VALUE IS ONE EMPTY PIECE")
-    Let crlf = BytesOf({ 13, 10 })
-    Let stream = BytesJoin(BytesOfText("GET"), BytesJoin(crlf, BytesJoin(BytesOfText("HOST"), BytesJoin(crlf, BytesOfText("PAR")))))
-    Let pieces = BytesSplit(stream, crlf)
-    Assert(Length(pieces) = 3, "S3.3 TWO WHOLE LINES AND HALF A THIRD ARE THREE PIECES")
-    Assert(Nth(pieces, 3) = BytesOfText("PAR"), "S3.3 AND THE LAST IS THE HALF LINE")
-
-Def HexBase64AndDump()
-    Print("--- S3.4 hex, Base64 and a dump ---")
-    Assert(BytesHex(BytesOf({ 0, 255, 16 })) = "00FF10", "S3.4 BYTESHEX OF 0, 255, 16 IS 00FF10")
-    Assert(OkBytes(BytesFromHex("00ff10AB")) = BytesOf({ 0, 255, 16, 171 }), "S3.4 BYTESFROMHEX TAKES EITHER CASE")
-    Assert(OkBytes(BytesFromHex(" 01" & FromCodes({ 9 }) & "02" & FromCodes({ 13, 10 }) & "03 ")) = BytesOf({ 1, 2, 3 }), "S3.4 AND SKIPS SPACES, TABS AND LINE ENDS")
-    Assert(ErrAt(BytesFromHex("")) = 0 - 1, "S3.4 THE EMPTY STRING IS OK")
-    Assert(OkBytes(BytesFromHex("")) = Nothing(), "S3.4 WITH AN EMPTY VALUE")
-    Assert(ErrAt(BytesFromHex("0x41")) = 2, "S3.4 THE X OF 0X41 IS AN ERR AT 2")
-    Assert(ErrAt(BytesFromHex(" 0 x41")) = 4, "S3.4 AND THE POSITION COUNTS THE SKIPPED CHARACTERS")
-    Assert(ErrAt(BytesFromHex("A B C ")) = 5, "S3.4 AN ODD COUNT OF DIGITS IS AN ERR AT THE LAST DIGIT")
-    Let all = BytesOf(Range(0, 255))
-    Assert(OkBytes(BytesFromHex(BytesHex(all))) = all, "S3.4 EVERY BYTE VALUE ROUND TRIPS THROUGH HEX")
-    Assert(OkBytes(BytesFromBase64(BytesBase64(all))) = all, "S3.4 AND THROUGH BASE64")
-    Assert(BytesBase64(BytesOfText("Man")) = "TWFu", "S3.4 MAN IS TWFU")
-    Assert(BytesBase64(BytesOfText("Ma")) = "TWE=", "S3.4 MA IS TWE=")
-    Assert(BytesBase64(BytesOfText("M")) = "TQ==", "S3.4 M IS TQ==")
-    Assert(OkBytes(BytesFromBase64("TWFuTWE=")) = BytesOfText("ManMa"), "S3.4 BYTESFROMBASE64 TAKES THE STANDARD ALPHABET WITH ITS PADDING")
-    Assert(ErrAt(BytesFromBase64(" TWFu")) = 1, "S3.4 AND SKIPS NOTHING")
-    Assert(ErrAt(BytesFromBase64("TW-u")) = 3, "S3.4 A CHARACTER OUTSIDE THE ALPHABET IS AN ERR AT ITS POSITION")
-    Assert(ErrAt(BytesFromBase64("TWF")) = 1, "S3.4 A LENGTH NOT A MULTIPLE OF FOUR IS AN ERR WHERE THE LAST GROUP BEGINS")
-    Assert(ErrAt(BytesFromBase64("TWFuTW")) = 5, "S3.4 WHICH MAY BE A LATER GROUP")
-    Assert(ErrAt(BytesFromBase64("TWFu=AAA")) = 5, "S3.4 PADDING IN THE WRONG PLACE IS AN ERR WHERE THE LAST GROUP BEGINS")
-    Assert(ErrAt(BytesFromBase64("TR==")) = 2, "S3.4 SPARE BITS THAT ARE NOT ZERO ARE AN ERR AT THE CHARACTER THAT HOLDS THEM")
-    Let row = Spaces(8) & "1  48 69 00" & Spaces(41) & "Hi."
-    Assert(BytesDump(BytesOf({ 72, 105, 0 })) = row, "S3.4 THE BYTES 72, 105, 0 DUMP AS ONE ROW")
-    Assert(Mid(BytesDump(BytesNew(17, 65)), 78, 9) = Spaces(7) & "17", "S3.4 THE SECOND ROW OF 17 BYTES STARTS WITH THE POSITION 17")
-    Assert(BytesDump(Nothing()) = "", "S3.4 AN EMPTY VALUE DUMPS AS AN EMPTY STRING")
-
-Def Utf8()
-    Print("--- S3.5 UTF-8 ---")
-    Assert(BytesOfUtf8(FromCodes({ 233 })) = BytesOf({ 195, 169 }), "S3.5 AN E WITH AN ACCENT IS 195, 169")
-    Assert(BytesOfUtf8(FromCodes({ 8364 })) = BytesOf({ 226, 130, 172 }), "S3.5 THE EURO SIGN IS 226, 130, 172")
-    Assert(BytesOfUtf8("Hi!") = BytesOfText("Hi!"), "S3.5 PLAIN ASCII IS ONE BYTE FOR EACH CHARACTER")
-    Assert(BytesOfUtf8(FromCodes({ 55357, 56832 })) = BytesOf({ 240, 159, 152, 128 }), "S3.5 U+1F600 IS 240, 159, 152, 128")
-    Let text = "Hi " & FromCodes({ 233, 32, 8364, 32, 55357, 56832 })
-    Assert(OkText(BytesAsUtf8(BytesOfUtf8(text))) = text, "S3.5 BYTESASUTF8 GIVES BACK THE TEXT BYTESOFUTF8 MADE")
-    Assert(ErrAt(BytesAsUtf8(BytesOf({ 128 }))) = 1, "S3.5 A LONE CONTINUING BYTE IS AN ERR AT 1")
-    Assert(ErrAt(BytesAsUtf8(BytesOf({ 226, 130 }))) = 1, "S3.5 A SEQUENCE CUT SHORT IS AN ERR AT 1")
-    Assert(ErrAt(BytesAsUtf8(BytesOf({ 192, 128 }))) = 1, "S3.5 A LONGER FORM OF A SHORT CODE IS AN ERR AT 1")
-    Assert(ErrAt(BytesAsUtf8(BytesOf({ 237, 160, 128 }))) = 1, "S3.5 HALF OF A PAIR IS AN ERR AT 1")
-    Assert(ErrAt(BytesAsUtf8(BytesOf({ 244, 144, 128, 128 }))) = 1, "S3.5 A CODE ABOVE THE LAST ONE IS AN ERR AT 1")
-    Assert(ErrAt(BytesAsUtf8(BytesOf({ 65, 128 }))) = 2, "S3.5 65 AND THEN 128 IS AN ERR AT 2")
-    Assert(Codes(OkText(BytesAsUtf8(BytesOf({ 239, 187, 191, 65 })))) = ToArray({ 65279, 65 }), "S3.5 A BYTE ORDER MARK IS KEPT AS THE CHARACTER 65279")
-    WriteBytes(scratchFile, BytesOfUtf8(text))
-    Assert(OkText(BytesAsUtf8(BytesOfText(ReadFile(scratchFile)))) = text, "S3.5 A UTF-8 FILE READ WITH READFILE COMES BACK AS THE TEXT")
-    DeleteFile(scratchFile)
-
-Def Checksums()
-    Print("--- S3.6 checksums ---")
-    Let nine = BytesOfText("123456789")
-    Assert(BytesSum(nine) = 221, "S3.6 THE NINE BYTES OF 123456789 ADD UP TO 221")
-    Assert(BytesXorAll(nine) = 49, "S3.6 AND XOR TO 49")
-    Assert(BytesCrc(nine, 32, 79764919, 4294967295, True, True, 4294967295) = 3421780262, "S3.6 THE CRC OF ZIP AND PNG IS CBF43926")
-    Assert(BytesCrc(nine, 16, 32773, 65535, True, True, 0) = 19255, "S3.6 THE MODBUS CRC IS 4B37")
-    Assert(BytesCrc(nine, 16, 4129, 65535, False, False, 0) = 10673, "S3.6 CCITT-FALSE IS 29B1")
-    Assert(BytesCrc(nine, 8, 7, 0, False, False, 0) = 244, "S3.6 CRC-8 IS F4")
-    Assert(BytesSum(Nothing()) = 0 And BytesXorAll(Nothing()) = 0, "S3.6 AN EMPTY VALUE SUMS AND XORS TO 0")
-    Assert(BytesCrc(Nothing(), 32, 79764919, 4294967295, True, True, 4294967295) = 0, "S3.6 THE 32-BIT CRC OF NO BYTES IS 0")
-    Assert(BytesCrc(Nothing(), 16, 32773, 65535, True, True, 0) = 65535, "S3.6 THE MODBUS CRC OF NO BYTES IS 65535")
-    Assert(BytesCrc(Nothing(), 16, 4129, 65535, False, False, 0) = 65535, "S3.6 AND SO IS CCITT-FALSE")
-    Assert(BytesCrc(Nothing(), 8, 7, 0, False, False, 0) = 0, "S3.6 AND CRC-8 IS 0")
-    Let wide = Ramp(1, 10000)
-    Assert(BytesCrc(wide, 32, 79764919, 4294967295, True, True, 4294967295) = BytesCrc(BytesJoin(BytesPart(wide, 1, 4097), BytesPart(wide, 4098, 5903)), 32, 79764919, 4294967295, True, True, 4294967295), "S3.6 A CRC ACROSS BLOCKS DOES NOT DEPEND ON HOW THE VALUE WAS MADE")
-    Let frame = OkBytes(BytesFromHex("01 03 02 12 34 B5 33"))
-    Assert(BytesNum(frame, 1, "u8") = 1, "S3.6 THE RECORDED MODBUS REPLY IS FROM ADDRESS 1")
-    Assert(BytesNum(frame, 3, "u8") = 2, "S3.6 IT CARRIES A COUNT OF 2")
-    Assert(BytesNum(frame, 4, "u16be") = 4660, "S3.6 AND THE VALUE 4660")
-    Assert(BytesCrc(BytesPart(frame, 1, 5), 16, 32773, 65535, True, True, 0) = 13237, "S3.6 THE MODBUS CRC OF ITS FIRST FIVE BYTES IS 13237")
-    Assert(BytesNum(frame, 6, "u16le") = 13237, "S3.6 AND IT EQUALS THE LAST TWO BYTES READ AS U16LE")
-
-Def BoolChecksums()
-    Print("--- S3.7 Bool's checksum words ---")
-    Let nine = BytesOfText("123456789")
-    Assert(BoolCrc8(nine) = 244, "S3.7 BOOLCRC8 IS THE 8-BIT CALL")
-    Assert(BoolCrc16Modbus(nine) = 19255, "S3.7 BOOLCRC16MODBUS IS THE MODBUS CALL")
-    Assert(BoolCrc16Ccitt(nine) = 10673, "S3.7 BOOLCRC16CCITT IS THE CALL THAT GIVES 10673")
-    Assert(BoolCrc32(nine) = 3421780262, "S3.7 BOOLCRC32 IS THE 32-BIT CALL")
-    Assert(BoolCrc32(Nothing()) = 0 And BoolCrc16Modbus(Nothing()) = 65535, "S3.7 AND EACH GIVES THE EMPTY ANSWER OF ITS CALL")
-    Assert(BytesCrc(nine, 16, 4129, 0, True, True, 0) = 8585, "S3.7 KERMIT ANSWERS 8585")
-    Assert(BytesCrc(nine, 16, 4129, 0, False, False, 0) = 12739, "S3.7 AND XMODEM 12739")
 
 Def BenchLoops()
     Print("--- the bench loops, each once, under a loose ceiling ---")

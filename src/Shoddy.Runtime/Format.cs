@@ -86,7 +86,7 @@ public static class Printer
                 break;
             case VType.Bytes:
                 // The length and no content: a long value must not flood a
-                // log. BytesHex and BytesDump show the bytes when wanted.
+                // log. BytesArray gives the bytes when they are wanted.
                 o.Write($"Bytes({v.Bytes!.Length})");
                 break;
         }

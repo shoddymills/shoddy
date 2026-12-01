@@ -32,6 +32,12 @@ namespace Shoddy.Compiler;
 /// value has no literal either, and without them a machine would build
 /// its lookup table again on every call. No other Bytes word folds.
 ///
+/// Color and ColorA fold for the same reason: a palette is a table a
+/// machine would otherwise rebuild on every call, and a colour is a
+/// Number, which the weave already writes. No image word folds; a machine
+/// that needs an image constant keeps a Bytes constant and calls
+/// ImageOfBytes.
+///
 /// A word that reaches the whitelist is folded to the builtin even where
 /// the file carries a Redef of that name. That is the standing behaviour
 /// for Mod, ToArray and Dim rather than anything new here, and a plain
@@ -69,6 +75,7 @@ static class MachineConstants
         "TOARRAY", "DIM",                                // R2.2 builtins
         "TRUE", "FALSE",                                 // no boolean literal
         "BYTESOF", "BYTESNEW",                           // no Bytes literal
+        "COLOR", "COLORA",                               // a palette as a constant
     };
 
     /// <summary>One machine constant: the binding, and the C# expression

@@ -422,6 +422,8 @@ public sealed partial class Engine
                 return ReferenceEquals(a.Scribbler, b.Scribbler);
             case VType.Bytes:                   // the same bytes, however each was made
                 return a.Bytes!.SameBytes(b.Bytes!);
+            case VType.Image:                   // the same kind, size and pixels
+                return a.Image!.SameAs(b.Image!);
         }
         return false;
     }
@@ -2301,7 +2303,7 @@ public sealed partial class Engine
                 ScribblerHandle h = v.Scribbler!;
                 if (h.MarkClosed())             // exactly once, against window teardown too
                 {
-                    ScribblerRegistry.NoteClosed();
+                    if (!h.Canvas) ScribblerRegistry.NoteClosed();   // a canvas was never counted
                     h.OnClose?.Invoke();        // mill: destroy the window (bookkeeping done here)
                     h.Signal.Release();         // teardown release — wake any waiter
                 }
@@ -2715,6 +2717,252 @@ public sealed partial class Engine
                 return true;
             }
         }
+        return ImageBuiltin(w, line);
+    }
+
+    // ---- images -------------------------------------------------------
+    // The checks the colour and image words share. A side, a position or
+    // a colour that is out of range stops the program and is never cut to
+    // fit, and each message names the word and the number at fault. They
+    // are here and not in Pixmap.cs because the errors gate reads this file
+    // alone.
+
+    Pixmap PopImage(int line, string who)
+    {
+        Value v = Pop(line);
+        if (v.T != VType.Image) throw Die(line, $"{who} expects IMAGE, got {Value.TypeName(v.T)}");
+        return v.Image!;
+    }
+
+    /// <summary>One part of a colour, read as SCRIBBLERPIXEL reads a
+    /// channel: cut toward zero, held at 0 and 255, and 0 when it is not
+    /// a number.</summary>
+    static byte PartOf(double d) =>
+        double.IsNaN(d) || d <= 0 ? (byte)0 : d >= 255 ? (byte)255 : (byte)d;
+
+    /// <summary>A number as a colour: a whole number from 0 to 4294967295,
+    /// red in the highest byte and alpha in the lowest.</summary>
+    static uint ColorOf(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: colour {Format.Num(d)} is not a whole number");
+        if (d < 0 || d > uint.MaxValue)
+            throw Die(line, $"{w}: colour {Format.Num(d)} is outside 0 to 4294967295");
+        return (uint)d;
+    }
+
+    /// <summary>A palette: a list or an array of colours, entry 1 the
+    /// colour for index 0.</summary>
+    uint[] PaletteOf(Value seq, int line, string w)
+    {
+        var table = new uint[SeqLen(seq)];
+        int k = 0;
+        foreach (Value v in SeqValues(seq, line, w))
+        {
+            if (v.T != VType.Num) throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+            table[k++] = ColorOf(v.Num, line, w);
+        }
+        return table;
+    }
+
+    /// <summary>One side of an image: a whole number from 1 to 16,384.</summary>
+    static int SideOf(double d, string which, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: {which} {Format.Num(d)} is not a whole number");
+        if (d < 1 || d > Pixmap.MaxSide)
+            throw Die(line, $"{w}: {which} {Format.Num(d)} is outside 1 to {Pixmap.MaxSide}");
+        return (int)d;
+    }
+
+    /// <summary>Both sides of an image, the width first, and its pixel
+    /// count under the limit, all checked before any memory is asked for.</summary>
+    static (int Width, int Height) SizeOf(double width, double height, int line, string w)
+    {
+        int wd = SideOf(width, "width", line, w), ht = SideOf(height, "height", line, w);
+        if ((long)wd * ht > Pixmap.MaxPixels)
+            throw Die(line, $"{w}: {wd} by {ht} is {(long)wd * ht} pixels, above the limit of {Pixmap.MaxPixels}");
+        return (wd, ht);
+    }
+
+    /// <summary>A position in an image, counted from 0: whole, and inside.</summary>
+    static (int X, int Y) PositionIn(double x, double y, Pixmap p, int line, string w)
+    {
+        if (!IsWhole(x) || !IsWhole(y))
+            throw Die(line, $"{w}: position ({Format.Num(x)}, {Format.Num(y)}) is not a whole number");
+        if (x < 0 || y < 0 || x >= p.Width || y >= p.Height)
+            throw Die(line, $"{w}: position ({Format.Num(x)}, {Format.Num(y)}) is outside an image of {p.Width} by {p.Height}");
+        return ((int)x, (int)y);
+    }
+
+    /// <summary>The one pixel format a Bytes value and an image pass
+    /// through: "index", one byte for one index.</summary>
+    static void FormatIs(string format, int line, string w)
+    {
+        if (format != "index")
+            throw Die(line, $"{w}: format \"{format}\" is not known; the one format is \"index\"");
+    }
+
+    /// <summary>The colour and image words. A colour is a Number that
+    /// packs four parts; an image is a value that never changes once made,
+    /// full colour or indexed; a canvas is a scribbler with no window.
+    ///
+    /// THEY HAVE THE THIRD SWITCH, reached when BytesBuiltin knows no such
+    /// word, for the reason BytesBuiltin gives: a case out here costs a
+    /// program that draws nothing nothing.</summary>
+    bool ImageBuiltin(string w, int line)
+    {
+        switch (w)
+        {
+            case "COLOR":                       // ( r g b -- c ), alpha 255
+            {
+                byte b = PartOf(PopNum(line, w)), g = PartOf(PopNum(line, w)), r = PartOf(PopNum(line, w));
+                PushNum(Pixmap.Pack(r, g, b, 255));
+                return true;
+            }
+            case "COLORA":                      // ( r g b a -- c )
+            {
+                byte a = PartOf(PopNum(line, w)), b = PartOf(PopNum(line, w));
+                byte g = PartOf(PopNum(line, w)), r = PartOf(PopNum(line, w));
+                PushNum(Pixmap.Pack(r, g, b, a));
+                return true;
+            }
+            case "REDOF": PushNum(ColorOf(PopNum(line, w), line, w) >> 24); return true;
+            case "GREENOF": PushNum((ColorOf(PopNum(line, w), line, w) >> 16) & 255); return true;
+            case "BLUEOF": PushNum((ColorOf(PopNum(line, w), line, w) >> 8) & 255); return true;
+            case "ALPHAOF": PushNum(ColorOf(PopNum(line, w), line, w) & 255); return true;
+
+            case "IMAGENEW":                    // ( w h c -- img ), full colour, every pixel c
+            {
+                double c = PopNum(line, w), height = PopNum(line, w), width = PopNum(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                Push(Value.OfImage(Pixmap.Filled(wd, ht, ColorOf(c, line, w))));
+                return true;
+            }
+            case "IMAGEOF":                     // ( sc -- img ), the buffer as it stands, alpha 255
+            {
+                ScribblerHandle h = PopScrib(line, w).Scribbler!;
+                Push(Value.OfImage(Pixmap.OfBuffer(h.Width, h.Height, h.Pixels)));
+                return true;
+            }
+            case "IMAGEFROM":                   // ( w h f -- img ), pixel (x, y) is f(x, y)
+            {
+                Value f = PopFunc(line, w);
+                double height = PopNum(line, w), width = PopNum(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                var colors = new uint[wd * ht];
+                int k = 0;
+                for (int y = 0; y < ht; y++)
+                    for (int x = 0; x < wd; x++)
+                    {
+                        int d0 = Stk.Count;
+                        PushNum(x);
+                        PushNum(y);
+                        CallQuot(f);
+                        if (Stk.Count != d0 + 1)
+                            throw Die(line, "IMAGEFROM: the function must yield exactly one value");
+                        Value v = Pop(line);
+                        if (v.T != VType.Num) throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+                        colors[k++] = ColorOf(v.Num, line, w);
+                    }
+                Push(Value.OfImage(Pixmap.FromColors(wd, ht, colors)));
+                return true;
+            }
+            case "IMAGEPART":                   // ( img x y w h -- img' ), the same kind
+            {
+                double height = PopNum(line, w), width = PopNum(line, w), y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                if (!IsWhole(x) || !IsWhole(y))
+                    throw Die(line, $"{w}: position ({Format.Num(x)}, {Format.Num(y)}) is not a whole number");
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                if (x < 0 || y < 0 || x + wd > p.Width || y + ht > p.Height)
+                    throw Die(line, $"{w}: a part of {wd} by {ht} at ({Format.Num(x)}, {Format.Num(y)}) runs past the edge of an image of {p.Width} by {p.Height}");
+                Push(Value.OfImage(p.Part((int)x, (int)y, wd, ht)));
+                return true;
+            }
+            case "IMAGEFLIP":                   // ( img across down -- img' ), the same kind
+            {
+                bool down = PopBool(line, w), across = PopBool(line, w);
+                Push(Value.OfImage(PopImage(line, w).Flip(across, down)));
+                return true;
+            }
+            case "IMAGECOLORED":                // ( img palette -- img' ), indexed to full colour
+            {
+                Value pal = PopSeq(line, w);
+                Pixmap p = PopImage(line, w);
+                if (!p.Indexed)
+                    throw Die(line, "IMAGECOLORED: the image is full colour, and this word colours an indexed one");
+                Push(Value.OfImage(p.Colored(PaletteOf(pal, line, w))));
+                return true;
+            }
+            case "IMAGEWIDTH": PushNum(PopImage(line, w).Width); return true;
+            case "IMAGEHEIGHT": PushNum(PopImage(line, w).Height); return true;
+            case "IMAGECOLOR":                  // ( img x y -- c ), the index of an indexed image
+            {
+                double y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                (int px, int py) = PositionIn(x, y, p, line, w);
+                PushNum(p.At(px, py));
+                return true;
+            }
+            case "IMAGEOFBYTES":                // ( b w h format -- img ), indexed, one byte one index
+            {
+                string format = PopStr(line, w);
+                double height = PopNum(line, w), width = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                FormatIs(format, line, w);
+                long need = (long)wd * ht;
+                if (b.Length != need)
+                    throw Die(line, $"{w}: {b.Length} bytes cannot make an image of {wd} by {ht}, which needs {need}");
+                Push(Value.OfImage(Pixmap.FromIndexes(wd, ht, b.ToArray())));
+                return true;
+            }
+            case "IMAGEBYTES":                  // ( img format -- b ), the indexes row by row
+            {
+                string format = PopStr(line, w);
+                Pixmap p = PopImage(line, w);
+                FormatIs(format, line, w);
+                if (!p.Indexed)
+                    throw Die(line, "IMAGEBYTES: the image is full colour, and only an indexed image has bytes");
+                Push(Value.OfBytes(Blob.From(p.Indexes)));
+                return true;
+            }
+
+            case "SCRIBBLERIMAGE":              // ( sc img x y w h -- sc ), full colour, blended by alpha
+            {
+                double height = PopNum(line, w), width = PopNum(line, w), y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                Value v = PopScrib(line, w);
+                if (p.Indexed)
+                    throw Die(line, "SCRIBBLERIMAGE: the image is indexed, and this word draws a full-colour one");
+                p.DrawInto(v.Scribbler!, x, y, width, height, null);
+                Push(v);
+                return true;
+            }
+            case "SCRIBBLERINDEXED":            // ( sc img x y w h palette -- sc ), index i as entry i + 1
+            {
+                Value pal = PopSeq(line, w);
+                double height = PopNum(line, w), width = PopNum(line, w), y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                Value v = PopScrib(line, w);
+                if (!p.Indexed)
+                    throw Die(line, "SCRIBBLERINDEXED: the image is full colour, and this word draws an indexed one");
+                p.DrawInto(v.Scribbler!, x, y, width, height, PaletteOf(pal, line, w));
+                Push(v);
+                return true;
+            }
+            case "SCRIBBLERCANVAS":             // ( w h -- sc ), a scribbler with no window, on every host
+            {
+                // Not counted as an open window: the INPUT guard exists for
+                // a console blocked by a window, and a canvas blocks nothing.
+                double height = PopNum(line, w), width = PopNum(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                Push(Value.OfScribbler(new ScribblerHandle
+                {
+                    Width = wd, Height = ht, Pixels = new byte[wd * ht * 4], Canvas = true,
+                }));
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2761,8 +3009,9 @@ public sealed partial class Engine
     });
 
     /// <summary>The full builtin vocabulary — used by the compiler to
-    /// resolve words at weave time. Must match the two switches above:
-    /// Builtin, and BytesBuiltin, which it falls through to.</summary>
+    /// resolve words at weave time. Must match the three switches above:
+    /// Builtin, BytesBuiltin, which it falls through to, and ImageBuiltin
+    /// after that.</summary>
     public static readonly HashSet<string> BuiltinWords = new()
     {
         "DUP", "DROP", "SWAP", "OVER", "ROT", "NIP", "TUCK", "DEPTH",
@@ -2783,6 +3032,9 @@ public sealed partial class Engine
         "BYTESLOOKUP", "BYTESSPREAD", "BYTESPICK", "BYTESTURN",
         "BYTESAND", "BYTESOR", "BYTESXOR",
         "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES",
+        "COLOR", "COLORA", "REDOF", "GREENOF", "BLUEOF", "ALPHAOF",
+        "IMAGENEW", "IMAGEOF", "IMAGEFROM", "IMAGEPART", "IMAGEFLIP", "IMAGECOLORED",
+        "IMAGEWIDTH", "IMAGEHEIGHT", "IMAGECOLOR", "IMAGEOFBYTES", "IMAGEBYTES",
         "PRINT", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
         "TRYWRITEFILE", "FILEEXISTS",
         "DELETEFILE", "TRYDELETEFILE",
@@ -2802,6 +3054,7 @@ public sealed partial class Engine
         "SCRIBBLERGETPIXEL", "SCRIBBLERWIDTH", "SCRIBBLERHEIGHT",
         "SCRIBBLERBLIT", "SCRIBBLERCLOSE", "SCRIBBLERTITLE", "SCRIBBLERPOLL",
         "SCRIBBLERWAIT", "SCRIBBLERSETINTERVAL", "SCRIBBLERSAVE", "SCRIBBLERPLACE",
+        "SCRIBBLERIMAGE", "SCRIBBLERINDEXED", "SCRIBBLERCANVAS",
         "SOUND", "NOTEON", "NOTEOFF", "SOUNDQUEUE", "SOUNDQUEUED",
         "SOUNDSTOP", "SOUNDGAIN", "SOUNDWAVE",
     };

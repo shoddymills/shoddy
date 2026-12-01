@@ -84,6 +84,14 @@ public static class Effects
         ["READBYTES"] = new(1, 1), ["TRYREADBYTES"] = new(1, 1),
         ["WRITEBYTES"] = new(2, 0), ["TRYWRITEBYTES"] = new(2, 1),
         ["APPENDBYTES"] = new(2, 0),
+        // colours and images
+        ["COLOR"] = new(3, 1), ["COLORA"] = new(4, 1),
+        ["REDOF"] = new(1, 1), ["GREENOF"] = new(1, 1),
+        ["BLUEOF"] = new(1, 1), ["ALPHAOF"] = new(1, 1),
+        ["IMAGENEW"] = new(3, 1), ["IMAGEOF"] = new(1, 1), ["IMAGEFROM"] = new(3, 1),
+        ["IMAGEPART"] = new(5, 1), ["IMAGEFLIP"] = new(3, 1), ["IMAGECOLORED"] = new(2, 1),
+        ["IMAGEWIDTH"] = new(1, 1), ["IMAGEHEIGHT"] = new(1, 1), ["IMAGECOLOR"] = new(3, 1),
+        ["IMAGEOFBYTES"] = new(4, 1), ["IMAGEBYTES"] = new(2, 1),
         // network (gated)
         ["TCPCONNECT"] = new(2, 1), ["TRYTCPCONNECT"] = new(2, 1),
         ["TRYTCPREQUEST"] = new(4, 1),
@@ -122,6 +130,8 @@ public static class Effects
         ["SCRIBBLERPOLL"] = new(1, 1), ["SCRIBBLERWAIT"] = new(1, 1),
         ["SCRIBBLERSETINTERVAL"] = new(2, 1),
         ["SCRIBBLERSAVE"] = new(2, 1), ["SCRIBBLERPLACE"] = new(3, 1),
+        ["SCRIBBLERIMAGE"] = new(6, 1), ["SCRIBBLERINDEXED"] = new(7, 1),
+        ["SCRIBBLERCANVAS"] = new(2, 1),
         // sound
         ["SOUND"] = new(2, 0), ["NOTEON"] = new(2, 0), ["NOTEOFF"] = new(1, 0),
         ["SOUNDQUEUE"] = new(3, 0), ["SOUNDQUEUED"] = new(1, 1), ["SOUNDSTOP"] = new(1, 0),

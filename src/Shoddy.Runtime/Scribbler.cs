@@ -37,6 +37,12 @@ public sealed class ScribblerHandle
     // free to ignore the request and nothing reads these back from it.
     public int PlaceX = -1, PlaceY = -1;
 
+    // True for a scribbler made by SCRIBBLERCANVAS: a buffer with no window
+    // on any host. It is never counted in OpenCount, so SCRIBBLERCLOSE on
+    // one changes no count, and the words that need a window return it
+    // and do nothing, as every headless handle's do.
+    public bool Canvas;
+
     public readonly ConcurrentQueue<ScribblerEvent> Events = new();
     // Released by the window whenever it enqueues, and once on teardown.
     // SCRIBBLERWAIT blocks on this; nothing else may.

@@ -2033,6 +2033,134 @@ program bug. The dump path in the last one holds the evidence. Please report
 any of them.</p>
 </div>
 
+<h3 id="rt-image">Colours and images</h3>
+
+<p>A colour is one Number that packs four parts, and an image is a
+rectangle of pixels, full colour or indexed. The
+<a href="machines/scribbler.html">scribbler page</a> lists the words. Each
+message below starts with the name of the word that stopped, written here as
+<code>{WORD}</code>, and gives the number at fault. No image word cuts a
+number down to make it fit.</p>
+
+<div class="err">
+<p class="emsg"><code>{WORD} expects IMAGE, got {KIND}</code></p>
+<p>An image word was handed a value of another kind. An image is a kind of
+its own: it is not a Bytes value and not a scribbler. Make one first:
+<code>ImageOfBytes</code> for bytes, <code>ImageOf</code> for a scribbler's
+buffer. The other way round, a word that takes a scribbler or Bytes stops
+with its usual message when handed an image, such as
+<code>SCRIBBLERWIDTH expects a SCRIBBLER, got IMAGE</code>.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(ImageWidth(BytesNew(4, 0)))     ' Bytes are not an image</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(ImageWidth(ImageOfBytes(BytesNew(4, 0), 2, 2, "index")))   ' 2</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: colour {c} is not a whole number</code>
+<code>{WORD}: colour {c} is outside 0 to 4294967295</code></p>
+<p>A colour is a whole number from 0 to 4,294,967,295, which is what
+<code>Color</code> and <code>ColorA</code> give. Every word that takes a
+colour checks it: the four readers, <code>ImageNew</code>, the answer of the
+function of <code>ImageFrom</code>, and each entry of a palette. Make the
+colour with <code>Color</code> rather than by arithmetic.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(RedOf(0 - 1))                   ' not a colour</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(RedOf(Color(200, 0, 0)))        ' 200</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: width {w} is outside 1 to 16384</code>
+<code>{WORD}: height {h} is outside 1 to 16384</code>
+<code>{WORD}: width {w} is not a whole number</code>
+<code>{WORD}: height {h} is not a whole number</code>
+<code>{WORD}: {w} by {h} is {n} pixels, above the limit of 67108864</code></p>
+<p>Each side of an image, a part or a canvas is a whole number from 1 to
+16,384, and the whole holds at most 67,108,864 pixels, so a full-colour
+image costs at most 256 MiB. The width is checked first.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(ImageNew(0, 4, 0))              ' no side is 0</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(ImageNew(Max(1, 0), 4, 0))      ' Image(1, 4)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: position ({x}, {y}) is outside an image of {w} by {h}</code>
+<code>{WORD}: position ({x}, {y}) is not a whole number</code>
+<code>IMAGEPART: a part of {w} by {h} at ({x}, {y}) runs past the edge of an image of {iw} by {ih}</code></p>
+<p>Positions in an image count from 0, so the last pixel of an 8 by 4
+image is at (7, 3). <code>ImageColor</code> stops outside the image, where
+<code>ScribblerGetPixel</code> reads 0 in silence, and <code>ImagePart</code>
+stops when the part reaches past an edge.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let img = ImageNew(8, 4, Color(0, 0, 0))
+    Print(ImageColor(img, 8, 0))          ' the last column is 7</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let img = ImageNew(8, 4, Color(0, 0, 0))
+    Print(ImageColor(img, ImageWidth(img) - 1, 0))   ' 255, which is Color(0, 0, 0)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>IMAGEFROM: the function must yield exactly one value</code></p>
+<p><code>ImageFrom(w, h, f)</code> calls <code>f</code> once for each pixel
+with <code>x</code> then <code>y</code>, and takes the one colour it leaves.
+A function that leaves nothing, or two values, stops the program. An error
+inside the function stops the program as it would anywhere.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(ImageFrom(2, 2, Fn(x, y) =&gt; Drop(0)))   ' leaves nothing</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(ImageFrom(2, 2, Fn(x, y) =&gt; Color(x * 100, y * 100, 0)))   ' Image(2, 2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: format &quot;{name}&quot; is not known; the one format is &quot;index&quot;</code>
+<code>IMAGEOFBYTES: {n} bytes cannot make an image of {w} by {h}, which needs {m}</code>
+<code>IMAGEBYTES: the image is full colour, and only an indexed image has bytes</code>
+<code>IMAGECOLORED: the image is full colour, and this word colours an indexed one</code></p>
+<p><code>ImageOfBytes</code> and <code>ImageBytes</code> take a pixel format by
+name, and the one name is <code>&quot;index&quot;</code>: one byte is one index, row by
+row from the top, so the bytes are exactly width times height. Only an
+indexed image has bytes, and only an indexed image takes a palette.
+<code>ImageColored</code> turns an indexed image into a full-colour one, and
+no word turns one back.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(ImageOfBytes(BytesNew(100, 0), 8, 4, "index"))   ' 8 by 4 needs 32</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(ImageOfBytes(BytesNew(32, 0), 8, 4, "index"))    ' Image(8, 4, "index")</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>SCRIBBLERINDEXED: the image is full colour, and this word draws an indexed one</code>
+<code>SCRIBBLERIMAGE: the image is indexed, and this word draws a full-colour one</code></p>
+<p>Two draw words, one for each kind of image. <code>ScribblerImage</code>
+draws a full-colour image by its own colours. <code>ScribblerIndexed</code>
+draws an indexed image through a palette, index <code>i</code> as entry
+<code>i + 1</code>. Hand each the kind it draws, or turn an indexed image
+into a full-colour one with <code>ImageColored</code> first.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let ix = ImageOfBytes(BytesNew(4, 0), 2, 2, "index")
+    Let sc = ScribblerImage(ScribblerCanvas(2, 2), ix, 0, 0, 2, 2)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let ix = ImageOfBytes(BytesNew(4, 0), 2, 2, "index")
+    Let sc = ScribblerIndexed(ScribblerCanvas(2, 2), ix, 0, 0, 2, 2, { Color(255, 0, 0) })
+    Print(ScribblerGetPixel(sc, 0, 0))    ' Array(255, 0, 0)</code></pre></div>
+</div>
+</div>
+
 <h2 id="manifest">4. Manifests and the build gate</h2>
 <p>A mill that a .NET app carries has a <code>mill.manifest</code>, a JSON
 file naming the mill's files, modes, machines and capabilities.

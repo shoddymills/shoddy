@@ -70,22 +70,25 @@ Def Builtins() As List Of String
 
 Def BuiltinsA() As List Of String
     { "&", "*", "+", "-", "/", "<", "<=", "<>", "=", ">", ">=",
-      "ABS", "ACOS", "AND", "APPENDBYTES", "APPENDFILE", "ARGS", "ASC", "ASIN", "ASSERT",
-      "ATN", "ATN2", "BCLOSE", "BETAI", "BITAND", "BITCOUNT", "BITOR", "BITXOR",
+      "ABS", "ACOS", "ALPHAOF", "AND", "APPENDBYTES", "APPENDFILE", "ARGS", "ASC", "ASIN", "ASSERT",
+      "ATN", "ATN2", "BCLOSE", "BETAI", "BITAND", "BITCOUNT", "BITOR", "BITXOR", "BLUEOF",
       "BOPEN", "BPOS", "BSIZE",
       "BYTEAT", "BYTESAND", "BYTESARRAY", "BYTESFILL", "BYTESJOIN", "BYTESLEN",
       "BYTESLOOKUP", "BYTESNEW", "BYTESOF", "BYTESOFTEXT", "BYTESOR", "BYTESPART",
       "BYTESPICK", "BYTESPUT", "BYTESSET", "BYTESSPREAD", "BYTESTEXT", "BYTESTURN",
       "BYTESXOR",
       "CALL",
-      "CEIL", "CHR", "CLOCK", "CODEAT", "CODES", "CONCAT", "COS",
+      "CEIL", "CHR", "CLOCK", "CODEAT", "CODES", "COLOR", "COLORA", "CONCAT", "COS",
       "DELETEFILE", "DEPTH", "DIM",
       "DROP", "DROPAT", "DROPN", "DUP", "EACH", "ERF", "ERROR", "EXP" }
 
 Def BuiltinsB() As List Of String
     { "FALSE", "FILEEXISTS", "FILTER", "FIRST", "FIX", "FLOOR", "FOLD",
       "FROMCODES",
-      "GAMMAP", "GETBOOL", "GETNUM", "GETSTR", "IFTE", "INKEY", "INPUT",
+      "GAMMAP", "GETBOOL", "GETNUM", "GETSTR", "GREENOF", "IFTE",
+      "IMAGEBYTES", "IMAGECOLOR", "IMAGECOLORED", "IMAGEFLIP", "IMAGEFROM",
+      "IMAGEHEIGHT", "IMAGENEW", "IMAGEOF", "IMAGEOFBYTES", "IMAGEPART", "IMAGEWIDTH",
+      "INKEY", "INPUT",
       "INPUTLINE", "INSTR", "INSTRFROM", "ISEMPTY", "ISNUMERIC", "JOIN", "LEFT",
       "LEN", "LENGTH",
       "LOG", "LOG10", "LOWER", "MAP", "MAX", "MID", "MIN", "MOD", "NEGATE",
@@ -94,9 +97,9 @@ Def BuiltinsB() As List Of String
 
 Def BuiltinsC() As List Of String
     { "PREPEND", "PRINT", "PUTBOOL", "PUTNUM", "PUTSTR", "RANGE", "READBYTES", "READFILE",
-      "REST", "REVERSE", "RIGHT", "RND", "ROT", "ROUND", "SAMPLE",
-      "SCRIBBLERBLIT", "SCRIBBLERCLOSE", "SCRIBBLERFILL", "SCRIBBLERGETPIXEL",
-      "SCRIBBLERHEIGHT", "SCRIBBLEROF", "SCRIBBLEROPEN", "SCRIBBLERPIXEL",
+      "REDOF", "REST", "REVERSE", "RIGHT", "RND", "ROT", "ROUND", "SAMPLE",
+      "SCRIBBLERBLIT", "SCRIBBLERCANVAS", "SCRIBBLERCLOSE", "SCRIBBLERFILL", "SCRIBBLERGETPIXEL",
+      "SCRIBBLERHEIGHT", "SCRIBBLERIMAGE", "SCRIBBLERINDEXED", "SCRIBBLEROF", "SCRIBBLEROPEN", "SCRIBBLERPIXEL",
       "SCRIBBLERPLACE", "SCRIBBLERPOLL", "SCRIBBLERSAVE", "SCRIBBLERSETINTERVAL",
       "SCRIBBLERSHUT", "SCRIBBLERTEXT",
       "SCRIBBLERTITLE", "SCRIBBLERWAIT", "SCRIBBLERWIDTH",
@@ -123,7 +126,7 @@ Type Rule
     RuleNames As List Of String
 
 Def Excluded() As List Of Rule
-    { RuleHandle(), RuleSocket(), RuleDevice(), RuleEffect(), RuleNoCell(), RuleSpelled(), RuleBytes() }
+    { RuleHandle(), RuleSocket(), RuleDevice(), RuleEffect(), RuleNoCell(), RuleSpelled(), RuleBytes(), RuleImage() }
 
 Rem THERE WAS A SEVENTH RULE HERE, and it is gone rather than emptied.
 Rem RuleNoTry excluded DELETEFILE alone, for "aborts on a failure it
@@ -218,6 +221,11 @@ Rem SOUNDQUEUED IS HERE FOR THAT REASON AND NO OTHER. It touches no
 Rem device and answers a plain number of milliseconds, so no rule above
 Rem catches it — it is excluded as the raw form BUZZQUEUED is built
 Rem over, exactly as TRYTCPREQUEST is.
+Rem
+Rem THE THREE IMAGE DRAWING WORDS ARE HERE WITH THE REST OF THEIR FAMILY.
+Rem SCRIBBLERIMAGE and SCRIBBLERINDEXED take a scribbler and give it
+Rem back, and SCRIBBLERCANVAS gives one with no window at all. A canvas
+Rem is a SCRIBBLER value like any other, and that is what keeps it out.
 Def RuleDevice() As Rule
     Rule("a live window or sound device would reach the stack, by value or by slot",
          { "SCRIBBLEROPEN", "TRYSCRIBBLEROPEN", "SCRIBBLEROF", "SCRIBBLERSHUT",
@@ -225,7 +233,8 @@ Def RuleDevice() As Rule
            "SCRIBBLERGETPIXEL", "SCRIBBLERWIDTH", "SCRIBBLERHEIGHT",
            "SCRIBBLERBLIT", "SCRIBBLERCLOSE", "SCRIBBLERTITLE", "SCRIBBLERSAVE",
            "SCRIBBLERPLACE", "SCRIBBLERPOLL", "SCRIBBLERWAIT",
-           "SCRIBBLERSETINTERVAL",
+           "SCRIBBLERSETINTERVAL", "SCRIBBLERIMAGE", "SCRIBBLERINDEXED",
+           "SCRIBBLERCANVAS",
            "SOUND", "NOTEON", "NOTEOFF", "SOUNDQUEUE", "SOUNDQUEUED",
            "SOUNDSTOP", "SOUNDGAIN", "SOUNDWAVE" })
 
@@ -305,6 +314,23 @@ Def RuleBytes() As Rule
            "BYTESAND", "BYTESOR", "BYTESXOR",
            "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES" })
 
+Rem AN IMAGE VALUE IS ITS OWN KIND OF VALUE TOO, and the calculator has
+Rem no cell for one, so every word that takes an image or gives one is
+Rem here under the same reason as the Bytes words.
+Rem
+Rem THE SIX COLOUR WORDS ARE HERE WITH THEM, and they are the only words
+Rem under this rule that take and give plain numbers. A colour is a
+Rem Number that packs four parts for an image to hold and a palette to
+Rem list, and nothing else at the calculator reads one. A seed that
+Rem wanted them would be an image seed, and an image seed needs a cell
+Rem for the image first. That is work of its own, and no part of the
+Rem feature that added these words.
+Def RuleImage() As Rule
+    Rule("an Image value has no cell at the calculator, and a colour is a number packed for one",
+         { "COLOR", "COLORA", "REDOF", "GREENOF", "BLUEOF", "ALPHAOF",
+           "IMAGENEW", "IMAGEOF", "IMAGEFROM", "IMAGEPART", "IMAGEFLIP", "IMAGECOLORED",
+           "IMAGEWIDTH", "IMAGEHEIGHT", "IMAGECOLOR", "IMAGEOFBYTES", "IMAGEBYTES" })
+
 Rem ---- what was left, and is now seedbuiltin's --------------------------
 
 Rem These were the free list — neither claimed nor excluded — and
@@ -379,7 +405,7 @@ Def Main()
     Rem rather than after. A name that is both excluded and in the
     Rem dictionary breaks the partition too — it is counted twice — so
     Rem the arithmetic would catch it either way, and say only that the
-    Rem numbers do not add up. These seven say WHICH RULE was broken, which
+    Rem numbers do not add up. These eight say WHICH RULE was broken, which
     Rem is the whole difference between a failure and a diagnosis, so
     Rem they are asked first.
     Assert(NoneKnown(st, RuleHandle()), "NO HANDLE WORD REACHED THE DICTIONARY")
@@ -389,6 +415,7 @@ Def Main()
     Assert(NoneKnown(st, RuleNoCell()), "NOR THE ONES WITH NO CELL TO ANSWER WITH")
     Assert(NoneKnown(st, RuleSpelled()), "NOR A SECOND SPELLING OF A WORD THE DICTIONARY ALREADY HAS")
     Assert(NoneKnown(st, RuleBytes()), "NOR A WORD THAT TAKES OR GIVES A BYTES VALUE")
+    Assert(NoneKnown(st, RuleImage()), "NOR A WORD THAT TAKES OR GIVES AN IMAGE, OR A COLOUR FOR ONE")
 
     Print("--- the two parts cover the whole surface, once each ---")
     Assert(Length(claimed) + Length(excl) + Length(free) = Length(surface), "CLAIMED PLUS EXCLUDED PLUS FREE IS THE WHOLE DISPATCH, WITH NOTHING COUNTED TWICE")

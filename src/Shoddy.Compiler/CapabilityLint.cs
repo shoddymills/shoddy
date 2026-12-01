@@ -75,6 +75,10 @@ public static class CapabilityLint
         ["SCRIBBLERTITLE"] = "scribbler", ["SCRIBBLERPOLL"] = "scribbler",
         ["SCRIBBLERWAIT"] = "scribbler", ["SCRIBBLERSETINTERVAL"] = "scribbler",
         ["SCRIBBLERSAVE"] = "scribbler", ["SCRIBBLERPLACE"] = "scribbler",
+        // The rule is the name: every Scribbler word needs the capability,
+        // the canvas among them. The Image and Color words need none.
+        ["SCRIBBLERIMAGE"] = "scribbler", ["SCRIBBLERINDEXED"] = "scribbler",
+        ["SCRIBBLERCANVAS"] = "scribbler",
 
         ["SOUND"] = "buzzer", ["NOTEON"] = "buzzer", ["NOTEOFF"] = "buzzer",
         ["SOUNDQUEUE"] = "buzzer", ["SOUNDQUEUED"] = "buzzer",

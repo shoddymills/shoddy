@@ -1,0 +1,81 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-mos.shoddy - the MOS entry points that CALL and USR reach.
+Rem
+Rem One table maps the entries from &FFCE to &FFF7 to the mill's own
+Rem words. The registers come from A%, X% and Y%, and USR answers
+Rem A + 256 X + 65536 Y + 16777216 P. In slice 1 the entries are OSWRCH,
+Rem OSNEWL, OSASCI, OSRDCH and the OSBYTE calls 0, &7D, &7E and &86;
+Rem every other entry in the range returns with nothing changed, as
+Rem deviation D19 says, and any other address is Bad call, as D2 says.
+Rem ==================================================================
+
+Type MosR = MosOk(MSt, MA, MX, MY) | MosWait(MNeed) | MosErr(MSt2, MCode)
+
+Def RegA(st As Sophie) As Number
+    Wrap(Mem32(Mem(st), residents + 4), 256)
+
+Def RegX(st As Sophie) As Number
+    Wrap(Mem32(Mem(st), residents + 4 * 24), 256)
+
+Def RegY(st As Sophie) As Number
+    Wrap(Mem32(Mem(st), residents + 4 * 25), 256)
+
+Def MosCall(st As Sophie, addr As Number) As MosR
+    Let a = RegA(st)
+    Let x = RegX(st)
+    Let y = RegY(st)
+    Select Case addr
+        Case 65518
+            MosOk(OutByte(st, a), a, x, y)
+        Case 65511
+            MosOk(OutByte(OutByte(st, 10), 13), a, x, y)
+        Case 65507
+            MosOk(Ifte(a = 13, OutByte(OutByte(st, 10), 13), OutByte(st, a)), a, x, y)
+        Case 65504
+            If HasKey(st) Then
+                MosOk(KeyTaken(st), NextKey(st), x, y)
+            Else
+                MosWait(NeedKey())
+        Case 65524
+            OsByte(st, a, x, y)
+        Case Else
+            If addr >= 65486 And addr <= 65527 Then
+                MosOk(st, a, x, y)
+            Else
+                MosErr(st, 30)
+
+Rem OSBYTE: 0 asks the OS version, 1 for OS 1.2; &7D sets the escape
+Rem condition; &7E acknowledges it; &86 reads the text cursor.
+Def OsByte(st As Sophie, a As Number, x As Number, y As Number) As MosR
+    Select Case a
+        Case 0
+            MosOk(st, a, 1, y)
+        Case 125
+            MosOk(With(st, Esc = True), a, x, y)
+        Case 126
+            MosOk(With(st, Esc = False), a, Ifte(Esc(st), 255, 0), y)
+        Case 134
+            MosOk(st, a, TextX(st), TextY(st))
+        Case Else
+            MosOk(st, a, x, y)
+
+Rem USR addr, in an expression: the registers after the call, packed.
+Def UsrFn(st As Sophie, a As Number) As Ev
+    Select Case ExprUnary(st, a)
+        Case EvOk(st1, v, at)
+            Select Case ToInt32(v)
+                Case Ok(addr)
+                    Select Case MosCall(st1, addr)
+                        Case MosOk(st2, ra, rx, ry)
+                            EvOk(st2, BInt(Wrap32(ra + 256 * rx + 65536 * ry)), at)
+                        Case MosWait(need)
+                            EvWait(need)
+                        Case MosErr(st2, code)
+                            EvErr(st2, code)
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            ExprUnary(st, a)

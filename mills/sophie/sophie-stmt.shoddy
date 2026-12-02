@@ -1,0 +1,1196 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-stmt.shoddy - the statements, the control stacks and error
+Rem handling.
+Rem
+Rem Statement reads one statement at an address and answers what comes
+Rem next: GoOn with the address after it, GoErr with an error number,
+Rem GoWait when a key is needed, GoPrompt when the program is over,
+Rem GoValue when an FN's = statement has its answer.
+Rem
+Rem Every statement that can wait answers GoWait with the state it was
+Rem given, so that the next step runs it again from its first byte; INPUT
+Rem alone keeps the text typed so far in the record (see the core).
+Rem ==================================================================
+
+Rem ---- dispatch --------------------------------------------------------
+
+Def Statement(st As Sophie, pos As Number) As Go
+    Let m = Mem(st)
+    Let p = Sk(m, pos)
+    Let c = MemAt(m, p)
+    If c = 58 Then
+        GoOn(st, p + 1)
+    Else
+        If c = 13 Then
+            LineEnd(st, p)
+        Else
+            If c = tkElse Then
+                GoOn(st, EndOfLine(m, p))
+            Else
+                If c = 61 Then
+                    FnReturn(st, p + 1)
+                Else
+                    If c = 42 Then
+                        GoErr(st, 254)
+                    Else
+                        If c = 91 Then
+                            GoErr(st, 16)
+                        Else
+                            Keyword2(st, c, p)
+
+Def Keyword2(st As Sophie, c As Number, p As Number) As Go
+                        If c >= 128 Then
+                            Keyword(st, c, p + 1)
+                        Else
+                            If IsNameStart(c) Or c = 63 Or c = 33 Or c = 36 Then
+                                Assign(st, p)
+                            Else
+                                GoErr(st, 4)
+
+Rem The address of the carriage return that ends the line holding p.
+Def EndOfLine(m As Bytes, p As Number) As Number
+    If MemAt(m, p) = 13 Then
+        p
+    Else
+        EndOfLine(m, p + 1)
+
+Rem The carriage return at p: the immediate line is over, or the program
+Rem is, or the next line starts and TRACE may show its number.
+Def LineEnd(st As Sophie, p As Number) As Go
+    Let m = Mem(st)
+    If p >= lineBuffer And p < lineBuffer + 256 Then
+        GoPrompt(st)
+    Else
+        If IsEndLine(m, p) Then
+            GoPrompt(st)
+        Else
+            Let n = LineNumberAt(m, p)
+            Let trace = Mem16(m, zpTrace)
+            Let st1 = With(st, Mem = Put16(m, zpCurLine, n))
+            GoOn(Ifte(trace <> 0 And n <= trace, OutText(st1, "[" & Str(n) & "] "), st1), p + 4)
+
+Rem Whether a statement ends at p: a colon, the end of the line, or ELSE.
+Def AtEnd(st As Sophie, p As Number) As Boolean
+    Let c = TokAt(st, p)
+    c = 58 Or c = 13 Or c = tkElse
+
+Rem The end of the statement at p, for the words slice 1 accepts and does
+Rem nothing with.
+Def SkipStatement(st As Sophie, p As Number) As Number
+    If AtEnd(st, p) Then
+        TokAfter(st, p)
+    Else
+        If TokAt(st, p) = 34 Then
+            SkipStatement(st, SkipQuoted(Mem(st), TokAfter(st, p) + 1))
+        Else
+            SkipStatement(st, TokAfter(st, p) + 1)
+
+Def SkipQuoted(m As Bytes, p As Number) As Number
+    If MemAt(m, p) = 34 Or MemAt(m, p) = 13 Then
+        p + 1
+    Else
+        SkipQuoted(m, p + 1)
+
+Rem The state that a waiting statement hands back: the one it started
+Rem from, with the moment the wait began remembered for INKEY.
+Def WaitState(st0 As Sophie) As Sophie
+    With(st0, WaitFrom = Ifte(WaitFrom(st0) >= 0, WaitFrom(st0), ClockCs(st0)))
+
+Rem An expression's answer carried on into a statement.
+Def WithValue(st0 As Sophie, ev As Ev, k As [ Sophie BV Number -- Go ]) As Go
+    Select Case ev
+        Case EvOk(st1, v, at)
+            Call(k, st1, v, at)
+        Case EvErr(st1, code)
+            GoErr(st1, code)
+        Case EvWait(need)
+            GoWait(WaitState(st0), need)
+
+Rem An integer expression's answer carried on, Too big and Type mismatch
+Rem included.
+Def WithInt(st0 As Sophie, ev As Ev, k As [ Sophie Number Number -- Go ]) As Go
+    WithValue(st0, ev, Fn(st1, v, at) => IntGo(st1, v, at, k))
+
+Def IntGo(st As Sophie, v As BV, at As Number, k As [ Sophie Number Number -- Go ]) As Go
+    Select Case ToInt32(v)
+        Case Ok(i)
+            Call(k, st, i, at)
+        Case Err(why, code)
+            GoErr(st, code)
+
+Rem A memory result carried on.
+Def WithMem(st As Sophie, r As Result, k As [ Sophie -- Go ]) As Go
+    Select Case r
+        Case Ok(m)
+            Call(k, With(st, Mem = m))
+        Case Err(why, code)
+            Ifte(code = 0, ErrZero(st, why), GoErr(st, code))
+
+Def Keyword(st As Sophie, c As Number, a As Number) As Go
+    Select Case c
+        Case 241
+            PrintItems(st, a, True, False)
+        Case 232
+            InputStmt(st, a)
+        Case 233
+            LetStmt(st, a)
+        Case 231
+            IfStmt(st, a)
+        Case 229
+            GotoStmt(st, a)
+        Case 228
+            GosubStmt(st, a)
+        Case 248
+            ReturnStmt(st, a)
+        Case 238
+            OnStmt(st, a)
+        Case 227
+            ForStmt(st, a)
+        Case 237
+            NextStmt(st, a)
+        Case 245
+            RepeatStmt(st, a)
+        Case 253
+            UntilStmt(st, a)
+        Case 224
+            GoPrompt(st)
+        Case 250
+            ErrZero(st, "STOP")
+        Case 244, 221, 220
+            GoOn(st, EndOfLine(Mem(st), a))
+        Case 243
+            ReadStmt(st, a)
+        Case 247
+            RestoreStmt(st, a)
+        Case 222
+            DimStmt(st, a)
+        Case 242
+            ProcStmt(st, a)
+        Case 225
+            EndProc(st, a)
+        Case 234
+            LocalStmt(st, a)
+        Case 216
+            GoOn(Cleared(st), a)
+        Case 252
+            TraceStmt(st, a)
+        Case 246
+            GoOn(OutNewline(OutText(OutNewline(st), ErrText(st))), a)
+        Case 239
+            VduStmt(st, a)
+        Case 219
+            GoOn(OutByte(st, 12), a)
+        Case 235
+            ModeStmt(st, a)
+        Case 254
+            WithInt(st, Eval(st, a), Fn(st1, n, at) => GoOn(With(st1, Mem = MemPut(Mem(st1), zpWidth, Wrap(n, 256))), at))
+        Case 208, 209, 210, 211
+            PseudoSet(st, c, a)
+        Case 214
+            CallStmt(st, a)
+        Case 249
+            RunStmt(st)
+        Case 202
+            NewStmt(st)
+        Case 203
+            OldStmt(st, a)
+        Case 201
+            ListStmt(st, a)
+        Case 199
+            DeleteStmt(st, a)
+        Case 204
+            RenumberStmt(st, a)
+        Case 198
+            AutoStmt(st, a)
+        Case 251, 230, 236, 223, 240, 218, 212, 226
+            GoOn(st, SkipStatement(st, a))
+        Case 213
+            Ifte(TokAt(st, a) = 35, GoErr(st, 254), GoErr(st, 45))
+        Case 200, 205, 215, 255, 217
+            GoErr(st, 254)
+        Case Else
+            GoErr(st, 4)
+
+Rem ---- assignment ------------------------------------------------------
+
+Rem PAGE=, TIME=, LOMEM= and HIMEM=: the equals sign, then the value.
+Def PseudoSet(st As Sophie, c As Number, a As Number) As Go
+    If TokAt(st, a) <> 61 Then
+        GoErr(st, 4)
+    Else
+        WithInt(st, Eval(st, TokAfter(st, a) + 1), Fn(st1, n, at) => PseudoStored(st1, c, n, at))
+
+Def PseudoStored(st As Sophie, c As Number, n As Number, at As Number) As Go
+    Let m = Mem(st)
+    Select Case c
+        Case 209
+            GoOn(With(st, TimeBase = ClockCs(st) - n), at)
+        Case 208
+            GoOn(With(st, Mem = MemPut(m, zpPage, Floor(Wrap(n, 65536) / 256))), at)
+        Case 210
+            GoOn(With(st, Mem = Put16(Put16(m, zpLomem, n), zpVarTop, n)), at)
+        Case Else
+            GoOn(With(st, Mem = Put16(Put16(m, zpHimem, n), zpStack, n)), at)
+
+Rem Where a value goes: the address of the bytes and their kind, and the
+Rem address after the target in the text.
+Type Target = TgOk(TSt, TAddr, TKind, TAt) | TgErr(TSt2, TCode) | TgWait(TNeed)
+
+Def Assign(st As Sophie, p As Number) As Go
+    Select Case ParseTarget(st, p, True)
+        Case TgOk(st1, addr, kind, at)
+            If TokAt(st1, at) <> 61 Then
+                GoErr(st1, 4)
+            Else
+                WithValue(st, Eval(st1, TokAfter(st1, at) + 1), Fn(st2, v, at2) => Stored(st2, addr, kind, v, at2))
+        Case TgErr(st1, code)
+            GoErr(st1, code)
+        Case TgWait(need)
+            GoWait(WaitState(st), need)
+
+Def Stored(st As Sophie, addr As Number, kind As Number, v As BV, at As Number) As Go
+    WithMem(st, WriteVar(Mem(st), addr, kind, v), Fn(st1) => GoOn(st1, at))
+
+Rem LET and then an assignment; LET before a pseudo-variable is a mistake.
+Def LetStmt(st As Sophie, a As Number) As Go
+    If TokAt(st, a) >= 128 Then
+        GoErr(st, 4)
+    Else
+        Assign(st, TokAfter(st, a))
+
+Rem The target at p: ?n, !n or $n; a variable, made when create is true
+Rem and it does not exist; an array element; and then any ?n or !n after
+Rem it, which turn the value read into an address.
+Def ParseTarget(st As Sophie, p As Number, create As Boolean) As Target
+    Let c = TokAt(st, p)
+    Let a = TokAfter(st, p)
+    If c = 63 Or c = 33 Or c = 36 Then
+        Select Case ExprPrimary(st, a + 1)
+            Case EvOk(st1, v, at)
+                Select Case ToInt32(v)
+                    Case Ok(addr)
+                        If c = 36 And (addr < 0 Or addr > 65535) Then
+                            TgErr(st1, 8)
+                        Else
+                            TgOk(st1, Wrap(addr, 65536), Ifte(c = 63, kByte, Ifte(c = 33, kWord, kStrAt)), at)
+                    Case Err(why, code)
+                        TgErr(st1, code)
+            Case EvErr(st1, code)
+                TgErr(st1, code)
+            Case EvWait(need)
+                TgWait(need)
+    Else
+        Select Case ScanName(Mem(st), a)
+            Case NameAt(name, at)
+                If IsArrayName(name) Then
+                    ArrayTarget(st, name, at)
+                Else
+                    VarTarget(st, name, at, create)
+            Case Else
+                TgErr(st, 4)
+
+Def VarTarget(st As Sophie, name As Bytes, at As Number, create As Boolean) As Target
+    Let m = Mem(st)
+    Let found = FindVar(m, name)
+    If found <> 0 Then
+        DyadicTail(st, found, KindOfName(name), at)
+    Else
+        If Not create Then
+            TgErr(st, 26)
+        Else
+            Select Case MakeVar(m, name, ValueSize(KindOfName(name)))
+                Case Ok(made)
+                    DyadicTail(With(st, Mem = Fst(made)), Snd(made), KindOfName(name), at)
+                Case Err(why, code)
+                    TgErr(With(st, Why = why), code)
+
+Def ArrayTarget(st As Sophie, name As Bytes, at As Number) As Target
+    Let a = FindVar(Mem(st), name)
+    If a = 0 Then
+        TgErr(st, 14)
+    Else
+        Select Case Subscripts(st, at, { })
+            Case EvOk(st1, subs, after)
+                Select Case ArrayElem(Mem(st1), a, IntList(subs), ElemKind(name))
+                    Case Ok(elem)
+                        DyadicTail(st1, elem, ElemKind(name), after)
+                    Case Err(why, code)
+                        TgErr(st1, code)
+            Case EvErr(st1, code)
+                TgErr(st1, code)
+            Case EvWait(need)
+                TgWait(need)
+
+Rem A?n or A!n after a target: the value held becomes a base address.
+Def DyadicTail(st As Sophie, addr As Number, kind As Number, at As Number) As Target
+    Let c = TokAt(st, at)
+    If c = 63 Or c = 33 Then
+        Select Case ExprPrimary(st, TokAfter(st, at) + 1)
+            Case EvOk(st1, off, at2)
+                Select Case AddressOf(ReadVar(Mem(st1), addr, kind), off)
+                    Case Ok(base)
+                        DyadicTail(st1, base, Ifte(c = 63, kByte, kWord), at2)
+                    Case Err(why, code)
+                        TgErr(st1, code)
+            Case EvErr(st1, code)
+                TgErr(st1, code)
+            Case EvWait(need)
+                TgWait(need)
+    Else
+        TgOk(st, addr, kind, at)
+
+Rem ---- PRINT -----------------------------------------------------------
+Rem pad says whether a number is right-justified in the field width;
+Rem lastSep whether the last thing was a separator, which decides the
+Rem closing newline.
+
+Def PrintItems(st As Sophie, p As Number, pad As Boolean, lastSep As Boolean) As Go
+    Let c = TokAt(st, p)
+    Let a = TokAfter(st, p)
+    If c = 58 Or c = 13 Or c = tkElse Then
+        GoOn(Ifte(lastSep, st, OutNewline(st)), a)
+    Else
+        If c = 59 Then
+            PrintItems(st, a + 1, False, True)
+        Else
+            If c = 44 Then
+                PrintItems(Tabbed(st), a + 1, True, True)
+            Else
+                If c = 39 Then
+                    PrintItems(OutNewline(st), a + 1, pad, True)
+                Else
+                    If c = tkTab Then
+                        TabItem(st, a + 1, pad)
+                    Else
+                        If c = tkSpc Then
+                            WithInt(st, ExprUnary(st, a + 1), Fn(st1, n, at) => PrintItems(OutSpaces(st1, n), at, pad, False))
+                        Else
+                            If c = 126 Then
+                                PrintExpr(st, a + 1, pad, True)
+                            Else
+                                If c = 35 Then
+                                    GoErr(st, 254)
+                                Else
+                                    PrintExpr(st, a, pad, False)
+
+Def PrintExpr(st As Sophie, a As Number, pad As Boolean, hex As Boolean) As Go
+    WithValue(st, Eval(st, a), Fn(st1, v, at) => PrintValue(st1, v, at, pad, hex))
+
+Def PrintValue(st As Sophie, v As BV, at As Number, pad As Boolean, hex As Boolean) As Go
+    Select Case v
+        Case BStr(b)
+            PrintItems(OutBytes(st, b), at, pad, False)
+        Case Else
+            If hex Then
+                Select Case ToInt32(v)
+                    Case Ok(i)
+                        PrintItems(OutField(st, HexText(i), pad), at, pad, False)
+                    Case Err(why, code)
+                        GoErr(st, code)
+            Else
+                PrintItems(OutField(st, PrintText(v, Mem32(Mem(st), residents)), pad), at, pad, False)
+
+Rem A number's text, right-justified in the field width when pad is on.
+Def OutField(st As Sophie, s As String, pad As Boolean) As Sophie
+    Let w = FieldWidth(Mem32(Mem(st), residents))
+    OutText(Ifte(pad And w > Len(s), OutSpaces(st, w - Len(s)), st), s)
+
+Rem A comma: spaces to the next column of the field width.
+Def Tabbed(st As Sophie) As Sophie
+    Let w = FieldWidth(Mem32(Mem(st), residents))
+    Let count = MemAt(Mem(st), zpCount)
+    If w = 0 Or count Mod w = 0 Then
+        st
+    Else
+        OutSpaces(st, w - count Mod w)
+
+Rem TAB(n) moves to column n, on the next line when the cursor is past
+Rem it; TAB(x, y) moves the cursor.
+Def TabItem(st As Sophie, a As Number, pad As Boolean) As Go
+    WithInt(st, Eval(st, a), Fn(st1, x, at) => TabRest(st, st1, x, at, pad))
+
+Def TabRest(st0 As Sophie, st As Sophie, x As Number, at As Number, pad As Boolean) As Go
+    If TokAt(st, at) = 44 Then
+        WithInt(st0, Eval(st, TokAfter(st, at) + 1), Fn(st2, y, at2) => TabClosed(st2, OutByte(OutByte(OutByte(st2, 31), Wrap(x, 256)), Wrap(y, 256)), at2, pad))
+    Else
+        Let count = MemAt(Mem(st), zpCount)
+        Let st1 = Ifte(count > x, OutNewline(st), st)
+        TabClosed(st1, OutSpaces(st1, x - MemAt(Mem(st1), zpCount)), at, pad)
+
+Def TabClosed(st0 As Sophie, st As Sophie, at As Number, pad As Boolean) As Go
+    If TokAt(st, at) <> 41 Then
+        GoErr(st, 27)
+    Else
+        PrintItems(st, TokAfter(st, at) + 1, pad, False)
+
+Rem ---- INPUT -----------------------------------------------------------
+Rem The items are walked each time the statement runs. k counts the
+Rem variables met; those up to InputDone were stored before a wait.
+Rem mark says whether a ? is printed when a read starts; prompt holds the
+Rem text to print before it.
+
+Def InputStmt(st As Sophie, a As Number) As Go
+    If TokAt(st, a) = 35 Then
+        GoErr(st, 254)
+    Else
+        If TokAt(st, a) = tkLine Then
+            InputItems(st, TokAfter(st, a) + 1, True, 0, True, BytesNew(0, 0))
+        Else
+            InputItems(st, a, False, 0, True, BytesNew(0, 0))
+
+Def InputItems(st As Sophie, p As Number, line As Boolean, k As Number, mark As Boolean, prompt As Bytes) As Go
+    Let c = TokAt(st, p)
+    Let a = TokAfter(st, p)
+    If c = 58 Or c = 13 Or c = tkElse Then
+        GoOn(With(st, InputDone = 0, Buf = BytesNew(0, 0), Reading = False, Ready = False, Fields = 0), a)
+    Else
+        If c = 44 Or c = 59 Then
+            InputItems(st, a + 1, line, k, True, prompt)
+        Else
+            If c = 34 Then
+                Select Case StringAt(st, a + 1, BytesNew(0, 0))
+                    Case EvOk(st1, v, at)
+                        InputItems(st1, at, line, k, False, StrBytes(v))
+                    Case Else
+                        GoErr(st, 9)
+            Else
+                Select Case ParseTarget(st, a, True)
+                    Case TgOk(st1, addr, kind, at)
+                        If k + 1 <= InputDone(st1) Then
+                            InputItems(st1, at, line, k + 1, True, BytesNew(0, 0))
+                        Else
+                            InputField(st, st1, addr, kind, at, line, k + 1, mark, prompt)
+                    Case TgErr(st1, code)
+                        GoErr(st1, code)
+                    Case TgWait(need)
+                        GoWait(WaitState(st), need)
+
+Rem A field for variable k: from the line typed, or a read is started or
+Rem continued and the statement waits.
+Def InputField(st0 As Sophie, st As Sophie, addr As Number, kind As Number, at As Number, line As Boolean, k As Number, mark As Boolean, prompt As Bytes) As Go
+    If Reading(st) Then
+        Let st1 = ReadLine(st)
+        If Reading(st1) Then
+            GoWait(With(st1, WaitFrom = -1), NeedKey())
+        Else
+            InputField(st0, With(st1, Ready = True, Fields = 0), addr, kind, at, line, k, mark, prompt)
+    Else
+        If Ready(st) And (BytesLen(Buf(st)) > 0 Or Fields(st) = 0) Then
+            InputTaken(st, addr, kind, at, line, k)
+        Else
+            Let st1 = OutBytes(st, prompt)
+            Let st2 = Ifte(mark, OutChar(st1, 63), st1)
+            InputField(st0, With(st2, Reading = True, Ready = False, Buf = BytesNew(0, 0), Fields = 0), addr, kind, at, line, k, mark, prompt)
+
+Rem The next field of the typed line goes into the variable.
+Def InputTaken(st As Sophie, addr As Number, kind As Number, at As Number, line As Boolean, k As Number) As Go
+    Let b = Buf(st)
+    Let start = Ifte(line, 1, SkipSpaces(b, 1))
+    Let comma = Ifte(line, 0, FindBytes(b, BytesOf({ 44 }), start))
+    Let field = Ifte(comma = 0, BytesPart(b, start, BytesLen(b) - start + 1), BytesPart(b, start, comma - start))
+    Let remaining = Ifte(comma = 0, BytesNew(0, 0), BytesPart(b, comma + 1, BytesLen(b) - comma))
+    Let v = Ifte(kind = kStr Or kind = kStrAt, BStr(field), ValOf(field))
+    Let st1 = With(st, Buf = remaining, Fields = Fields(st) + 1, InputDone = k)
+    WithMem(st1, WriteVar(Mem(st1), addr, kind, v), Fn(st2) => InputItems(st2, at, line, k, True, BytesNew(0, 0)))
+
+Rem ---- IF, GOTO, GOSUB, ON ---------------------------------------------
+
+Def IfStmt(st As Sophie, a As Number) As Go
+    WithValue(st, Eval(st, a), Fn(st1, v, at) => IfDecided(st1, v, at))
+
+Def IfDecided(st As Sophie, v As BV, at As Number) As Go
+    If IsStr(v) Then
+        GoErr(st, 6)
+    Else
+        If NumOf(v) <> 0 Then
+            Let a = Ifte(TokAt(st, at) = tkThen, TokAfter(st, at) + 1, at)
+            Branch(st, a)
+        Else
+            Branch(st, ElseOnLine(Mem(st), at))
+
+Rem The statement at a, or a line number to go to.
+Def Branch(st As Sophie, a As Number) As Go
+    If TokAt(st, a) = tkLineNo Or IsDigitByte(TokAt(st, a)) Then
+        GotoStmt(st, a)
+    Else
+        GoOn(st, a)
+
+Rem The address after the first ELSE on the line, outside quotes, or the
+Rem end of the line.
+Def ElseOnLine(m As Bytes, p As Number) As Number
+    Let c = MemAt(m, p)
+    If c = 13 Then
+        p
+    Else
+        If c = tkElse Then
+            p + 1
+        Else
+            If c = 34 Then
+                ElseOnLine(m, SkipQuoted(m, p + 1))
+            Else
+                ElseOnLine(m, p + 1)
+
+Rem A line number in the text: coded after GOTO, or any expression.
+Def LineTarget(st As Sophie, a As Number, k As [ Sophie Number Number -- Go ]) As Go
+    If TokAt(st, a) = tkLineNo Then
+        Call(k, st, LineFromBytes(Mem(st), TokAfter(st, a) + 2), TokAfter(st, a) + 4)
+    Else
+        WithInt(st, Eval(st, a), k)
+
+Rem Control goes to line n, or No such line.
+Def JumpTo(st As Sophie, n As Number) As Go
+    Let f = FindLine(Mem(st), n)
+    If Exact(f) Then
+        GoOn(With(st, Mem = Put16(Mem(st), zpCurLine, n)), FoundAt(f) + 4)
+    Else
+        GoErr(st, 41)
+
+Def GotoStmt(st As Sophie, a As Number) As Go
+    LineTarget(st, a, Fn(st1, n, at) => JumpTo(st1, n))
+
+Def GosubStmt(st As Sophie, a As Number) As Go
+    LineTarget(st, a, Fn(st1, n, at) => GosubTo(st1, n, at))
+
+Def GosubTo(st As Sophie, n As Number, at As Number) As Go
+    Let m = Mem(st)
+    Let depth = GosubDepth(m)
+    If depth >= gosubMax Then
+        GoErr(st, 37)
+    Else
+        JumpTo(With(st, Mem = MemPut(Put16(m, gosubStack + depth * 2, at), zpGosubDepth, depth + 1)), n)
+
+Def ReturnStmt(st As Sophie, a As Number) As Go
+    Let m = Mem(st)
+    Let depth = GosubDepth(m)
+    If depth = 0 Then
+        GoErr(st, 38)
+    Else
+        Let back = Mem16(m, gosubStack + (depth - 1) * 2)
+        GoOn(With(st, Mem = Put16(MemPut(m, zpGosubDepth, depth - 1), zpCurLine, LineOfAddr(m, back))), back)
+
+Rem ON ERROR, or ON n GOTO or GOSUB a list of lines with an optional ELSE.
+Def OnStmt(st As Sophie, a As Number) As Go
+    If TokAt(st, a) = tkError Then
+        OnError(st, TokAfter(st, a) + 1)
+    Else
+        WithInt(st, Eval(st, a), Fn(st1, n, at) => OnChosen(st1, n, at))
+
+Def OnError(st As Sophie, a As Number) As Go
+    Let m = Mem(st)
+    If TokAt(st, a) = tkOff Then
+        GoOn(With(st, Mem = Put16(m, zpOnError, 0)), TokAfter(st, a) + 1)
+    Else
+        Let handler = TokAfter(st, a)
+        GoOn(With(st, Mem = Put16(Put16(m, zpOnError, handler), zpOnErrorLine, Mem16(m, zpCurLine))), EndOfLine(m, a))
+
+Def OnChosen(st As Sophie, n As Number, at As Number) As Go
+    Let c = TokAt(st, at)
+    If c <> 229 And c <> 228 Then
+        GoErr(st, 39)
+    Else
+        OnPick(st, n, TokAfter(st, at) + 1, c = 228, 1)
+
+Rem The k-th line in the list is the one wanted when k reaches n; the
+Rem list ends at the statement end or an ELSE.
+Def OnPick(st As Sophie, n As Number, a As Number, gosub As Boolean, k As Number) As Go
+    If AtEnd(st, a) Then
+        If TokAt(st, a) = tkElse Then
+            GoOn(st, TokAfter(st, a) + 1)
+        Else
+            GoErr(st, 40)
+    Else
+        LineTarget(st, a, Fn(st1, line, at) => OnPicked(st1, n, line, at, gosub, k))
+
+Def OnPicked(st As Sophie, n As Number, line As Number, at As Number, gosub As Boolean, k As Number) As Go
+    If k = n Then
+        Ifte(gosub, GosubTo(st, line, ListEnd(st, at)), JumpTo(st, line))
+    Else
+        If TokAt(st, at) = 44 Then
+            OnPick(st, n, TokAfter(st, at) + 1, gosub, k + 1)
+        Else
+            If n < 1 Or k < n Then
+                OnPick(st, n, at, gosub, k + 1)
+            Else
+                GoErr(st, 40)
+
+Rem The end of an ON list at at: after the last line number, at the
+Rem statement end.
+Def ListEnd(st As Sophie, at As Number) As Number
+    If AtEnd(st, at) Then
+        TokAfter(st, at)
+    Else
+        ListEnd(st, TokAfter(st, at) + 1)
+
+Rem ---- FOR, NEXT, REPEAT, UNTIL ----------------------------------------
+
+Def ForStmt(st As Sophie, a As Number) As Go
+    Select Case ParseTarget(st, a, True)
+        Case TgOk(st1, addr, kind, at)
+            If kind <> kInt And kind <> kReal Then
+                GoErr(st1, 34)
+            Else
+                If TokAt(st1, at) <> 61 Then
+                    GoErr(st1, 4)
+                Else
+                    WithValue(st, Eval(st1, TokAfter(st1, at) + 1), Fn(st2, v, at2) => ForStarted(st2, addr, kind, v, at2))
+        Case TgErr(st1, code)
+            GoErr(st1, code)
+        Case TgWait(need)
+            GoWait(WaitState(st), need)
+
+Def ForStarted(st As Sophie, addr As Number, kind As Number, v As BV, at As Number) As Go
+    WithMem(st, WriteVar(Mem(st), addr, kind, v), Fn(st1) => ForLimit(st1, addr, kind, at))
+
+Def ForLimit(st As Sophie, addr As Number, kind As Number, at As Number) As Go
+    If TokAt(st, at) <> tkTo Then
+        GoErr(st, 36)
+    Else
+        WithValue(st, Eval(st, TokAfter(st, at) + 1), Fn(st1, lim, at2) => ForStep(st1, addr, kind, NumOf(lim), at2))
+
+Def ForStep(st As Sophie, addr As Number, kind As Number, limit As Number, at As Number) As Go
+    If TokAt(st, at) = tkStep Then
+        WithValue(st, Eval(st, TokAfter(st, at) + 1), Fn(st1, stp, at2) => ForPushed(st1, addr, kind, limit, NumOf(stp), at2))
+    Else
+        ForPushed(st, addr, kind, limit, 1, at)
+
+Rem The FOR entry: the variable's address and kind, the step and limit as
+Rem reals, and the statement after the FOR.
+Def ForPushed(st As Sophie, addr As Number, kind As Number, limit As Number, stp As Number, at As Number) As Go
+    Let m = Mem(st)
+    Let depth = ForDepth(m)
+    If depth >= forMax Then
+        GoErr(st, 35)
+    Else
+        Let e = ForEntryAt(m, depth + 1)
+        Let after = TokAfter(st, at)
+        Let m1 = Put16(MemPut(Put16(m, e, addr), e + 2, kind), e + 13, after)
+        Let m2 = PutReal(PutReal(m1, e + 3, stp), e + 8, limit)
+        GoOn(With(st, Mem = MemPut(m2, zpForDepth, depth + 1)), after)
+
+Rem NEXT, NEXT var, or NEXT var, var.
+Def NextStmt(st As Sophie, a As Number) As Go
+    If AtEnd(st, a) Then
+        NextVar(st, 0, a)
+    Else
+        Select Case ParseTarget(st, a, False)
+            Case TgOk(st1, addr, kind, at)
+                NextVar(st1, addr, at)
+            Case TgErr(st1, code)
+                GoErr(st1, Ifte(code = 26, 33, code))
+            Case TgWait(need)
+                GoWait(WaitState(st), need)
+
+Rem The entry for the variable, from the top down; entries above it are
+Rem dropped, as the ROM drops them.
+Def NextVar(st As Sophie, addr As Number, at As Number) As Go
+    Let m = Mem(st)
+    Let depth = ForDepth(m)
+    If depth = 0 Then
+        GoErr(st, 32)
+    Else
+        Let k = ForEntryFor(m, addr, depth)
+        If k = 0 Then
+            GoErr(st, 33)
+        Else
+            NextStepped(With(st, Mem = MemPut(m, zpForDepth, k)), k, at)
+
+Def ForEntryFor(m As Bytes, addr As Number, k As Number) As Number
+    If k = 0 Then
+        0
+    Else
+        If addr = 0 Or Mem16(m, ForEntryAt(m, k)) = addr Then
+            k
+        Else
+            ForEntryFor(m, addr, k - 1)
+
+Def NextStepped(st As Sophie, k As Number, at As Number) As Go
+    Let m = Mem(st)
+    Let e = ForEntryAt(m, k)
+    Let addr = Mem16(m, e)
+    Let kind = MemAt(m, e + 2)
+    Let stp = MemReal(m, e + 3)
+    Let limit = MemReal(m, e + 8)
+    Let value = NumOf(ReadVar(m, addr, kind)) + stp
+    Let next = Ifte(kind = kInt, BInt(Wrap32(value)), BReal(Round32(value)))
+    WithMem(st, WriteVar(m, addr, kind, next), Fn(st1) => NextDecided(st1, k, e, value, stp, limit, at))
+
+Def NextDecided(st As Sophie, k As Number, e As Number, value As Number, stp As Number, limit As Number, at As Number) As Go
+    Let m = Mem(st)
+    If (stp >= 0 And value > limit) Or (stp < 0 And value < limit) Then
+        Let st1 = With(st, Mem = MemPut(m, zpForDepth, k - 1))
+        If TokAt(st1, at) = 44 Then
+            NextStmt(st1, TokAfter(st1, at) + 1)
+        Else
+            GoOn(st1, at)
+    Else
+        Let back = Mem16(m, e + 13)
+        GoOn(With(st, Mem = Put16(m, zpCurLine, LineOfAddr(m, back))), back)
+
+Def RepeatStmt(st As Sophie, a As Number) As Go
+    Let m = Mem(st)
+    Let depth = RepeatDepth(m)
+    If depth >= repeatMax Then
+        GoErr(st, 44)
+    Else
+        GoOn(With(st, Mem = MemPut(Put16(m, repeatStack + depth * 2, a), zpRepeatDepth, depth + 1)), a)
+
+Def UntilStmt(st As Sophie, a As Number) As Go
+    If RepeatDepth(Mem(st)) = 0 Then
+        GoErr(st, 43)
+    Else
+        WithValue(st, Eval(st, a), Fn(st1, v, at) => UntilDecided(st1, v, at))
+
+Def UntilDecided(st As Sophie, v As BV, at As Number) As Go
+    Let m = Mem(st)
+    Let depth = RepeatDepth(m)
+    If IsStr(v) Then
+        GoErr(st, 6)
+    Else
+        If NumOf(v) <> 0 Then
+            GoOn(With(st, Mem = MemPut(m, zpRepeatDepth, depth - 1)), at)
+        Else
+            Let back = Mem16(m, repeatStack + (depth - 1) * 2)
+            GoOn(With(st, Mem = Put16(m, zpCurLine, LineOfAddr(m, back))), back)
+
+Rem ---- PROC, FN, LOCAL -------------------------------------------------
+
+Def ProcStmt(st As Sophie, a As Number) As Go
+    Let name = ProcNameAt(Mem(st), a)
+    Let defAt = FindDef(Mem(st), False, name)
+    If defAt = 0 Then
+        GoErr(st, 29)
+    Else
+        WithValue(st, CallWithArgs(st, a + BytesLen(name), defAt, frameProc), Fn(st1, body, at) => GoOn(AtLineOf(st1, NumOf(body)), NumOf(body)))
+
+Rem The state with the current line set to the line that holds address a.
+Def AtLineOf(st As Sophie, a As Number) As Sophie
+    With(st, Mem = Put16(Mem(st), zpCurLine, LineOfAddr(Mem(st), a)))
+
+Rem The actual arguments of a call: none without a (, else the values up
+Rem to the ).
+Type ArgsEv = ArgsOk(ASt, AList, AAt) | ArgsErr(ASt2, ACode) | ArgsWait(ANeed)
+
+Rem The call of a PROC or FN: the actual arguments after p, the formal
+Rem parameters after def, a frame pushed with the return address, and
+Rem each parameter saved and set. The value answered is the address of
+Rem the body, and the address after the call.
+Def CallWithArgs(st As Sophie, p As Number, defAt As Number, kind As Number) As Ev
+    Select Case ArgList(st, p)
+        Case ArgsOk(st1, args, after)
+            Let formals = FormalNames(Mem(st1), defAt)
+            Let body = FormalsEnd(Mem(st1), defAt)
+            If Length(formals) <> Length(args) Then
+                EvErr(st1, 31)
+            Else
+                Select Case StackPush(Mem(st1), FrameHeader(kind, Mem16(Mem(st1), zpCurLine), after))
+                    Case Ok(m1)
+                        BindParams(With(st1, Mem = m1), formals, args, body, after)
+                    Case Err(why, code)
+                        EvErr(With(st1, Why = why), code)
+        Case ArgsErr(st1, code)
+            EvErr(st1, code)
+        Case ArgsWait(need)
+            EvWait(need)
+
+Def ArgList(st As Sophie, p As Number) As ArgsEv
+    If TokAt(st, p) <> 40 Then
+        ArgsOk(st, { }, p)
+    Else
+        ArgsFrom(st, TokAfter(st, p) + 1, { })
+
+Def ArgsFrom(st As Sophie, p As Number, acc As List Of BV) As ArgsEv
+    Select Case Eval(st, p)
+        Case EvOk(st1, v, at)
+            Let c = TokAt(st1, at)
+            If c = 44 Then
+                ArgsFrom(st1, TokAfter(st1, at) + 1, Append(acc, v))
+            Else
+                If c = 41 Then
+                    ArgsOk(st1, Append(acc, v), TokAfter(st1, at) + 1)
+                Else
+                    ArgsErr(st1, 27)
+        Case EvErr(st1, code)
+            ArgsErr(st1, code)
+        Case EvWait(need)
+            ArgsWait(need)
+
+Rem The names between the ( and ) after a DEF, or none.
+Def FormalNames(m As Bytes, defAt As Number) As List Of Bytes
+    If MemAt(m, Sk(m, defAt)) <> 40 Then
+        { }
+    Else
+        FormalsFrom(m, Sk(m, defAt) + 1, { })
+
+Def FormalsFrom(m As Bytes, p As Number, acc As List Of Bytes) As List Of Bytes
+    Select Case ScanName(m, Sk(m, p))
+        Case NameAt(name, at)
+            If MemAt(m, Sk(m, at)) = 44 Then
+                FormalsFrom(m, Sk(m, at) + 1, Append(acc, name))
+            Else
+                Append(acc, name)
+        Case Else
+            acc
+
+Rem The address after the parameter list, or the DEF's own when it has
+Rem none.
+Def FormalsEnd(m As Bytes, defAt As Number) As Number
+    If MemAt(m, Sk(m, defAt)) <> 40 Then
+        defAt
+    Else
+        CloseParen(m, Sk(m, defAt) + 1) + 1
+
+Def CloseParen(m As Bytes, p As Number) As Number
+    If MemAt(m, p) = 41 Or MemAt(m, p) = 13 Then
+        p
+    Else
+        CloseParen(m, p + 1)
+
+Rem Each parameter is saved on the stack and set to its argument.
+Def BindParams(st As Sophie, formals As List Of Bytes, args As List Of BV, body As Number, after As Number) As Ev
+    If IsEmpty(formals) Then
+        EvOk(st, BInt(body), after)
+    Else
+        Select Case SaveVar(st, First(formals))
+            Case Ok(saved)
+                Select Case WriteVar(Fst(saved), Snd(saved), KindOfName(First(formals)), First(args))
+                    Case Ok(m2)
+                        BindParams(With(st, Mem = m2), Rest(formals), Rest(args), body, after)
+                    Case Err(why, code)
+                        EvErr(st, code)
+            Case Err(why, code)
+                EvErr(With(st, Why = why), code)
+
+Rem A variable found or made, and its value pushed on the stack:
+Rem Ok(Pair(memory, address)).
+Def SaveVar(st As Sophie, name As Bytes) As Result
+    Let m = Mem(st)
+    Let kind = KindOfName(name)
+    Let found = FindVar(m, name)
+    Select Case Ifte(found <> 0, Ok(Pair(m, found)), MakeVar(m, name, ValueSize(kind)))
+        Case Ok(made)
+            Select Case StackPush(Fst(made), SavedItem(Fst(made), Snd(made), kind))
+                Case Ok(m2)
+                    Ok(Pair(m2, Snd(made)))
+                Case Err(why, code)
+                    Err(why, code)
+        Case Err(why, code)
+            Err(why, code)
+
+Def EndProc(st As Sophie, a As Number) As Go
+    Select Case PopFrame(Mem(st))
+        Case Ok(popped)
+            Let m = Fst(popped)
+            Let frame = Snd(popped)
+            If Fst(frame) <> frameProc Then
+                GoErr(st, 13)
+            Else
+                GoOn(With(st, Mem = Put16(m, zpCurLine, Fst(Snd(frame)))), Snd(Snd(frame)))
+        Case Err(why, code)
+            GoErr(st, 13)
+
+Rem LOCAL a, b$: each is saved and set to zero or the empty string.
+Def LocalStmt(st As Sophie, a As Number) As Go
+    If StackEmpty(Mem(st)) Then
+        GoErr(st, 12)
+    Else
+        Select Case ScanName(Mem(st), TokAfter(st, a))
+            Case NameAt(name, at)
+                Select Case SaveVar(st, name)
+                    Case Ok(saved)
+                        Let kind = KindOfName(name)
+                        Let zero = Ifte(kind = kStr, BStr(BytesNew(0, 0)), BInt(0))
+                        WithMem(With(st, Mem = Fst(saved)), WriteVar(Fst(saved), Snd(saved), kind, zero), Fn(st1) => LocalMore(st1, at))
+                    Case Err(why, code)
+                        Ifte(code = 0, ErrZero(st, why), GoErr(st, code))
+            Case Else
+                GoErr(st, 4)
+
+Def LocalMore(st As Sophie, at As Number) As Go
+    If TokAt(st, at) = 44 Then
+        LocalStmt(st, TokAfter(st, at) + 1)
+    Else
+        GoOn(st, at)
+
+Rem = inside an FN: the value goes back to the caller.
+Def FnReturn(st As Sophie, a As Number) As Go
+    If StackEmpty(Mem(st)) Then
+        GoErr(st, 7)
+    Else
+        WithValue(st, Eval(st, a), Fn(st1, v, at) => GoValue(st1, v))
+
+Rem ---- DIM -------------------------------------------------------------
+
+Def DimStmt(st As Sophie, a As Number) As Go
+    Select Case ScanName(Mem(st), TokAfter(st, a))
+        Case NameAt(name, at)
+            If IsArrayName(name) Then
+                DimArray(st, name, at)
+            Else
+                DimBlock(st, name, at)
+        Case Else
+            GoErr(st, 10)
+
+Def DimArray(st As Sophie, name As Bytes, at As Number) As Go
+    Select Case Subscripts(st, at, { })
+        Case EvOk(st1, subs, after)
+            Let sizes = Map(IntList(subs), Fn(i) => i + 1)
+            If Any(sizes, Fn(s) => s < 1) Then
+                GoErr(st1, 10)
+            Else
+                WithMem(st1, MakeArray(Mem(st1), name, sizes), Fn(st2) => DimMore(st2, after))
+        Case EvErr(st1, code)
+            GoErr(st1, code)
+        Case EvWait(need)
+            GoWait(WaitState(st), need)
+
+Rem DIM name n: the variable takes the heap top and n + 1 bytes are
+Rem reserved; -1 reserves nothing.
+Def DimBlock(st As Sophie, name As Bytes, at As Number) As Go
+    WithInt(st, Eval(st, at), Fn(st1, n, at2) => DimReserved(st1, name, n, at2))
+
+Def DimReserved(st As Sophie, name As Bytes, n As Number, at As Number) As Go
+    If n < -1 Then
+        GoErr(st, 10)
+    Else
+        Select Case VarTarget(st, name, at, True)
+            Case TgOk(st1, addr, kind, at2)
+                Select Case HeapTake(Mem(st1), n + 1)
+                    Case Ok(taken)
+                        WithMem(With(st1, Mem = Fst(taken)), WriteVar(Fst(taken), addr, kind, BInt(Snd(taken))), Fn(st2) => DimMore(st2, at2))
+                    Case Err(why, code)
+                        ErrZero(st1, why)
+            Case TgErr(st1, code)
+                GoErr(st1, code)
+            Case TgWait(need)
+                GoWait(WaitState(st), need)
+
+Def DimMore(st As Sophie, at As Number) As Go
+    If TokAt(st, at) = 44 Then
+        DimStmt(st, TokAfter(st, at) + 1)
+    Else
+        GoOn(st, at)
+
+Rem ---- DATA, READ, RESTORE ---------------------------------------------
+Rem The DATA pointer at &1B is the address of the next unread item, or 0
+Rem before the first READ, or a line's address after RESTORE, from which
+Rem the next DATA statement is searched.
+
+Def ReadStmt(st As Sophie, a As Number) As Go
+    Select Case ParseTarget(st, a, True)
+        Case TgOk(st1, addr, kind, at)
+            Select Case NextDataItem(Mem(st1), Mem16(Mem(st1), zpData))
+                Case Ok(item)
+                    Let field = Fst(item)
+                    Let v = Ifte(kind = kStr Or kind = kStrAt, BStr(field), ValOf(field))
+                    Let st2 = With(st1, Mem = Put16(Mem(st1), zpData, Snd(item)))
+                    WithMem(st2, WriteVar(Mem(st2), addr, kind, v), Fn(st3) => ReadMore(st3, at))
+                Case Err(why, code)
+                    GoErr(st1, code)
+        Case TgErr(st1, code)
+            GoErr(st1, code)
+        Case TgWait(need)
+            GoWait(WaitState(st), need)
+
+Def ReadMore(st As Sophie, at As Number) As Go
+    If TokAt(st, at) = 44 Then
+        ReadStmt(st, TokAfter(st, at) + 1)
+    Else
+        GoOn(st, at)
+
+Rem The next DATA item from pointer ptr: Ok(Pair(bytes, new pointer)) or
+Rem Out of DATA.
+Def NextDataItem(m As Bytes, ptr As Number) As Result
+    Let start = Ifte(ptr = 0, PageOf(m), ptr)
+    Let p = Sk(m, start)
+    Let c = MemAt(m, p)
+    If ptr <> 0 And c <> 13 And c <> 58 And Not IsLineStart(m, p) Then
+        Ok(DataItemAt(m, p))
+    Else
+        Let next = NextDataStatement(m, Ifte(ptr = 0 Or IsLineStart(m, p), p, NextLineFrom(m, p)))
+        If next = 0 Then
+            Err("Out of DATA", 42)
+        Else
+            Ok(DataItemAt(m, next))
+
+Rem Whether p is the 0D that starts a line of the program.
+Def IsLineStart(m As Bytes, p As Number) As Boolean
+    MemAt(m, p) = 13 And p >= PageOf(m) And p < TopOf(m) And LineStartsAt(m, PageOf(m), p)
+
+Def LineStartsAt(m As Bytes, line As Number, p As Number) As Boolean
+    If line > p Or IsEndLine(m, line) Then
+        line = p
+    Else
+        If line = p Then
+            True
+        Else
+            LineStartsAt(m, NextLine(m, line), p)
+
+Rem The address of the line after the one that holds p.
+Def NextLineFrom(m As Bytes, p As Number) As Number
+    EndOfLine(m, p)
+
+Rem The first DATA token at or after address p, outside quotes, in the
+Rem program: the address of its first item, or 0.
+Def NextDataStatement(m As Bytes, p As Number) As Number
+    If p >= TopOf(m) - 1 Or MemAt(m, p) = 255 Then
+        0
+    Else
+        Let c = MemAt(m, p)
+        If c = 13 Then
+            Ifte(IsEndLine(m, p), 0, NextDataStatement(m, p + 4))
+        Else
+            If c = tkData Then
+                p + 1
+            Else
+                If c = 34 Then
+                    NextDataStatement(m, SkipQuoted(m, p + 1))
+                Else
+                    NextDataStatement(m, p + 1)
+
+Rem The item at p: a quoted string or text up to a comma or the line end,
+Rem with its spaces trimmed, and the pointer after the comma or at the
+Rem line end.
+Def DataItemAt(m As Bytes, p As Number) As Pair
+    Let a = Sk(m, p)
+    If MemAt(m, a) = 34 Then
+        Let close = QuoteEnd(m, a + 1)
+        Let after = Sk(m, close + 1)
+        Pair(MemPart(m, a + 1, close - a - 1), Ifte(MemAt(m, after) = 44, after + 1, after))
+    Else
+        Let stop = ItemEnd(m, a)
+        Pair(TrimmedBytes(MemPart(m, a, stop - a)), Ifte(MemAt(m, stop) = 44, stop + 1, stop))
+
+Def QuoteEnd(m As Bytes, p As Number) As Number
+    If MemAt(m, p) = 34 Or MemAt(m, p) = 13 Then
+        p
+    Else
+        QuoteEnd(m, p + 1)
+
+Def ItemEnd(m As Bytes, p As Number) As Number
+    If MemAt(m, p) = 44 Or MemAt(m, p) = 13 Then
+        p
+    Else
+        ItemEnd(m, p + 1)
+
+Def TrimmedBytes(b As Bytes) As Bytes
+    If BytesLen(b) > 0 And ByteAt(b, BytesLen(b)) = 32 Then
+        TrimmedBytes(BytesPart(b, 1, BytesLen(b) - 1))
+    Else
+        b
+
+Def RestoreStmt(st As Sophie, a As Number) As Go
+    If AtEnd(st, a) Then
+        GoOn(With(st, Mem = Put16(Mem(st), zpData, 0)), a)
+    Else
+        LineTarget(st, a, Fn(st1, n, at) => Restored(st1, n, at))
+
+Def Restored(st As Sophie, n As Number, at As Number) As Go
+    Let f = FindLine(Mem(st), n)
+    GoOn(With(st, Mem = Put16(Mem(st), zpData, FoundAt(f))), at)
+
+Rem ---- TRACE, VDU, MODE ------------------------------------------------
+
+Def TraceStmt(st As Sophie, a As Number) As Go
+    Let c = TokAt(st, a)
+    If c = 238 Then
+        GoOn(With(st, Mem = Put16(Mem(st), zpTrace, 65535)), TokAfter(st, a) + 1)
+    Else
+        If c = tkOff Then
+            GoOn(With(st, Mem = Put16(Mem(st), zpTrace, 0)), TokAfter(st, a) + 1)
+        Else
+            LineTarget(st, a, Fn(st1, n, at) => GoOn(With(st1, Mem = Put16(Mem(st1), zpTrace, Wrap(n, 65536))), at))
+
+Rem VDU a, b; c: a comma sends one byte, a semicolon two.
+Def VduStmt(st As Sophie, a As Number) As Go
+    If AtEnd(st, a) Then
+        GoOn(st, a)
+    Else
+        WithInt(st, Eval(st, a), Fn(st1, n, at) => VduSent(st1, n, at))
+
+Def VduSent(st As Sophie, n As Number, at As Number) As Go
+    Let c = TokAt(st, at)
+    Let u = Wrap(n, 65536)
+    If c = 59 Then
+        VduStmt(OutByte(OutByte(st, u Mod 256), Floor(u / 256)), TokAfter(st, at) + 1)
+    Else
+        If c = 44 Then
+            VduStmt(OutByte(st, u Mod 256), TokAfter(st, at) + 1)
+        Else
+            GoOn(OutByte(st, u Mod 256), at)
+
+Rem MODE n: refused inside a PROC or FN, or when HIMEM would fall below
+Rem the variables; else HIMEM moves, the stack empties and the screen
+Rem clears.
+Def ModeStmt(st As Sophie, a As Number) As Go
+    WithInt(st, Eval(st, a), Fn(st1, n, at) => ModeSet(st1, n, at))
+
+Def ModeHimem(n As Number) As Number
+    Nth({ 12288, 12288, 12288, 16384, 22528, 22528, 24576, 31744 }, (n Mod 8) + 1)
+
+Def ModeSet(st As Sophie, n As Number, at As Number) As Go
+    Let m = Mem(st)
+    Let himem = ModeHimem(n)
+    If Mem16(m, zpStack) <> Mem16(m, zpHimem) Or himem < Mem16(m, zpVarTop) Or n < 0 Or n > 7 Then
+        GoErr(st, 25)
+    Else
+        Let m1 = Put16(Put16(m, zpHimem, himem), zpStack, himem)
+        Let m2 = PutPart(m1, himem, BytesNew(romStart - himem, Ifte(n = 7, 32, 0)))
+        GoOn(OutByte(OutByte(With(st, Mem = m2), 22), n), at)
+
+Rem ---- CALL ------------------------------------------------------------
+
+Rem CALL addr, var, var: the parameter block at &0600 holds the count,
+Rem then each variable's address and kind, and the MOS entry runs.
+Def CallStmt(st As Sophie, a As Number) As Go
+    WithInt(st, Eval(st, a), Fn(st1, addr, at) => CallParams(st1, addr, at, { }))
+
+Def CallParams(st As Sophie, addr As Number, at As Number, acc As List Of Number) As Go
+    If TokAt(st, at) = 44 Then
+        Select Case ParseTarget(st, TokAfter(st, at) + 1, True)
+            Case TgOk(st1, vaddr, kind, at2)
+                CallParams(st1, addr, at2, Concat(acc, { vaddr Mod 256, Floor(vaddr / 256), CallKind(kind) }))
+            Case TgErr(st1, code)
+                GoErr(st1, code)
+            Case TgWait(need)
+                GoWait(WaitState(st), need)
+    Else
+        Let block = BytesOf(Prepend(Length(acc) / 3, acc))
+        Let st1 = With(st, Mem = PutPart(Mem(st), stringBuffer, block))
+        Select Case MosCall(st1, addr)
+            Case MosOk(st2, ra, rx, ry)
+                GoOn(st2, at)
+            Case MosWait(need)
+                GoWait(WaitState(st), need)
+            Case MosErr(st2, code)
+                GoErr(st2, code)
+
+Rem The ROM's type byte for a CALL parameter: 0 a byte, 4 an integer, 5 a
+Rem real, &80 a string variable, &81 a string in memory.
+Def CallKind(kind As Number) As Number
+    Ifte(kind = kByte, 0, Ifte(kind = kStr, 128, Ifte(kind = kStrAt, 129, Ifte(kind = kWord, 4, kind))))
+
+Rem ---- RUN, NEW, OLD ---------------------------------------------------
+
+Def RunStmt(st As Sophie) As Go
+    Let m = ClearedMem(Mem(st))
+    GoOn(With(st, Mem = Put16(m, zpData, 0)), PageOf(m))
+
+Rem NEW puts &FF where the first line's high byte was; OLD puts 0 back.
+Def NewStmt(st As Sophie) As Go
+    Let m = Mem(st)
+    Let page = PageOf(m)
+    GoPrompt(Cleared(With(st, Mem = Put16(MemPut(m, page + 1, 255), zpTop, page + 2))))
+
+Def OldStmt(st As Sophie, a As Number) As Go
+    Let m = MemPut(Mem(st), PageOf(Mem(st)) + 1, 0)
+    GoOn(Cleared(With(st, Mem = Put16(m, zpTop, EndMarkerAfter(m, PageOf(m)) + 2))), a)
+
+Rem The address of the 0D of the end marker, walking lines from a.
+Def EndMarkerAfter(m As Bytes, a As Number) As Number
+    If IsEndLine(m, a) Or LineLengthAt(m, a) < 4 Or a >= romStart Then
+        a
+    Else
+        EndMarkerAfter(m, NextLine(m, a))

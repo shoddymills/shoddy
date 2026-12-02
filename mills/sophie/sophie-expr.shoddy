@@ -1,0 +1,1079 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-expr.shoddy - the expression evaluator and the functions.
+Rem
+Rem It reads the tokenised text in memory from an address and answers
+Rem EvOk with the value and the address after the expression, EvErr with
+Rem an error number, or EvWait when GET, INKEY or an FN needs a key.
+Rem
+Rem PRECEDENCE, lowest first, as the ROM has it: OR and EOR; AND; the
+Rem comparisons; + and -; * / DIV MOD; ^; the unary - + NOT; then the
+Rem indirection operators ? and !, which bind tightest of all. A
+Rem function takes the unary term after it, so SIN2+5 is SIN(2)+5.
+Rem
+Rem ARITHMETIC: two integers give an integer, wrapped to 32 bits, except
+Rem that / always gives a real and a product whose operands do not both
+Rem fit sixteen bits is worked in reals. A comparison gives -1 or 0 as
+Rem an integer. A real result is rounded to a 32-bit mantissa at once.
+Rem ==================================================================
+
+Rem ---- reading the text ------------------------------------------------
+
+Def Sk(m As Bytes, p As Number) As Number
+    SkipSpacesAt(m, p)
+
+Def TokAt(st As Sophie, p As Number) As Number
+    MemAt(Mem(st), Sk(Mem(st), p))
+
+Rem The address after any spaces at p.
+Def TokAfter(st As Sophie, p As Number) As Number
+    Sk(Mem(st), p)
+
+Def BoolInt(b As Boolean) As BV
+    BInt(Ifte(b, -1, 0))
+
+Rem ---- the tower -------------------------------------------------------
+
+Def Eval(st As Sophie, p As Number) As Ev
+    Select Case ExprAnd(st, p)
+        Case EvOk(st1, v, at)
+            OrLoop(st1, v, at)
+        Case Else
+            ExprAnd(st, p)
+
+Def OrLoop(st As Sophie, left As BV, p As Number) As Ev
+    Let t = TokAt(st, p)
+    If t = tkOr Or t = tkEor Then
+        Select Case ExprAnd(st, TokAfter(st, p) + 1)
+            Case EvOk(st1, right, at)
+                Select Case BitOp(t, left, right)
+                    Case Ok(v)
+                        OrLoop(st1, v, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                ExprAnd(st, TokAfter(st, p) + 1)
+    Else
+        EvOk(st, left, p)
+
+Def ExprAnd(st As Sophie, p As Number) As Ev
+    Select Case ExprCmp(st, p)
+        Case EvOk(st1, v, at)
+            AndLoop(st1, v, at)
+        Case Else
+            ExprCmp(st, p)
+
+Def AndLoop(st As Sophie, left As BV, p As Number) As Ev
+    If TokAt(st, p) = tkAnd Then
+        Select Case ExprCmp(st, TokAfter(st, p) + 1)
+            Case EvOk(st1, right, at)
+                Select Case BitOp(tkAnd, left, right)
+                    Case Ok(v)
+                        AndLoop(st1, v, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                ExprCmp(st, TokAfter(st, p) + 1)
+    Else
+        EvOk(st, left, p)
+
+Rem AND, OR and EOR on 32-bit integers through the bit builtins.
+Def BitOp(t As Number, a As BV, b As BV) As Result
+    Select Case ToInt32(a)
+        Case Ok(x)
+            Select Case ToInt32(b)
+                Case Ok(y)
+                    Let ux = Unsigned32(x)
+                    Let uy = Unsigned32(y)
+                    Ok(BInt(Wrap32(Ifte(t = tkAnd, BitAnd(ux, uy), Ifte(t = tkOr, BitOr(ux, uy), BitXor(ux, uy))))))
+                Case Err(why, code)
+                    Err(why, code)
+        Case Err(why, code)
+            Err(why, code)
+
+Rem The comparison operator at p and its length: 1 for = < >, 2 for <> <= >=.
+Def CmpAt(st As Sophie, p As Number) As Number
+    Let m = Mem(st)
+    Let a = Sk(m, p)
+    Let c = MemAt(m, a)
+    Let d = MemAt(m, a + 1)
+    If c = 60 And (d = 62 Or d = 61) Then
+        2
+    Else
+        If c = 62 And d = 61 Then
+            2
+        Else
+            Ifte(c = 61 Or c = 60 Or c = 62, 1, 0)
+
+Def ExprCmp(st As Sophie, p As Number) As Ev
+    Select Case ExprSum(st, p)
+        Case EvOk(st1, v, at)
+            CmpLoop(st1, v, at)
+        Case Else
+            ExprSum(st, p)
+
+Def CmpLoop(st As Sophie, left As BV, p As Number) As Ev
+    Let n = CmpAt(st, p)
+    If n = 0 Then
+        EvOk(st, left, p)
+    Else
+        Let a = TokAfter(st, p)
+        Let op = MemPart(Mem(st), a, n)
+        Select Case ExprSum(st, a + n)
+            Case EvOk(st1, right, at)
+                Select Case Compare(op, left, right)
+                    Case Ok(v)
+                        CmpLoop(st1, v, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                ExprSum(st, a + n)
+
+Rem A comparison as the operator's bytes name it: numbers by value,
+Rem strings byte by byte; a number against a string is Type mismatch.
+Def Compare(op As Bytes, a As BV, b As BV) As Result
+    Select Case a
+        Case BStr(x)
+            Select Case b
+                Case BStr(y)
+                    Ok(BoolInt(CmpHolds(op, BytesOrder(x, y, 1))))
+                Case Else
+                    Err("Type mismatch", 6)
+        Case Else
+            Select Case b
+                Case BStr(y)
+                    Err("Type mismatch", 6)
+                Case Else
+                    Ok(BoolInt(CmpHolds(op, Sgn(NumOf(a) - NumOf(b)))))
+
+Rem Whether the operator holds for an ordering of -1, 0 or 1.
+Def CmpHolds(op As Bytes, order As Number) As Boolean
+    Let c = ByteAt(op, 1)
+    Let two = BytesLen(op) = 2
+    If c = 61 Then
+        order = 0
+    Else
+        If c = 60 Then
+            If two Then
+                Ifte(ByteAt(op, 2) = 62, order <> 0, order <= 0)
+            Else
+                order < 0
+        Else
+            Ifte(two, order >= 0, order > 0)
+
+Rem -1, 0 or 1 for two strings, byte by byte, a prefix coming first.
+Def BytesOrder(x As Bytes, y As Bytes, k As Number) As Number
+    If k > BytesLen(x) And k > BytesLen(y) Then
+        0
+    Else
+        If k > BytesLen(x) Then
+            -1
+        Else
+            If k > BytesLen(y) Then
+                1
+            Else
+                If ByteAt(x, k) = ByteAt(y, k) Then
+                    BytesOrder(x, y, k + 1)
+                Else
+                    Sgn(ByteAt(x, k) - ByteAt(y, k))
+
+Def ExprSum(st As Sophie, p As Number) As Ev
+    Select Case ExprTerm(st, p)
+        Case EvOk(st1, v, at)
+            SumLoop(st1, v, at)
+        Case Else
+            ExprTerm(st, p)
+
+Def SumLoop(st As Sophie, left As BV, p As Number) As Ev
+    Let c = TokAt(st, p)
+    If c = 43 Or c = 45 Then
+        Select Case ExprTerm(st, TokAfter(st, p) + 1)
+            Case EvOk(st1, right, at)
+                Select Case Ifte(c = 43, Add(left, right), Sub(left, right))
+                    Case Ok(v)
+                        SumLoop(st1, v, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                ExprTerm(st, TokAfter(st, p) + 1)
+    Else
+        EvOk(st, left, p)
+
+Def ExprTerm(st As Sophie, p As Number) As Ev
+    Select Case ExprPower(st, p)
+        Case EvOk(st1, v, at)
+            TermLoop(st1, v, at)
+        Case Else
+            ExprPower(st, p)
+
+Def TermLoop(st As Sophie, left As BV, p As Number) As Ev
+    Let c = TokAt(st, p)
+    If c = 42 Or c = 47 Or c = tkDiv Or c = tkMod Then
+        Select Case ExprPower(st, TokAfter(st, p) + 1)
+            Case EvOk(st1, right, at)
+                Select Case TermOp(c, left, right)
+                    Case Ok(v)
+                        TermLoop(st1, v, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                ExprPower(st, TokAfter(st, p) + 1)
+    Else
+        EvOk(st, left, p)
+
+Def TermOp(c As Number, a As BV, b As BV) As Result
+    If c = 42 Then
+        Mul(a, b)
+    Else
+        If c = 47 Then
+            Divide(a, b)
+        Else
+            IntDivMod(c, a, b)
+
+Rem ^ is right-associative: 2 ^ 3 ^ 2 is 512.
+Def ExprPower(st As Sophie, p As Number) As Ev
+    Select Case ExprUnary(st, p)
+        Case EvOk(st1, v, at)
+            If TokAt(st1, at) = 94 Then
+                Select Case ExprPower(st1, TokAfter(st1, at) + 1)
+                    Case EvOk(st2, w, at2)
+                        Select Case Power(v, w)
+                            Case Ok(r)
+                                EvOk(st2, r, at2)
+                            Case Err(why, code)
+                                EvErr(st2, code)
+                    Case Else
+                        ExprPower(st1, TokAfter(st1, at) + 1)
+            Else
+                EvOk(st1, v, at)
+        Case Else
+            ExprUnary(st, p)
+
+Def ExprUnary(st As Sophie, p As Number) As Ev
+    Let c = TokAt(st, p)
+    Let a = TokAfter(st, p)
+    If c = 45 Then
+        MapEv(ExprUnary(st, a + 1), Negated)
+    Else
+        If c = 43 Then
+            ExprUnary(st, a + 1)
+        Else
+            If c = 172 Then
+                MapEv(ExprUnary(st, a + 1), NotOf)
+            Else
+                ExprIndirect(st, p)
+
+Rem An Ev with its value put through a function that may fail.
+Def MapEv(ev As Ev, f As [ BV -- Result ]) As Ev
+    Select Case ev
+        Case EvOk(st, v, at)
+            Select Case Call(f, v)
+                Case Ok(w)
+                    EvOk(st, w, at)
+                Case Err(why, code)
+                    EvErr(st, code)
+        Case Else
+            ev
+
+Def Negated(v As BV) As Result
+    Select Case v
+        Case BInt(i)
+            Ok(BInt(Wrap32(-i)))
+        Case BReal(r)
+            Ok(BReal(-r))
+        Case Else
+            Err("Type mismatch", 6)
+
+Def NotOf(v As BV) As Result
+    Select Case ToInt32(v)
+        Case Ok(i)
+            Ok(BInt(Wrap32(-1 - i)))
+        Case Err(why, code)
+            Err(why, code)
+
+Rem A primary followed by any number of ?n or !n.
+Def ExprIndirect(st As Sophie, p As Number) As Ev
+    Select Case ExprPrimary(st, p)
+        Case EvOk(st1, v, at)
+            IndirectLoop(st1, v, at)
+        Case Else
+            ExprPrimary(st, p)
+
+Def IndirectLoop(st As Sophie, left As BV, p As Number) As Ev
+    Let c = TokAt(st, p)
+    If c = 63 Or c = 33 Then
+        Select Case ExprPrimary(st, TokAfter(st, p) + 1)
+            Case EvOk(st1, right, at)
+                Select Case AddressOf(left, right)
+                    Case Ok(addr)
+                        IndirectLoop(st1, ReadVar(Mem(st1), addr, Ifte(c = 63, kByte, kWord)), at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                ExprPrimary(st, TokAfter(st, p) + 1)
+    Else
+        EvOk(st, left, p)
+
+Rem The address a base and an offset make, wrapped to 16 bits.
+Def AddressOf(base As BV, off As BV) As Result
+    Select Case ToInt32(base)
+        Case Ok(b)
+            Select Case ToInt32(off)
+                Case Ok(o)
+                    Ok(Wrap(b + o, 65536))
+                Case Err(why, code)
+                    Err(why, code)
+        Case Err(why, code)
+            Err(why, code)
+
+Rem ---- primaries -------------------------------------------------------
+
+Def ExprPrimary(st As Sophie, p As Number) As Ev
+    Let m = Mem(st)
+    Let a = Sk(m, p)
+    Let c = MemAt(m, a)
+    If IsDigitByte(c) Or c = 46 Then
+        NumberAt(st, a)
+    Else
+        If c = 38 Then
+            HexAt(st, a + 1)
+        Else
+            If c = 34 Then
+                StringAt(st, a + 1, BytesNew(0, 0))
+            Else
+                If c = 40 Then
+                    Bracketed(st, a + 1)
+                Else
+                    If c = 63 Or c = 33 Or c = 36 Then
+                        UnaryIndirect(st, c, a + 1)
+                    Else
+                        If c >= 128 Then
+                            Function(st, c, a + 1)
+                        Else
+                            If IsNameStart(c) Then
+                                VariableAt(st, a)
+                            Else
+                                EvErr(st, 16)
+
+Def NumberAt(st As Sophie, a As Number) As Ev
+    Select Case ScanDecimal(Mem(st), a + 1)
+        Case Scanned(v, at)
+            EvOk(st, v, at - 1)
+        Case Else
+            EvErr(st, 16)
+
+Def HexAt(st As Sophie, a As Number) As Ev
+    Select Case ScanHex(Mem(st), a + 1, 0, 0)
+        Case Scanned(v, at)
+            EvOk(st, v, at - 1)
+        Case Else
+            EvErr(st, 28)
+
+Rem A quoted string; a doubled quote inside it is one quote. A line that
+Rem ends first is Missing ".
+Def StringAt(st As Sophie, a As Number, acc As Bytes) As Ev
+    Let c = MemAt(Mem(st), a)
+    If c = 13 Then
+        EvErr(st, 9)
+    Else
+        If c = 34 Then
+            If MemAt(Mem(st), a + 1) = 34 Then
+                StringAt(st, a + 2, BytesJoin(acc, BytesOf({ 34 })))
+            Else
+                EvOk(st, BStr(acc), a + 1)
+        Else
+            StringAt(st, a + 1, BytesJoin(acc, BytesOf({ c })))
+
+Def Bracketed(st As Sophie, a As Number) As Ev
+    Select Case Eval(st, a)
+        Case EvOk(st1, v, at)
+            Closed(st1, v, at)
+        Case Else
+            Eval(st, a)
+
+Rem The ) that must follow, or Missing ).
+Def Closed(st As Sophie, v As BV, at As Number) As Ev
+    If TokAt(st, at) = 41 Then
+        EvOk(st, v, TokAfter(st, at) + 1)
+    Else
+        EvErr(st, 27)
+
+Def UnaryIndirect(st As Sophie, c As Number, a As Number) As Ev
+    Select Case ExprPrimary(st, a)
+        Case EvOk(st1, v, at)
+            Select Case ToInt32(v)
+                Case Ok(addr)
+                    Let kind = Ifte(c = 63, kByte, Ifte(c = 33, kWord, kStrAt))
+                    If c = 36 And (addr < 0 Or addr > 65535) Then
+                        EvErr(st1, 8)
+                    Else
+                        EvOk(st1, ReadVar(Mem(st1), Wrap(addr, 65536), kind), at)
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            ExprPrimary(st, a)
+
+Rem ---- variables -------------------------------------------------------
+
+Def VariableAt(st As Sophie, a As Number) As Ev
+    Select Case ScanName(Mem(st), a)
+        Case NameAt(name, at)
+            If IsArrayName(name) Then
+                ArrayRead(st, name, at)
+            Else
+                If name = TextBytes("TOP") Then
+                    EvOk(st, BInt(TopOf(Mem(st))), at)
+                Else
+                    Let addr = FindVar(Mem(st), name)
+                    If addr = 0 Then
+                        EvErr(st, 26)
+                    Else
+                        EvOk(st, ReadVar(Mem(st), addr, KindOfName(name)), at)
+        Case Else
+            EvErr(st, 16)
+
+Rem An array element: the subscripts after the name's (, then ).
+Def ArrayRead(st As Sophie, name As Bytes, at As Number) As Ev
+    Let a = FindVar(Mem(st), name)
+    If a = 0 Then
+        EvErr(st, 14)
+    Else
+        Select Case Subscripts(st, at, { })
+            Case EvOk(st1, subs, after)
+                Select Case ArrayElem(Mem(st1), a, IntList(subs), ElemKind(name))
+                    Case Ok(elem)
+                        EvOk(st1, ReadVar(Mem(st1), elem, ElemKind(name)), after)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                Subscripts(st, at, { })
+
+Rem Comma-separated integer expressions up to a ), answered as one Ev
+Rem whose value is a BStr carrying the integers two bytes each: see
+Rem IntsBytes and IntList.
+Def Subscripts(st As Sophie, p As Number, acc As List Of Number) As Ev
+    Select Case Eval(st, p)
+        Case EvOk(st1, v, at)
+            Select Case ToInt32(v)
+                Case Ok(i)
+                    Let c = TokAt(st1, at)
+                    If c = 44 Then
+                        Subscripts(st1, TokAfter(st1, at) + 1, Append(acc, i))
+                    Else
+                        If c = 41 Then
+                            EvOk(st1, BStr(IntsBytes(Append(acc, i))), TokAfter(st1, at) + 1)
+                        Else
+                            EvErr(st1, 27)
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            Eval(st, p)
+
+Rem Subscripts travel inside a BStr as four bytes each, which keeps the Ev
+Rem type to one shape. Every subscript is 0 to 65535 in practice.
+Def IntsBytes(xs As List Of Number) As Bytes
+    BytesOf(Flatten(Map(xs, Fn(i) => { Wrap(i, 256), Floor(Wrap(i, 65536) / 256), 0, 0 })))
+
+Def IntList(v As BV) As List Of Number
+    Select Case v
+        Case BStr(b)
+            Map(Range(1, BytesLen(b) / 4), Fn(k) => ByteAt(b, 4 * k - 3) + 256 * ByteAt(b, 4 * k - 2))
+        Case Else
+            { }
+
+Rem ---- arithmetic ------------------------------------------------------
+
+Def BothInt(a As BV, b As BV) As Boolean
+    IsInt(a) And IsInt(b)
+
+Def IsInt(v As BV) As Boolean
+    Select Case v
+        Case BInt(i)
+            True
+        Case Else
+            False
+
+Def IsStr(v As BV) As Boolean
+    Select Case v
+        Case BStr(b)
+            True
+        Case Else
+            False
+
+Def RealOf(x As Number) As Result
+    If RealFits(x) Then
+        Ok(BReal(Round32(x)))
+    Else
+        Err("Too big", 20)
+
+Def Add(a As BV, b As BV) As Result
+    If IsStr(a) And IsStr(b) Then
+        Concatenated(a, b)
+    Else
+        If IsStr(a) Or IsStr(b) Then
+            Err("Type mismatch", 6)
+        Else
+            If BothInt(a, b) Then
+                Ok(BInt(Wrap32(NumOf(a) + NumOf(b))))
+            Else
+                RealOf(NumOf(a) + NumOf(b))
+
+Def Concatenated(a As BV, b As BV) As Result
+    Select Case a
+        Case BStr(x)
+            Select Case b
+                Case BStr(y)
+                    If BytesLen(x) + BytesLen(y) > 255 Then
+                        Err("String too long", 19)
+                    Else
+                        Ok(BStr(BytesJoin(x, y)))
+                Case Else
+                    Err("Type mismatch", 6)
+        Case Else
+            Err("Type mismatch", 6)
+
+Def Sub(a As BV, b As BV) As Result
+    If IsStr(a) Or IsStr(b) Then
+        Err("Type mismatch", 6)
+    Else
+        If BothInt(a, b) Then
+            Ok(BInt(Wrap32(NumOf(a) - NumOf(b))))
+        Else
+            RealOf(NumOf(a) - NumOf(b))
+
+Rem Two integers that both fit sixteen bits multiply as integers; any
+Rem other pair multiplies as reals, which is why 100000 * 100000 is 1E10.
+Def Mul(a As BV, b As BV) As Result
+    If IsStr(a) Or IsStr(b) Then
+        Err("Type mismatch", 6)
+    Else
+        If BothInt(a, b) And Abs(NumOf(a)) < 32768 And Abs(NumOf(b)) < 32768 Then
+            Ok(BInt(Wrap32(NumOf(a) * NumOf(b))))
+        Else
+            RealOf(NumOf(a) * NumOf(b))
+
+Def Divide(a As BV, b As BV) As Result
+    If IsStr(a) Or IsStr(b) Then
+        Err("Type mismatch", 6)
+    Else
+        If NumOf(b) = 0 Then
+            Err("Division by zero", 18)
+        Else
+            RealOf(NumOf(a) / NumOf(b))
+
+Rem DIV and MOD work on integers, truncating toward zero as the ROM does.
+Def IntDivMod(c As Number, a As BV, b As BV) As Result
+    Select Case ToInt32(a)
+        Case Ok(x)
+            Select Case ToInt32(b)
+                Case Ok(y)
+                    If y = 0 Then
+                        Err("Division by zero", 18)
+                    Else
+                        Ok(BInt(Wrap32(Ifte(c = tkDiv, Fix(x / y), x - y * Fix(x / y)))))
+                Case Err(why, code)
+                    Err(why, code)
+        Case Err(why, code)
+            Err(why, code)
+
+Def Power(a As BV, b As BV) As Result
+    If IsStr(a) Or IsStr(b) Then
+        Err("Type mismatch", 6)
+    Else
+        Let x = NumOf(a)
+        Let y = NumOf(b)
+        If x = 0 And y < 0 Then
+            Err("Division by zero", 18)
+        Else
+            If x < 0 And y <> Fix(y) Then
+                Err("-ve root", 21)
+            Else
+                RealOf(x ^ y)
+
+Rem ---- functions -------------------------------------------------------
+Rem The token has been read; a is the address after it.
+
+Def Function(st As Sophie, t As Number, a As Number) As Ev
+    Select Case t
+        Case 148, 149, 152, 153, 155, 157, 161, 168, 170, 171, 178, 180, 181, 182, 183
+            NumFunction(st, t, a)
+        Case 151
+            StrArg(st, a, AscOf)
+        Case 169
+            StrArg(st, a, LenOf)
+        Case 187
+            StrArg(st, a, ValFn)
+        Case 189
+            NumToStr(st, a, ChrOf)
+        Case 195
+            StrDollar(st, a)
+        Case 192, 194
+            TwoArgStrFn(st, t, a)
+        Case 193
+            MidFn(st, a)
+        Case 196
+            StringDollar(st, a)
+        Case 167
+            InstrFn(st, a)
+        Case 160
+            EvalFn(st, a)
+        Case 175
+            EvOk(st, BReal(Round32(Pi())), a)
+        Case 185
+            EvOk(st, BInt(-1), a)
+        Case 163
+            EvOk(st, BInt(0), a)
+        Case 179
+            RndFn(st, a)
+        Case 145
+            EvOk(st, BInt(Wrap32(TimeNow(st))), a)
+        Case 144
+            EvOk(st, BInt(PageOf(Mem(st))), a)
+        Case 146
+            EvOk(st, BInt(Mem16(Mem(st), zpLomem)), a)
+        Case 147
+            EvOk(st, BInt(Mem16(Mem(st), zpHimem)), a)
+        Case 156
+            EvOk(st, BInt(MemAt(Mem(st), zpCount)), a)
+        Case 177
+            EvOk(st, BInt(TextX(st)), a)
+        Case 188
+            EvOk(st, BInt(TextY(st)), a)
+        Case 158
+            EvOk(st, BInt(Mem16(Mem(st), zpErl)), a)
+        Case 159
+            EvOk(st, BInt(ErrNum(st)), a)
+        Case 165
+            GetFn(st, a, False)
+        Case 190
+            GetFn(st, a, True)
+        Case 166
+            InkeyFn(st, a, False)
+        Case 191
+            InkeyFn(st, a, True)
+        Case 150
+            MapEv(ExprUnary(st, a), Fn(v) => Ok(BInt(0)))
+        Case 176
+            PointFn(st, a)
+        Case 186
+            UsrFn(st, a)
+        Case 164
+            FnCall(st, a)
+        Case 142, 173, 174, 154, 162, 197, 143
+            EvErr(st, 254)
+        Case Else
+            EvErr(st, 16)
+
+Rem A function of one number, taking the unary term after it.
+Def NumFunction(st As Sophie, t As Number, a As Number) As Ev
+    Select Case ExprUnary(st, a)
+        Case EvOk(st1, v, at)
+            If IsStr(v) Then
+                EvErr(st1, 6)
+            Else
+                Select Case NumFn(t, v)
+                    Case Ok(w)
+                        EvOk(st1, w, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+        Case Else
+            ExprUnary(st, a)
+
+Def NumFn(t As Number, v As BV) As Result
+    Let x = NumOf(v)
+    Select Case t
+        Case 148
+            Ifte(IsInt(v), Ok(BInt(Wrap32(Abs(x)))), RealOf(Abs(x)))
+        Case 149
+            Ifte(Abs(x) > 1, Err("-ve root", 21), RealOf(Acos(x)))
+        Case 152
+            Ifte(Abs(x) > 1, Err("-ve root", 21), RealOf(Asin(x)))
+        Case 153
+            RealOf(Atn(x))
+        Case 155
+            Ifte(Abs(x) > 1E9, Err("Accuracy lost", 23), RealOf(Cos(x)))
+        Case 157
+            RealOf(x * 180 / Pi())
+        Case 161
+            Ifte(x > 88.72, Err("Exp range", 24), RealOf(Exp(x)))
+        Case 168
+            Ifte(IntFits(Floor(x)), Ok(BInt(Floor(x))), RealOf(Floor(x)))
+        Case 170
+            Ifte(x <= 0, Err("Log range", 22), RealOf(Log(x)))
+        Case 171
+            Ifte(x <= 0, Err("Log range", 22), RealOf(Log10(x)))
+        Case 178
+            RealOf(x * Pi() / 180)
+        Case 180
+            Ok(BInt(Sgn(x)))
+        Case 181
+            Ifte(Abs(x) > 1E9, Err("Accuracy lost", 23), RealOf(Sin(x)))
+        Case 182
+            Ifte(x < 0, Err("-ve root", 21), RealOf(Sqr(x)))
+        Case Else
+            Ifte(Abs(x) > 1E9, Err("Accuracy lost", 23), RealOf(Tan(x)))
+
+Rem A function of one string, taking the unary term after it.
+Def StrArg(st As Sophie, a As Number, f As [ Bytes -- BV ]) As Ev
+    Select Case ExprUnary(st, a)
+        Case EvOk(st1, v, at)
+            Select Case v
+                Case BStr(b)
+                    EvOk(st1, Call(f, b), at)
+                Case Else
+                    EvErr(st1, 6)
+        Case Else
+            ExprUnary(st, a)
+
+Def AscOf(b As Bytes) As BV
+    BInt(Ifte(BytesLen(b) = 0, -1, ByteAt(b, 1)))
+
+Def LenOf(b As Bytes) As BV
+    BInt(BytesLen(b))
+
+Def ValFn(b As Bytes) As BV
+    ValOf(b)
+
+Rem A function of one number giving a string.
+Def NumToStr(st As Sophie, a As Number, f As [ Number -- BV ]) As Ev
+    Select Case ExprUnary(st, a)
+        Case EvOk(st1, v, at)
+            Select Case ToInt32(v)
+                Case Ok(i)
+                    EvOk(st1, Call(f, i), at)
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            ExprUnary(st, a)
+
+Def ChrOf(i As Number) As BV
+    BStr(BytesOf({ Wrap(i, 256) }))
+
+Rem STR$ and STR$~.
+Def StrDollar(st As Sophie, a As Number) As Ev
+    Let hex = TokAt(st, a) = 126
+    Select Case ExprUnary(st, Ifte(hex, TokAfter(st, a) + 1, a))
+        Case EvOk(st1, v, at)
+            If IsStr(v) Then
+                EvErr(st1, 6)
+            Else
+                If hex Then
+                    Select Case ToInt32(v)
+                        Case Ok(i)
+                            EvOk(st1, BStr(TextBytes(HexText(i))), at)
+                        Case Err(why, code)
+                            EvErr(st1, code)
+                Else
+                    EvOk(st1, BStr(TextBytes(StrText(v, Mem32(Mem(st1), residents)))), at)
+        Case Else
+            ExprUnary(st, Ifte(hex, TokAfter(st, a) + 1, a))
+
+Rem LEFT$( and RIGHT$(: a string, a comma, a count, a ).
+Def TwoArgStrFn(st As Sophie, t As Number, a As Number) As Ev
+    Select Case Eval(st, a)
+        Case EvOk(st1, sv, at)
+            Select Case sv
+                Case BStr(b)
+                    Select Case CommaInt(st1, at)
+                        Case EvOk(st2, nv, at2)
+                            Let n = Max(0, Min(BytesLen(b), NumOf(nv)))
+                            Let part = Ifte(t = 192, BytesPart(b, 1, n), BytesPart(b, BytesLen(b) - n + 1, n))
+                            Closed(st2, BStr(part), at2)
+                        Case Else
+                            CommaInt(st1, at)
+                Case Else
+                    EvErr(st1, 6)
+        Case Else
+            Eval(st, a)
+
+Rem A comma and an integer expression after it: Missing , without one.
+Def CommaInt(st As Sophie, at As Number) As Ev
+    If TokAt(st, at) <> 44 Then
+        EvErr(st, 5)
+    Else
+        Select Case Eval(st, TokAfter(st, at) + 1)
+            Case EvOk(st1, v, at1)
+                Select Case ToInt32(v)
+                    Case Ok(i)
+                        EvOk(st1, BInt(i), at1)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                Eval(st, TokAfter(st, at) + 1)
+
+Rem MID$(s, p) and MID$(s, p, n).
+Def MidFn(st As Sophie, a As Number) As Ev
+    Select Case Eval(st, a)
+        Case EvOk(st1, sv, at)
+            Select Case sv
+                Case BStr(b)
+                    Select Case CommaInt(st1, at)
+                        Case EvOk(st2, pv, at2)
+                            Let p = Max(1, NumOf(pv))
+                            If TokAt(st2, at2) = 44 Then
+                                Select Case CommaInt(st2, at2)
+                                    Case EvOk(st3, nv, at3)
+                                        Closed(st3, BStr(MidBytes(b, p, NumOf(nv))), at3)
+                                    Case Else
+                                        CommaInt(st2, at2)
+                            Else
+                                Closed(st2, BStr(MidBytes(b, p, 255)), at2)
+                        Case Else
+                            CommaInt(st1, at)
+                Case Else
+                    EvErr(st1, 6)
+        Case Else
+            Eval(st, a)
+
+Def MidBytes(b As Bytes, p As Number, n As Number) As Bytes
+    If p > BytesLen(b) Or n <= 0 Then
+        BytesNew(0, 0)
+    Else
+        BytesPart(b, p, Min(n, BytesLen(b) - p + 1))
+
+Rem STRING$(n, s).
+Def StringDollar(st As Sophie, a As Number) As Ev
+    Select Case Eval(st, a)
+        Case EvOk(st1, nv, at)
+            Select Case ToInt32(nv)
+                Case Ok(n)
+                    If TokAt(st1, at) <> 44 Then
+                        EvErr(st1, 5)
+                    Else
+                        Select Case Eval(st1, TokAfter(st1, at) + 1)
+                            Case EvOk(st2, sv, at2)
+                                Select Case sv
+                                    Case BStr(b)
+                                        If n * BytesLen(b) > 255 Then
+                                            EvErr(st2, 19)
+                                        Else
+                                            Closed(st2, BStr(Repeated(b, Max(0, n), BytesNew(0, 0))), at2)
+                                    Case Else
+                                        EvErr(st2, 6)
+                            Case Else
+                                Eval(st1, TokAfter(st1, at) + 1)
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            Eval(st, a)
+
+Def Repeated(b As Bytes, n As Number, acc As Bytes) As Bytes
+    If n <= 0 Then
+        acc
+    Else
+        Repeated(b, n - 1, BytesJoin(acc, b))
+
+Rem INSTR(s, t) and INSTR(s, t, from).
+Def InstrFn(st As Sophie, a As Number) As Ev
+    Select Case Eval(st, a)
+        Case EvOk(st1, sv, at)
+            If TokAt(st1, at) <> 44 Then
+                EvErr(st1, 5)
+            Else
+                Select Case Eval(st1, TokAfter(st1, at) + 1)
+                    Case EvOk(st2, tv, at2)
+                        If TokAt(st2, at2) = 44 Then
+                            Select Case CommaInt(st2, at2)
+                                Case EvOk(st3, fv, at3)
+                                    InstrDone(st3, sv, tv, Max(1, NumOf(fv)), at3)
+                                Case Else
+                                    CommaInt(st2, at2)
+                        Else
+                            InstrDone(st2, sv, tv, 1, at2)
+                    Case Else
+                        Eval(st1, TokAfter(st1, at) + 1)
+        Case Else
+            Eval(st, a)
+
+Def InstrDone(st As Sophie, sv As BV, tv As BV, from As Number, at As Number) As Ev
+    If IsStr(sv) And IsStr(tv) Then
+        Closed(st, BInt(FindBytes(StrBytes(sv), StrBytes(tv), from)), at)
+    Else
+        EvErr(st, 6)
+
+Def StrBytes(v As BV) As Bytes
+    Select Case v
+        Case BStr(b)
+            b
+        Case Else
+            BytesNew(0, 0)
+
+Rem The position of t in s from position k, or 0.
+Def FindBytes(s As Bytes, t As Bytes, k As Number) As Number
+    If BytesLen(t) = 0 Then
+        Ifte(k <= BytesLen(s), k, 0)
+    Else
+        If k + BytesLen(t) - 1 > BytesLen(s) Then
+            0
+        Else
+            If BytesPart(s, k, BytesLen(t)) = t Then
+                k
+            Else
+                FindBytes(s, t, k + 1)
+
+Rem EVAL: the string is tokenised into the string buffer and evaluated
+Rem there.
+Def EvalFn(st As Sophie, a As Number) As Ev
+    Select Case ExprUnary(st, a)
+        Case EvOk(st1, v, at)
+            Select Case v
+                Case BStr(b)
+                    Let m = PutText(Mem(st1), stringBuffer, TokeniseExpr(b))
+                    Select Case Eval(With(st1, Mem = m), stringBuffer)
+                        Case EvOk(st2, w, at2)
+                            EvOk(st2, w, at)
+                        Case Else
+                            Eval(With(st1, Mem = m), stringBuffer)
+                Case Else
+                    EvErr(st1, 6)
+        Case Else
+            ExprUnary(st, a)
+
+Rem ---- RND -------------------------------------------------------------
+Rem A 33-bit shift register in the five seed bytes at &0D, as the ROM
+Rem keeps it. RND(-n) seeds it, RND and RND(1) step it, RND(0) repeats the
+Rem last RND(1), and RND(n) above 1 scales. The taps are those of the
+Rem ROM as far as they are known; the capture of S0.7 settles them.
+
+Def RndFn(st As Sophie, a As Number) As Ev
+    If TokAt(st, a) = 40 Then
+        Select Case Bracketed(st, TokAfter(st, a) + 1)
+            Case EvOk(st1, v, at)
+                Select Case ToInt32(v)
+                    Case Ok(n)
+                        RndWith(st1, n, at)
+                    Case Err(why, code)
+                        EvErr(st1, code)
+            Case Else
+                Bracketed(st, TokAfter(st, a) + 1)
+    Else
+        Let st1 = SeedStepped(st)
+        EvOk(st1, BInt(Wrap32(SeedLow32(Mem(st1)))), a)
+
+Def RndWith(st As Sophie, n As Number, at As Number) As Ev
+    If n < 0 Then
+        EvOk(With(st, Mem = PutPart(Put32(Mem(st), zpSeed, -n), zpSeed + 4, BytesOf({ 64 }))), BInt(n), at)
+    Else
+        If n = 0 Then
+            EvOk(st, BReal(Round32(SeedLow32(Mem(st)) / 4294967296)), at)
+        Else
+            Let st1 = SeedStepped(st)
+            Let frac = SeedLow32(Mem(st1)) / 4294967296
+            If n = 1 Then
+                EvOk(st1, BReal(Round32(frac)), at)
+            Else
+                EvOk(st1, BInt(Floor(frac * n) + 1), at)
+
+Rem The low 32 bits of the seed, unsigned.
+Def SeedLow32(m As Bytes) As Number
+    Unsigned32(Mem32(m, zpSeed))
+
+Rem Thirty-two shifts of the 33-bit register: the new bit is the top bit
+Rem exclusive-ored with bit 20, shifted in at the bottom.
+Def SeedStepped(st As Sophie) As Sophie
+    Let m = Mem(st)
+    Let low = SeedLow32(m)
+    Let high = MemAt(m, zpSeed + 4) Mod 2
+    Let stepped = ShiftSeed(low, high, 32)
+    With(st, Mem = PutPart(Put32(m, zpSeed, Wrap32(Fst(stepped))), zpSeed + 4, BytesOf({ Snd(stepped) * 64 })))
+
+Def ShiftSeed(low As Number, high As Number, n As Number) As Pair
+    If n = 0 Then
+        Pair(low, high)
+    Else
+        Let bit20 = Floor(low / 1048576) Mod 2
+        Let newBit = BitXor(high, bit20)
+        Let newHigh = Floor(low / 2147483648) Mod 2
+        ShiftSeed(Wrap(low * 2, 4294967296) + newBit, newHigh, n - 1)
+
+Rem ---- keys ------------------------------------------------------------
+
+Rem GET and GET$: the next key, or a wait for one.
+Def GetFn(st As Sophie, a As Number, asString As Boolean) As Ev
+    If HasKey(st) Then
+        Let k = NextKey(st)
+        EvOk(KeyTaken(st), Ifte(asString, BStr(BytesOf({ k })), BInt(k)), a)
+    Else
+        EvWait(NeedKey())
+
+Rem INKEY(n) and INKEY$(n): a negative n asks whether a key is held; n of
+Rem 0 or more waits that many centiseconds for a key and answers -1, or
+Rem the empty string, when none comes.
+Def InkeyFn(st As Sophie, a As Number, asString As Boolean) As Ev
+    Select Case Bracketed(st, TokAfter(st, a) + 1)
+        Case EvOk(st1, v, at)
+            Select Case ToInt32(v)
+                Case Ok(n)
+                    If n < 0 Then
+                        EvOk(st1, Ifte(asString, BStr(BytesNew(0, 0)), BInt(Ifte(KeyHeld(st1, n), -1, 0))), at)
+                    Else
+                        If HasKey(st1) Then
+                            Let k = NextKey(st1)
+                            EvOk(KeyTaken(st1), Ifte(asString, BStr(BytesOf({ k })), BInt(k)), at)
+                        Else
+                            Let began = Ifte(WaitFrom(st1) >= 0, WaitFrom(st1), ClockCs(st1))
+                            If ClockCs(st1) - began >= n Then
+                                EvOk(With(st1, WaitFrom = -1), Ifte(asString, BStr(BytesNew(0, 0)), BInt(-1)), at)
+                            Else
+                                EvWait(NeedTime(began + n))
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            Bracketed(st, TokAfter(st, a) + 1)
+
+Rem Whether the key with the negative INKEY number n is held down.
+Def KeyHeld(st As Sophie, n As Number) As Boolean
+    Let host = HostKeyFor(n)
+    host <> 0 And Contains(Held(st), host)
+
+Rem POINT(x, y): slice 2 draws; until then every point is off the screen.
+Def PointFn(st As Sophie, a As Number) As Ev
+    Select Case Eval(st, a)
+        Case EvOk(st1, xv, at)
+            Select Case CommaInt(st1, at)
+                Case EvOk(st2, yv, at2)
+                    Closed(st2, BInt(-1), at2)
+                Case Else
+                    CommaInt(st1, at)
+        Case Else
+            Eval(st, a)
+
+Rem ---- FN --------------------------------------------------------------
+
+Rem FNname(args): the definition is found, the arguments are evaluated
+Rem here, a frame is pushed with the parameters saved and set, and the
+Rem body runs until its = statement gives the value.
+Def FnCall(st As Sophie, a As Number) As Ev
+    Let name = ProcNameAt(Mem(st), a)
+    Let defAt = FindDef(Mem(st), True, name)
+    If defAt = 0 Then
+        EvErr(st, 29)
+    Else
+        Select Case CallWithArgs(st, a + BytesLen(name), defAt, frameFn)
+            Case EvOk(st1, v, at)
+                RunFnBody(AtLineOf(st1, NumOf(v)), NumOf(v), at)
+            Case Else
+                CallWithArgs(st, a + BytesLen(name), defAt, frameFn)
+
+Rem The statements of an FN from its body until = answers.
+Def RunFnBody(st As Sophie, pos As Number, after As Number) As Ev
+    If Esc(st) Then
+        EvErr(With(st, Esc = False), 17)
+    Else
+        Select Case Statement(With(st, Steps = Steps(st) + 1), pos)
+            Case GoOn(st2, at)
+                RunFnBody(st2, at, after)
+            Case GoValue(st2, v)
+                Select Case PopFrame(Mem(st2))
+                    Case Ok(popped)
+                        EvOk(With(st2, Mem = Put16(Fst(popped), zpCurLine, Fst(Snd(Snd(popped))))), v, after)
+                    Case Err(why, code)
+                        EvErr(st2, code)
+            Case GoErr(st2, code)
+                EvErr(st2, code)
+            Case GoWait(st2, need)
+                EvWait(need)
+            Case Else
+                EvErr(st, 7)

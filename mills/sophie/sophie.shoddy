@@ -1,0 +1,183 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie.shoddy - the shell: a window, the keys, the clock and the loop.
+Rem
+Rem     ./build.sh run                          (from this directory)
+Rem     ./build.sh run mills/sophie/sophie.shoddy  (from the repo root)
+Rem
+Rem Everything that touches the outside world is here and nothing else
+Rem is: the window, the keys it reports, the clock, and the painting.
+Rem Every decision about what a typed line MEANS is in the core, which is
+Rem pure and which test.shoddy grades with no window anywhere near it.
+Rem
+Rem THE LOOP IS ONE DEF THAT CALLS ONLY ITSELF, in tail position, as the
+Rem house style asks. Each turn takes one event from the window and
+Rem hands the core what arrived: the keys typed, the keys held and the
+Rem clock in centiseconds. While the core is running it answers
+Rem NeedNone, and the loop peeks for an event instead of waiting, so a
+Rem program keeps going between keystrokes; while it waits for a key or
+Rem a time, the loop blocks at zero CPU until the window has something.
+Rem
+Rem KEYS. A typed character goes into the keyboard buffer as its code.
+Rem Return, Delete, Escape and Tab are sent from the key-down event, so
+Rem a typed 13 or 8 is dropped rather than sent twice. The keys held down
+Rem are a set the core reads for INKEY with a negative number. F1 to F12
+Rem and COPY are slice 2's and slice 3's.
+Rem
+Rem THE WINDOW is 800 by 512: the MODE 7 screen at the left, drawn from
+Rem screen memory by sophie-paint.shoddy at 50 frames a second when
+Rem anything changed, and the sidebar's 160 columns black until slice 2.
+Rem The cursor flashes while the core waits for a key.
+Rem ==================================================================
+
+Include "sophie-core.shoddy"
+Include "sophie-paint.shoddy"
+Include "../../machines/scribbler.shoddy"
+
+Rem ---- the shell's own state ------------------------------------------
+
+Type Shell
+    ShSt As Sophie
+    ShHeld As List Of Number
+    ShNeed As Need
+    ShTicks As Number
+    ShStale As Boolean
+
+Let flashTicks = 25
+
+Def IsNeedKey(n As Need) As Boolean
+    Select Case n
+        Case NeedKey
+            True
+        Case Else
+            False
+
+Def IsNeedNone(n As Need) As Boolean
+    Select Case n
+        Case NeedNone
+            True
+        Case Else
+            False
+
+Def IsNeedEnd(n As Need) As Boolean
+    Select Case n
+        Case NeedEnd
+            True
+        Case Else
+            False
+
+Rem Centiseconds from a millisecond clock.
+Def Centis(ms As Number) As Number
+    Floor(ms / 10)
+
+Rem ---- one step of the core -------------------------------------------
+
+Def Stepped(sh As Shell, typed As List Of Number, clock As Number) As Shell
+    Let r = SophieStep(ShSt(sh), StepIn(typed, ShHeld(sh), clock))
+    With(sh, ShSt = OutSt(r), ShNeed = OutNeed(r), ShStale = ShStale(sh) Or Not IsEmpty(OutVdu(r)))
+
+Rem ---- keys ------------------------------------------------------------
+
+Rem The code a typed character sends: printable characters only; Return
+Rem and Delete come from the key-down event.
+Def TypedCodes(ch As Number) As List Of Number
+    If ch >= 32 And ch <= 126 Then
+        { ch }
+    Else
+        { }
+
+Rem The code a key going down sends, or none.
+Def KeyDownCodes(key As Number) As List Of Number
+    Select Case key
+        Case 13
+            { 13 }
+        Case 8
+            { 127 }
+        Case 27
+            { 27 }
+        Case 9
+            { 9 }
+        Case 259
+            { 135 }
+        Case Else
+            { }
+
+Def HeldWith(held As List Of Number, key As Number) As List Of Number
+    If Contains(held, key) Then
+        held
+    Else
+        Append(held, key)
+
+Def HeldWithout(held As List Of Number, key As Number) As List Of Number
+    Filter(held, Fn(k) => k <> key)
+
+Def KeyDownOn(sh As Shell, key As Number, clock As Number) As Shell
+    Stepped(With(sh, ShHeld = HeldWith(ShHeld(sh), key)), KeyDownCodes(key), clock)
+
+Def KeyUpOn(sh As Shell, key As Number) As Shell
+    With(sh, ShHeld = HeldWithout(ShHeld(sh), key))
+
+Rem ---- painting --------------------------------------------------------
+
+Rem The cursor shows while the core waits for a key, on for 25 ticks and
+Rem off for 25.
+Def Waiting(sh As Shell) As Boolean
+    IsNeedKey(ShNeed(sh))
+
+Def CursorOn(sh As Shell) As Boolean
+    Waiting(sh) And Floor(ShTicks(sh) / flashTicks) Mod 2 = 0
+
+Rem Whether this tick is one the cursor changes on.
+Def Flashes(sh As Shell) As Boolean
+    Waiting(sh) And ShTicks(sh) Mod flashTicks = 0
+
+Def PaintIf(sc As Scribbler, sh As Shell) As Scribbler
+    If ShStale(sh) Or Flashes(sh) Then
+        ScribblerBlit(PaintScreen(sc, ShSt(sh), CursorOn(sh)))
+    Else
+        sc
+
+Rem A frame: the core steps with no new keys, the tick is counted, and
+Rem the screen is painted when anything changed.
+Def Ticked(sh As Shell, at As Number) As Shell
+    Let sh2 = Stepped(sh, { }, Centis(at))
+    With(sh2, ShTicks = ShTicks(sh2) + 1)
+
+Rem ---- the loop --------------------------------------------------------
+
+Rem Blocking while the core waits, peeking while it runs.
+Def NextOrPeek(sc As Scribbler, sh As Shell) As ScribblerEvent
+    If IsNeedNone(ShNeed(sh)) Then
+        PeekEvent(sc)
+    Else
+        NextEvent(sc)
+
+Def Loop(sc As Scribbler, sh As Shell) As Scribbler
+    If IsNeedEnd(ShNeed(sh)) Then
+        ScribblerClose(sc)
+    Else
+        Select Case NextOrPeek(sc, sh)
+            Case ScribblerTick(at)
+                Let sh2 = Ticked(sh, at)
+                Loop(PaintIf(sc, sh2), With(sh2, ShStale = False))
+            Case ScribblerTyped(ch, mods, at)
+                Loop(sc, Stepped(sh, TypedCodes(ch), Centis(at)))
+            Case ScribblerKeyDown(key, mods, at)
+                Loop(sc, KeyDownOn(sh, key, Centis(at)))
+            Case ScribblerKeyUp(key, mods, at)
+                Loop(sc, KeyUpOn(sh, key))
+            Case ScribblerQuit
+                ScribblerClose(sc)
+            Case Else
+                Loop(sc, Stepped(sh, { }, Centis(Ticks())))
+
+Def Main()
+    Let sc0 = ScribblerOpen(800, 512)
+    Let sc1 = ScribblerTitle(sc0, "sophie")
+    Let sc2 = SetFps(sc1, 50)
+    Let st = BootSophie()
+    Let sh = Shell(st, { }, NeedKey(), 0, False)
+    Let sc3 = ScribblerBlit(PaintScreen(sc2, st, True))
+    Let done = Loop(sc3, sh)

@@ -1,0 +1,86 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-paint.shoddy - screen memory to an indexed image.
+Rem
+Rem Pure, and used by the shell and the headless test alike. In slice 1
+Rem the screen is MODE 7: the 1,000 bytes at &7C00 are 25 rows of 40
+Rem characters, and each character is a 16 by 20 window cell, an 8 by 10
+Rem cell drawn at double size: a blank row, the eight rows of the glyph
+Rem from sophie-glyphs.shoddy, and a blank row. The image is 640 by 500,
+Rem index 1 for a lit pixel and 0 for a dark one, and the shell draws it
+Rem through a two-colour palette. The last 12 window rows stay black.
+Rem
+Rem A byte below 32 or from 128 to 159 shows as a space, which is
+Rem deviation D15 until slice 5; a byte from 160 to 255 shows as the
+Rem glyph of the byte less 128. The cursor is an underline: the bottom
+Rem two cell rows of the cursor's cell lit.
+Rem
+Rem THE FAST PATH is the one spike S0.3 measured. Eight lookup tables
+Rem turn a row of 40 screen bytes into the 40 bytes of one glyph row with
+Rem one BytesLookup each, one BytesSpread doubles each bit into two
+Rem pixels, and the rows are joined. No pixel is set one at a time.
+Rem ==================================================================
+
+Include "sophie-glyphs.shoddy"
+
+Let cellsAcross = 40
+Let rowsDown = 25
+Let cellWide = 16
+Let cellTall = 20
+Let imageWide = 640
+Let imageTall = 500
+
+Rem The code whose glyph a screen byte shows.
+Def ShownCode(v As Number) As Number
+    If v < 32 Then
+        32
+    Else
+        If v >= 128 And v < 160 Then
+            32
+        Else
+            If v >= 160 Then
+                v - 128
+            Else
+                v
+
+Rem Table r, for r from 0 to 7: screen byte v to row r of its glyph.
+Let glyphRowTables = Map(Range(0, 7), Fn(r) => BytesOf(Map(Range(0, 255), Fn(v) => ByteAt(GlyphRows(ShownCode(v)), r + 1))))
+
+Rem The BytesSpread table that turns one glyph-row byte into 16 pixels,
+Rem each bit twice, the high bit leftmost.
+Let doubledBits = BytesOf(Map(Range(0, 4095), Fn(i) => Floor(Floor(i / 16) / 2 ^ (7 - Floor((i Mod 16) / 2))) Mod 2))
+
+Rem The 640 pixels of glyph row r across text row y's 40 cells.
+Def GlyphRowPixels(cells As Bytes, r As Number) As Bytes
+    BytesSpread(BytesLookup(cells, Nth(glyphRowTables, r + 1)), doubledBits, cellWide)
+
+Rem A pixel row with the cursor's cell lit.
+Def Underlined(row As Bytes, cursorX As Number) As Bytes
+    BytesPut(row, cursorX * cellWide + 1, BytesNew(cellWide, 1))
+
+Rem The 20 pixel rows of text row y: a blank row, each glyph row twice,
+Rem and a blank row, every row doubled. With the cursor on this row, the
+Rem bottom two cell rows of its cell are lit.
+Def TextRowPixels(mem As Bytes, y As Number, cursorX As Number, cursor As Boolean) As Bytes
+    Let cells = MemPart(mem, mode7Screen + y * cellsAcross, cellsAcross)
+    Let blank = BytesNew(imageWide, 0)
+    Let glyphRows = Map(Range(0, 7), Fn(r) => GlyphRowPixels(cells, r))
+    Let lastRow = Ifte(cursor, Underlined(Nth(glyphRows, 8), cursorX), Nth(glyphRows, 8))
+    Let below = Ifte(cursor, Underlined(blank, cursorX), blank)
+    Let doubled = Flatten(Map(Taken(glyphRows, 7), Fn(g) => { g, g }))
+    Fold(Concat(Concat({ blank, blank }, doubled), { lastRow, lastRow, below, below }), BytesNew(0, 0), BytesJoin)
+
+Rem The whole screen as a 640 by 500 indexed image.
+Def Mode7Image(mem As Bytes, cursorX As Number, cursorY As Number, cursorOn As Boolean) As Image
+    ImageOfBytes(Fold(Range(0, rowsDown - 1), BytesNew(0, 0), Fn(acc, y) => BytesJoin(acc, TextRowPixels(mem, y, cursorX, cursorOn And y = cursorY))), imageWide, imageTall, "index")
+
+Rem Black for index 0, white for index 1.
+Def Mode7Palette() As List Of Number
+    { Color(0, 0, 0), Color(255, 255, 255) }
+
+Rem The window painted: black everywhere, the screen at the left, and
+Rem the sidebar's 160 columns dark until slice 2. The caller blits.
+Def PaintScreen(sc As Scribbler, st As Sophie, cursorOn As Boolean) As Scribbler
+    ScribblerIndexed(ScribblerFill(sc, 0, 0, 0), Mode7Image(Mem(st), TextX(st), TextY(st), cursorOn), 0, 0, imageWide, imageTall, Mode7Palette())

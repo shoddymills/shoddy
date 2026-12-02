@@ -1,0 +1,421 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-var.shoddy - variables as linked blocks in the heap, strings,
+Rem arrays, the resident integers, the three fixed stacks and the BASIC
+Rem stack.
+Rem
+Rem A VARIABLE BLOCK is [link lo][link hi][the name after its first
+Rem character, then 0][the value]. The first character chooses the chain,
+Rem whose head is two bytes at &0480 + 2 * (c - &40). An integer value is
+Rem four bytes, a real five, a string four: the address of its bytes, the
+Rem bytes allocated, and the bytes in use. An array's name ends in "("
+Rem and its value is the number of dimensions, each dimension's size in
+Rem two bytes, then the elements. A% to Z% and @% live at &0400 and are
+Rem never in a chain.
+Rem
+Rem KINDS: 4 an integer, 5 a real, 128 a string, and for indirection 1 a
+Rem byte, 2 a four-byte word and 3 a string in memory ended by a carriage
+Rem return.
+Rem
+Rem THE BASIC STACK grows down from HIMEM. A PROC or FN call pushes a
+Rem frame header, and LOCAL and parameters push an entry each above it;
+Rem every item starts with a tag and its length, so ENDPROC restores the
+Rem entries until it meets the header. The frame layout is the mill's
+Rem own, as deviation D22 says.
+Rem ==================================================================
+
+Let kInt = 4
+Let kReal = 5
+Let kStr = 128
+Let kByte = 1
+Let kWord = 2
+Let kStrAt = 3
+
+Rem ---- names -----------------------------------------------------------
+
+Rem A variable name at position p of the tokenised text: a letter, more
+Rem letters and digits, an optional $ or %, and an optional ( for an
+Rem array. The name bytes include the suffix.
+Type NameScan = NameAt(NBytes, NEnd) | NoName
+
+Def IsNameStart(c As Number) As Boolean
+    IsLetterByte(c) Or c = 64
+
+Def ScanName(m As Bytes, p As Number) As NameScan
+    If Not IsNameStart(MemAt(m, p)) Then
+        NoName()
+    Else
+        Let endName = NameEnd(m, p + 1)
+        Let c = MemAt(m, endName)
+        Let withSuffix = Ifte(c = 36 Or c = 37, endName + 1, endName)
+        Let withArray = Ifte(MemAt(m, withSuffix) = 40, withSuffix + 1, withSuffix)
+        NameAt(MemPart(m, p, withArray - p), withArray)
+
+Def NameEnd(m As Bytes, p As Number) As Number
+    If IsNameByte(MemAt(m, p)) Then
+        NameEnd(m, p + 1)
+    Else
+        p
+
+Def LastByte(b As Bytes) As Number
+    ByteAt(b, BytesLen(b))
+
+Rem The kind a name's value has, from its last character.
+Def KindOfName(name As Bytes) As Number
+    Let c = LastByte(name)
+    Ifte(c = 37, kInt, Ifte(c = 36, kStr, kReal))
+
+Rem The kind of an array's elements: the character before the (.
+Def ElemKind(name As Bytes) As Number
+    KindOfName(BytesPart(name, 1, BytesLen(name) - 1))
+
+Def IsArrayName(name As Bytes) As Boolean
+    LastByte(name) = 40
+
+Def ValueSize(kind As Number) As Number
+    Ifte(kind = kReal, 5, 4)
+
+Rem A resident integer: @% or a capital letter and %.
+Def IsResident(name As Bytes) As Boolean
+    BytesLen(name) = 2 And ByteAt(name, 2) = 37 And (ByteAt(name, 1) = 64 Or IsUpperByte(ByteAt(name, 1)))
+
+Def ResidentAddr(name As Bytes) As Number
+    residents + (ByteAt(name, 1) - 64) * 4
+
+Def HeadAddr(name As Bytes) As Number
+    listHeads + (ByteAt(name, 1) - 64) * 2
+
+Rem ---- finding and making ----------------------------------------------
+
+Rem The address of the value of the variable named, or 0.
+Def FindVar(m As Bytes, name As Bytes) As Number
+    If IsResident(name) Then
+        ResidentAddr(name)
+    Else
+        FindInChain(m, Mem16(m, HeadAddr(name)), BytesPart(name, 2, BytesLen(name) - 1))
+
+Def FindInChain(m As Bytes, b As Number, tail As Bytes) As Number
+    If b = 0 Then
+        0
+    Else
+        If TailMatches(m, b + 2, tail, 1) Then
+            b + 2 + BytesLen(tail) + 1
+        Else
+            FindInChain(m, Mem16(m, b), tail)
+
+Def TailMatches(m As Bytes, a As Number, tail As Bytes, k As Number) As Boolean
+    If k > BytesLen(tail) Then
+        MemAt(m, a) = 0
+    Else
+        If MemAt(m, a) = ByteAt(tail, k) Then
+            TailMatches(m, a + 1, tail, k + 1)
+        Else
+            False
+
+Rem The last block of a chain, or 0 when it is empty.
+Def ChainEnd(m As Bytes, b As Number) As Number
+    If b = 0 Or Mem16(m, b) = 0 Then
+        b
+    Else
+        ChainEnd(m, Mem16(m, b))
+
+Rem A new block for the name with a zeroed value of the size given, at the
+Rem heap top: the address of its value, or No room.
+Def MakeVar(m As Bytes, name As Bytes, valueBytes As Number) As Result
+    Let tail = BytesPart(name, 2, BytesLen(name) - 1)
+    Let top = Mem16(m, zpVarTop)
+    Let size = 2 + BytesLen(tail) + 1 + valueBytes
+    If top + size + 64 > Mem16(m, zpStack) Then
+        Err("No room", 0)
+    Else
+        Let block = BytesJoin(BytesJoin(BytesOf({ 0, 0 }), BytesJoin(tail, BytesOf({ 0 }))), BytesNew(valueBytes, 0))
+        Let m1 = Put16(PutPart(m, top, block), zpVarTop, top + size)
+        Let tailBlock = ChainEnd(m1, Mem16(m1, HeadAddr(name)))
+        Let m2 = Ifte(tailBlock = 0, Put16(m1, HeadAddr(name), top), Put16(m1, tailBlock, top))
+        Ok(Pair(m2, top + 2 + BytesLen(tail) + 1))
+
+Rem Room on the heap for n more bytes, at the heap top: the new heap top
+Rem is after them.
+Def HeapTake(m As Bytes, n As Number) As Result
+    Let top = Mem16(m, zpVarTop)
+    If top + n + 64 > Mem16(m, zpStack) Then
+        Err("No room", 0)
+    Else
+        Ok(Pair(Put16(m, zpVarTop, top + n), top))
+
+Rem ---- values ----------------------------------------------------------
+
+Def ReadVar(m As Bytes, a As Number, kind As Number) As BV
+    Select Case kind
+        Case 4
+            BInt(Mem32(m, a))
+        Case 5
+            BReal(MemReal(m, a))
+        Case 128
+            BStr(ReadString(m, a))
+        Case 1
+            BInt(MemAt(m, a))
+        Case 2
+            BInt(Mem32(m, a))
+        Case Else
+            BStr(MemStr(m, a))
+
+Def ReadString(m As Bytes, a As Number) As Bytes
+    MemPart(m, Mem16(m, a), MemAt(m, a + 3))
+
+Rem A value stored into a variable of a kind: Ok(memory) or an error code.
+Def WriteVar(m As Bytes, a As Number, kind As Number, v As BV) As Result
+    Select Case v
+        Case BStr(b)
+            If kind = kStr Then
+                WriteString(m, a, b)
+            Else
+                If kind = kStrAt Then
+                    Ok(PutText(m, a, b))
+                Else
+                    Err("Type mismatch", 6)
+        Case Else
+            If kind = kStr Or kind = kStrAt Then
+                Err("Type mismatch", 6)
+            Else
+                If kind = kReal Then
+                    WriteReal(m, a, NumOf(v))
+                Else
+                    Select Case ToInt32(v)
+                        Case Ok(i)
+                            Ok(Ifte(kind = kByte, MemPut(m, a, Wrap(i, 256)), Put32(m, a, i)))
+                        Case Err(why, code)
+                            Err(why, code)
+
+Def WriteReal(m As Bytes, a As Number, x As Number) As Result
+    If RealFits(x) Then
+        Ok(PutReal(m, a, x))
+    Else
+        Err("Too big", 20)
+
+Rem A string into a descriptor: in place when it fits the allocation,
+Rem else into new bytes at the heap top.
+Def WriteString(m As Bytes, a As Number, b As Bytes) As Result
+    Let n = BytesLen(b)
+    If n <= MemAt(m, a + 2) Then
+        Ok(MemPut(PutPart(m, Mem16(m, a), b), a + 3, n))
+    Else
+        Select Case HeapTake(m, n)
+            Case Ok(taken)
+                Let m1 = PutPart(Fst(taken), Snd(taken), b)
+                Ok(MemPut(MemPut(Put16(m1, a, Snd(taken)), a + 2, n), a + 3, n))
+            Case Err(why, code)
+                Err(why, code)
+
+Rem ---- arrays ----------------------------------------------------------
+Rem The value of an array block: [dims][size of each dim, 2 bytes][elements].
+
+Def ArrayDims(m As Bytes, a As Number) As Number
+    MemAt(m, a)
+
+Def ArrayDimSize(m As Bytes, a As Number, k As Number) As Number
+    Mem16(m, a + 1 + 2 * (k - 1))
+
+Def ArrayElemsAt(m As Bytes, a As Number) As Number
+    a + 1 + 2 * ArrayDims(m, a)
+
+Rem The address of the element at the subscripts given, or Subscript.
+Def ArrayElem(m As Bytes, a As Number, subs As List Of Number, kind As Number) As Result
+    If Length(subs) <> ArrayDims(m, a) Then
+        Err("Subscript", 15)
+    Else
+        Select Case ArrayIndex(m, a, subs, 1, 0)
+            Case Ok(idx)
+                Ok(ArrayElemsAt(m, a) + idx * ValueSize(kind))
+            Case Err(why, code)
+                Err(why, code)
+
+Def ArrayIndex(m As Bytes, a As Number, subs As List Of Number, k As Number, acc As Number) As Result
+    If IsEmpty(subs) Then
+        Ok(acc)
+    Else
+        Let i = First(subs)
+        Let size = ArrayDimSize(m, a, k)
+        If i < 0 Or i >= size Then
+            Err("Subscript", 15)
+        Else
+            ArrayIndex(m, a, Rest(subs), k + 1, acc * size + i)
+
+Rem How many elements the dimensions give.
+Def ArrayCount(sizes As List Of Number) As Number
+    Fold(sizes, 1, *)
+
+Rem DIM: a new array block, every element zero, or an error: Bad DIM when
+Rem it exists already, DIM space when it will not fit.
+Def MakeArray(m As Bytes, name As Bytes, sizes As List Of Number) As Result
+    If FindVar(m, name) <> 0 Then
+        Err("Bad DIM", 10)
+    Else
+        Let header = 1 + 2 * Length(sizes)
+        Let total = header + ArrayCount(sizes) * ValueSize(ElemKind(name))
+        If Mem16(m, zpVarTop) + total + 64 > Mem16(m, zpStack) Then
+            Err("DIM space", 11)
+        Else
+            Select Case MakeVar(m, name, total)
+                Case Ok(made)
+                    Let m1 = Fst(made)
+                    Let a = Snd(made)
+                    Let m2 = MemPut(m1, a, Length(sizes))
+                    Ok(Fold(Range(1, Length(sizes)), m2, Fn(mm, k) => Put16(mm, a + 1 + 2 * (k - 1), Nth(sizes, k))))
+                Case Err(why, code)
+                    Err(why, code)
+
+Rem ---- clearing --------------------------------------------------------
+
+Rem CLEAR, and what entering a program line does: LOMEM at TOP, the heap
+Rem and the chains empty, the stacks empty. The resident integers stay.
+Def ClearedMem(m As Bytes) As Bytes
+    Let top = Mem16(m, zpTop)
+    Let m1 = Put16(Put16(m, zpLomem, top), zpVarTop, top)
+    Let m2 = PutPart(m1, listHeads, BytesNew(122, 0))
+    Let m3 = Put16(m2, zpStack, Mem16(m2, zpHimem))
+    MemPut(MemPut(MemPut(m3, zpForDepth, 0), zpRepeatDepth, 0), zpGosubDepth, 0)
+
+Def Cleared(st As Sophie) As Sophie
+    With(st, Mem = ClearedMem(Mem(st)))
+
+Rem ---- the three fixed stacks ------------------------------------------
+
+Def ForDepth(m As Bytes) As Number
+    MemAt(m, zpForDepth)
+
+Def ForEntryAt(m As Bytes, k As Number) As Number
+    forStack + (k - 1) * forEntry
+
+Def RepeatDepth(m As Bytes) As Number
+    MemAt(m, zpRepeatDepth)
+
+Def GosubDepth(m As Bytes) As Number
+    MemAt(m, zpGosubDepth)
+
+Rem ---- the BASIC stack -------------------------------------------------
+Rem Items on the stack start with a tag byte and a length byte that
+Rem counts the whole item. Tag 0 is a frame header: [0][len][kind][return
+Rem line 2][return pointer 2]. Tag 1 is a saved variable: [1][len][kind]
+Rem [address 2][the old value]: four or five bytes, or for a string one
+Rem length byte and its bytes.
+
+Def StackPtr(m As Bytes) As Number
+    Mem16(m, zpStack)
+
+Def StackPush(m As Bytes, item As Bytes) As Result
+    Let sp = StackPtr(m) - BytesLen(item)
+    If sp < Mem16(m, zpVarTop) + 64 Then
+        Err("No room", 0)
+    Else
+        Ok(Put16(PutPart(m, sp, item), zpStack, sp))
+
+Let frameProc = 1
+Let frameFn = 2
+
+Def FrameHeader(kind As Number, line As Number, ptr As Number) As Bytes
+    BytesOf({ 0, 7, kind, line Mod 256, Floor(line / 256), ptr Mod 256, Floor(ptr / 256) })
+
+Rem A saved variable's item, holding its value as it stands.
+Def SavedItem(m As Bytes, a As Number, kind As Number) As Bytes
+    Let value = Ifte(kind = kStr, SavedString(m, a), MemPart(m, a, ValueSize(kind)))
+    BytesJoin(BytesOf({ 1, 5 + BytesLen(value), kind, a Mod 256, Floor(a / 256) }), value)
+
+Def SavedString(m As Bytes, a As Number) As Bytes
+    Let b = ReadString(m, a)
+    BytesJoin(BytesOf({ BytesLen(b) }), b)
+
+Rem Whether the stack top is a frame header.
+Def StackTopIsFrame(m As Bytes) As Boolean
+    StackPtr(m) < Mem16(m, zpHimem) And MemAt(m, StackPtr(m)) = 0
+
+Def StackEmpty(m As Bytes) As Boolean
+    StackPtr(m) >= Mem16(m, zpHimem)
+
+Rem The frame at the top of the stack after its saved items are restored:
+Rem Ok(Pair(memory, Pair(kind, Pair(line, ptr)))), or Err when no frame
+Rem is open.
+Def PopFrame(m As Bytes) As Result
+    If StackEmpty(m) Then
+        Err("Not PROC", 13)
+    Else
+        Let sp = StackPtr(m)
+        Let tag = MemAt(m, sp)
+        Let len = MemAt(m, sp + 1)
+        If tag = 0 Then
+            Ok(Pair(Put16(m, zpStack, sp + len), Pair(MemAt(m, sp + 2), Pair(Mem16(m, sp + 3), Mem16(m, sp + 5)))))
+        Else
+            PopFrame(Put16(RestoreSaved(m, sp), zpStack, sp + len))
+
+Rem A saved variable put back as it was.
+Def RestoreSaved(m As Bytes, sp As Number) As Bytes
+    Let kind = MemAt(m, sp + 2)
+    Let a = Mem16(m, sp + 3)
+    If kind = kStr Then
+        Select Case WriteString(m, a, MemPart(m, sp + 6, MemAt(m, sp + 5)))
+            Case Ok(m2)
+                m2
+            Case Else
+                m
+    Else
+        PutPart(m, a, MemPart(m, sp + 5, ValueSize(kind)))
+
+Rem ---- lines and addresses ---------------------------------------------
+
+Rem The number of the line that holds address a: 0 for the immediate line.
+Def LineOfAddr(m As Bytes, a As Number) As Number
+    If a >= lineBuffer And a < lineBuffer + 256 Then
+        0
+    Else
+        LineHolding(m, PageOf(m), a)
+
+Def LineHolding(m As Bytes, line As Number, a As Number) As Number
+    If IsEndLine(m, line) Or LineLengthAt(m, line) < 4 Then
+        0
+    Else
+        If a < NextLine(m, line) Then
+            LineNumberAt(m, line)
+        Else
+            LineHolding(m, NextLine(m, line), a)
+
+Rem ---- PROC and FN definitions -----------------------------------------
+
+Rem The address just after the name in DEF PROCname or DEF FNname, found
+Rem by scanning the program's lines, or 0.
+Def FindDef(m As Bytes, isFn As Boolean, name As Bytes) As Number
+    DefIn(m, LineAddresses(m), Ifte(isFn, tkFn, tkProc), name)
+
+Def DefIn(m As Bytes, lines As List Of Number, kind As Number, name As Bytes) As Number
+    If IsEmpty(lines) Then
+        0
+    Else
+        Let a = First(lines)
+        Let p = SkipSpacesAt(m, a + 4)
+        If MemAt(m, p) = tkDef And MemAt(m, SkipSpacesAt(m, p + 1)) = kind And NameMatchesAt(m, SkipSpacesAt(m, p + 1) + 1, name) Then
+            SkipSpacesAt(m, p + 1) + 1 + BytesLen(name)
+        Else
+            DefIn(m, Rest(lines), kind, name)
+
+Def NameMatchesAt(m As Bytes, a As Number, name As Bytes) As Boolean
+    NameMatchFrom(m, a, name, 1) And Not IsNameByte(MemAt(m, a + BytesLen(name)))
+
+Def NameMatchFrom(m As Bytes, a As Number, name As Bytes, k As Number) As Boolean
+    If k > BytesLen(name) Then
+        True
+    Else
+        If MemAt(m, a + k - 1) = ByteAt(name, k) Then
+            NameMatchFrom(m, a, name, k + 1)
+        Else
+            False
+
+Rem The name after PROC or FN at p: letters, digits and underscores.
+Def ProcNameAt(m As Bytes, p As Number) As Bytes
+    MemPart(m, p, NameEnd(m, p) - p)
+
+Def SkipSpacesAt(m As Bytes, p As Number) As Number
+    If MemAt(m, p) = 32 Then
+        SkipSpacesAt(m, p + 1)
+    Else
+        p

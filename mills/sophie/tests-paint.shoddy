@@ -1,0 +1,46 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-paint.shoddy - the checks on sophie-paint.shoddy, included by
+Rem test.shoddy after its harness. One Def, TestPaint, counting failures
+Rem as the other TestS1_x words do.
+Rem ==================================================================
+
+Rem The 16 by 20 cell at column x, row y of an image, as its 320 index
+Rem bytes, row by row.
+Def CellBytes(img As Image, x As Number, y As Number) As Bytes
+    ImageBytes(ImagePart(img, x * 16, y * 20, 16, 20), "index")
+
+Rem One pixel row of a cell, 16 bytes.
+Def CellRow(cell As Bytes, r As Number) As Bytes
+    BytesPart(cell, r * 16 + 1, 16)
+
+Def BytesSum(b As Bytes) As Number
+    Fold(BytesArray(b), 0, +)
+
+Rem How many of the image's 320,000 indices are lit.
+Def LitCount(img As Image) As Number
+    BytesSum(ImageBytes(img, "index"))
+
+Def TestPaint() As Number
+    Let st = BootSophie()
+    Let img = Mode7Image(Mem(st), TextX(st), TextY(st), False)
+    Let bCell = CellBytes(img, 0, 0)
+    Let spaceCell = CellBytes(img, 20, 0)
+    Let cleared = DSt(Typed(st, "CLS"))
+    Let offImg = Mode7Image(Mem(cleared), TextX(cleared), TextY(cleared), False)
+    Let onImg = Mode7Image(Mem(cleared), TextX(cleared), TextY(cleared), True)
+    Let promptCell = CellBytes(offImg, 0, 0)
+    Let cursorOff = CellBytes(offImg, TextX(cleared), TextY(cleared))
+    Let cursorOn = CellBytes(onImg, TextX(cleared), TextY(cleared))
+    (Check("sophie-paint the image is 640 by 500", Str(ImageWidth(img)) & "x" & Str(ImageHeight(img)), "640x500") +
+    Check("sophie-paint the image is indexed, one byte a pixel", Str(BytesLen(ImageBytes(img, "index"))), "320000") +
+    Check("S1.1 paint the B of BBC has lit pixels", Ifte(BytesSum(bCell) > 0, "lit", "dark"), "lit") +
+    Check("S1.1 paint the blank row above the glyph is dark", Str(BytesSum(CellRow(bCell, 0)) + BytesSum(CellRow(bCell, 1))), "0") +
+    Check("S1.1 paint a space cell is dark", Str(BytesSum(spaceCell)), "0") +
+    Check("S1.1 paint after CLS only the prompt is lit", Str(LitCount(offImg) - BytesSum(promptCell)), "0") +
+    Check("S1.1 paint the prompt cell after CLS is lit", Ifte(BytesSum(promptCell) > 0, "lit", "dark"), "lit") +
+    Check("S1.1 paint the cursor lights the bottom two cell rows", Str(BytesSum(CellRow(cursorOn, 16)) + BytesSum(CellRow(cursorOn, 17)) + BytesSum(CellRow(cursorOn, 18)) + BytesSum(CellRow(cursorOn, 19))), "64") +
+    Check("S1.1 paint the cursor off leaves them dark", Str(BytesSum(CellRow(cursorOff, 16)) + BytesSum(CellRow(cursorOff, 17)) + BytesSum(CellRow(cursorOff, 18)) + BytesSum(CellRow(cursorOff, 19))), "0") +
+    Check("S1.1 paint the cursor leaves the rows above alone", Str(BytesSum(CellRow(cursorOn, 0)) + BytesSum(CellRow(cursorOn, 1))), "0"))

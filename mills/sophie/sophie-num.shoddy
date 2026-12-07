@@ -52,6 +52,18 @@ Def Mant32(a As Number) As Norm
     Else
         Norm(m, Expo(n))
 
+Rem x cut, not rounded, to a 32-bit mantissa: what the ROM's scaling by
+Rem ten leaves when it prints, which is why 123456789.5 prints as
+Rem 123456789 in the capture of 1 December 2026.
+Def Trunc32(x As Number) As Number
+    If x = 0 Then
+        0
+    Else
+        Let n = Mant32(Abs(x))
+        Let full = Abs(x) / 2 ^ Expo(n) * 4294967296
+        Let m = Ifte(Mant(n) > full, Mant(n) - 1, Mant(n))
+        Sgn(x) * m / 4294967296 * 2 ^ Expo(n)
+
 Rem x rounded to a 32-bit mantissa, as every real result of the mill is.
 Def Round32(x As Number) As Number
     If x = 0 Then
@@ -132,16 +144,29 @@ Type Decimal
     Digits As String
     Scale As Number
 
+Rem The number is brought to one digit before the point as the ROM would
+Rem hold it, cut to 32 bits when it was divided down and rounded when
+Rem multiplied up, then rounded at the nth digit. The captures of
+Rem 1 December 2026 show both: 123456789.5 prints as 123456789, and the
+Rem RND(1) value 0.5283127405 as 0.528312741.
 Def DecimalOf(a As Number, n As Number) As Decimal
-    Let e0 = Floor(Log10(a)) + 1
-    Let m0 = Round(a / 10 ^ (e0 - n))
+    Let e0 = ScaleOf(a, Floor(Log10(a)) + 1)
+    Let scaled = Ifte(e0 > 1, Trunc32(a / 10 ^ (e0 - 1)), Round32(a * 10 ^ (1 - e0)))
+    Let m0 = Floor(scaled * 10 ^ (n - 1) + 0.5)
     If m0 >= 10 ^ n Then
-        Decimal(DigitsText(Round(m0 / 10), n), e0 + 1)
+        Decimal(DigitsText(Floor(m0 / 10), n), e0 + 1)
     Else
-        If m0 < 10 ^ (n - 1) Then
-            Decimal(DigitsText(Round(a / 10 ^ (e0 - 1 - n)), n), e0 - 1)
+        Decimal(DigitsText(m0, n), e0)
+
+Rem The e with a / 10^(e-1) in [1, 10), from a first guess.
+Def ScaleOf(a As Number, e As Number) As Number
+    If a / 10 ^ (e - 1) >= 10 Then
+        ScaleOf(a, e + 1)
+    Else
+        If a / 10 ^ (e - 1) < 1 Then
+            ScaleOf(a, e - 1)
         Else
-            Decimal(DigitsText(m0, n), e0)
+            e
 
 Rem m as exactly n digits, zeros in front.
 Def DigitsText(m As Number, n As Number) As String
@@ -164,7 +189,7 @@ Def Stripped(d As String) As String
 Rem A point and the fraction digits, or nothing when they are all zero.
 Def Fraction(d As String) As String
     Let s = Stripped(d)
-    If s = "0" Then
+    If s = "0" Or s = "" Then
         ""
     Else
         "." & s
@@ -184,10 +209,14 @@ Def GeneralText(a As Number, n As Number) As String
         Else
             Left(ds, e) & Fraction(Right(ds, n - e))
 
-Rem Exponent format: always d.ddddE+-n with n significant digits.
+Rem Exponent format: always d.ddddE+-n with n significant digits, the
+Rem exponent padded on the right to three characters so that columns
+Rem line up, as the capture of 1 December 2026 shows: 1.23E3 followed by
+Rem two spaces, 1.00E10 by one.
 Def ExponentText(a As Number, n As Number) As String
     Let d = DecimalOf(a, n)
-    Left(Digits(d), 1) & Fraction(Right(Digits(d), n - 1)) & "E" & Str(Scale(d) - 1)
+    Let ex = Str(Scale(d) - 1)
+    Left(Digits(d), 1) & Fraction(Right(Digits(d), n - 1)) & "E" & ex & Spaces(3 - Len(ex))
 
 Rem Fixed format: n digits after the point.
 Def FixedText(a As Number, n As Number) As String
@@ -207,12 +236,13 @@ Def RealText(x As Number, format As Number, n As Number) As String
         Let body = Ifte(format = 1, ExponentText(a, n), Ifte(format = 2, FixedText(a, n), GeneralText(a, n)))
         Ifte(x < 0, "-" & body, body)
 
-Rem A value as PRINT shows it before padding: an integer is all its
-Rem digits, a real follows @%.
+Rem A value as PRINT shows it before padding: both kinds follow @%, so
+Rem an integer with more digits than @% allows goes to exponent form,
+Rem as 1234567890 does in the capture of 1 December 2026.
 Def PrintText(v As BV, at As Number) As String
     Select Case v
         Case BInt(i)
-            Str(i)
+            RealText(i, FieldFormat(at), Max(1, Min(10, FieldDigits(at))))
         Case BReal(r)
             RealText(r, FieldFormat(at), Max(1, Min(10, FieldDigits(at))))
         Case Else
@@ -226,7 +256,7 @@ Def StrText(v As BV, at As Number) As String
     Else
         Select Case v
             Case BInt(i)
-                Str(i)
+                RealText(i, 0, 10)
             Case BReal(r)
                 RealText(r, 0, 10)
             Case Else

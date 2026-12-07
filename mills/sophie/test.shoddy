@@ -21,6 +21,7 @@ Rem ==================================================================
 
 Include "sophie-core.shoddy"
 Include "sophie-paint.shoddy"
+Include "sophie-panel.shoddy"
 Include "sophie-dump.shoddy"
 
 Rem ---- the harness -----------------------------------------------------
@@ -37,14 +38,19 @@ Type Drove
     DOut As List Of Number
 
 Def Drive(st As Sophie, typed As List Of Number, held As List Of Number, clock As Number, acc As List Of Number, steps As Number) As Drove
-    Let r = SophieStep(st, StepIn(typed, held, clock))
+    DriveWith(st, StepKeys(typed, held, clock), acc, steps)
+
+Rem The same with every input given: the sticks, the fire buttons and a
+Rem break request go in on the first step only.
+Def DriveWith(st As Sophie, inp As StepIn, acc As List Of Number, steps As Number) As Drove
+    Let r = SophieStep(st, inp)
     Let out = Concat(acc, OutVdu(r))
     Select Case OutNeed(r)
         Case NeedNone
             If steps > 300 Then
                 Error("THE PROGRAM DID NOT STOP")
             Else
-                Drive(OutSt(r), { }, held, clock, out, steps + 1)
+                DriveWith(OutSt(r), With(inp, InTyped = { }, InBreak = 0), out, steps + 1)
         Case Else
             Drove(OutSt(r), out)
 
@@ -61,7 +67,8 @@ Def Entered(st As Sophie, lines As List Of String) As Sophie
     Fold(lines, st, Fn(s, l) => DSt(Typed(s, l)))
 
 Rem VDU bytes as lines of text, split at the line feed a new line starts
-Rem with. Control bytes other than that are dropped.
+Rem with. Control bytes other than that are dropped, with the parameter
+Rem bytes that follow them, so a PLOT's coordinates are not read as text.
 Def LinesOf(out As List Of Number) As List Of String
     Reverse(SplitLines(out, "", { }))
 
@@ -74,7 +81,7 @@ Def SplitLines(out As List Of Number, cur As String, acc As List Of String) As L
             SplitLines(Rest(out), "", Prepend(cur, acc))
         Else
             If c < 32 Or c = 127 Then
-                SplitLines(Rest(out), cur, acc)
+                SplitLines(AfterN(Rest(out), VduParams(c)), cur, acc)
             Else
                 SplitLines(Rest(out), cur & Chr(c), acc)
 
@@ -137,8 +144,10 @@ Def TestS1_1() As Number
     Let banner = LinesOf(VduOut(st))
     Let st2 = DSt(Typed(st, "10 PRINT 8"))
     Let st3 = DSt(Typed(st2, "10"))
-    (Check("S1.1 banner", Join(banner, "/"), "BBC Computer 32K//BASIC//>") +
-    Check("S1.1 banner on the screen", Join(Taken(Screen(st), 5), "/"), "BBC Computer 32K//BASIC//>") +
+    Rem The banner starts with a blank row, as files/startup-poweron.txt
+    Rem in the planning folder shows.
+    (Check("S1.1 banner", Join(banner, "/"), "/BBC Computer 32K//BASIC//>") +
+    Check("S1.1 banner on the screen", Join(Taken(Screen(st), 6), "/"), "/BBC Computer 32K//BASIC//>") +
     Check("S1.1 mode 7", Str(Mode(st)), "7") +
     Check("S1.1 REPORT names 1982", SaidAll(st, "REPORT"), "/(C)1982 Acorn") +
     Check("S1.1 PAGE HIMEM TOP", Said(st, "PRINT PAGE,~HIMEM,TOP-PAGE"), "      3584      7C00         2") +
@@ -155,14 +164,16 @@ Def TestS1_2() As Number
     Let m = Mem(st)
     Let st2 = DSt(Typed(BootSophie(), "10 GOTO 1000"))
     Let st3 = Program({ "10 X=OPENIN(\"F\")", "20 Y=OPENUP(\"F\")", "30 OSCLI \"CAT\"" })
-    (Check("S1.2 the nine bytes from PAGE", HexRow(m, PageOf(m), 9), "0D 00 0A 07 F1 20 41 0D FF") +
+    Rem The typed space after the line number is stored in the line, as
+    Rem the 1 December 2026 capture showed: 10 PRINT A is 20 F1 20 41.
+    (Check("S1.2 the ten bytes from PAGE", HexRow(m, PageOf(m), 10), "0D 00 0A 08 20 F1 20 41 0D FF") +
     Check("S1.2 an empty program", HexRow(Mem(BootSophie()), defaultPage, 2), "0D FF") +
-    Check("S1.2 GOTO and the coded line number", HexRow(Mem(st2), defaultPage + 4, 5), "E5 20 8D 64 68") +
-    Check("S1.2 P. lists as PRINT and the space after the number is not stored", Said(Program({ "10 P.\"HI\"" }), "LIST"), "   10PRINT\"HI\"") +
-    Check("S1.2 REM and strings are not tokenised", SaidAll(Program({ "10 REM PRINT", "20 A$=\"PRINT\"" }), "LIST"), "   10REM PRINT/   20A$=\"PRINT\"") +
-    Check("S1.2 OPENIN is &8E", HexRow(Mem(st3), defaultPage + 6, 1), "8E") +
-    Check("S1.2 OPENUP is &AD", HexRow(Mem(st3), NextLine(Mem(st3), defaultPage) + 6, 1), "AD") +
-    Check("S1.2 OSCLI is &FF", HexRow(Mem(st3), NextLine(Mem(st3), NextLine(Mem(st3), defaultPage)) + 4, 1), "FF") +
+    Check("S1.2 GOTO and the coded line number", HexRow(Mem(st2), defaultPage + 5, 5), "E5 20 8D 64 68") +
+    Check("S1.2 P. lists as PRINT and the typed space is kept", Said(Program({ "10 P.\"HI\"" }), "LIST"), "   10 PRINT\"HI\"") +
+    Check("S1.2 REM and strings are not tokenised", SaidAll(Program({ "10 REM PRINT", "20 A$=\"PRINT\"" }), "LIST"), "   10 REM PRINT/   20 A$=\"PRINT\"") +
+    Check("S1.2 OPENIN is &8E", HexRow(Mem(st3), defaultPage + 7, 1), "8E") +
+    Check("S1.2 OPENUP is &AD", HexRow(Mem(st3), NextLine(Mem(st3), defaultPage) + 7, 1), "AD") +
+    Check("S1.2 OSCLI is &FF", HexRow(Mem(st3), NextLine(Mem(st3), NextLine(Mem(st3), defaultPage)) + 5, 1), "FF") +
     Check("S1.2 LINE space", SaidAll(DSt(Typed(BootSophie(), "HIMEM=&E80")), "10 PRINT 1"), "/LINE space") +
     Check("S1.2 LINE space leaves the program as it was", SaidAll(Entered(BootSophie(), { "HIMEM=&E80", "10 PRINT 1" }), "LIST"), ""))
 
@@ -221,7 +232,8 @@ Def TestS1_6() As Number
     Check("S1.6 Bad DIM", Said(st, "DIM A(2):DIM A(2)"), "Bad DIM") +
     Check("S1.6 Array", Said(st, "PRINT B(1)"), "Array") +
     Check("S1.6 string array", Said(st, "DIM N$(2):N$(1)=\"X\":PRINT N$(1)"), "X") +
-    Check("S1.6 DIM space", Said(st, "DIM Z(100000)"), "DIM space") +
+    Check("S1.6 DIM space", Said(st, "DIM Z(10000)"), "DIM space") +
+    Check("S1.6 Bad DIM past sixteen bits", Said(st, "DIM Z(100000)"), "Bad DIM") +
     Check("S1.6 CLEAR", SaidAll(st, "A%=1:X=2:CLEAR:PRINT A%:PRINT X"), "         1//No such variable"))
 
 Rem ---- S1.7 PRINT ------------------------------------------------------
@@ -247,6 +259,9 @@ Def TestS1_7() As Number
 Include "tests-stories.shoddy"
 Include "tests-paint.shoddy"
 Include "tests-dump.shoddy"
+Include "tests-captures.shoddy"
+Include "tests-screen.shoddy"
+Include "tests-panel.shoddy"
 
 Rem ---- the golden dump and the speed lines -----------------------------
 
@@ -285,7 +300,7 @@ Def Main()
     Print("sophie: the headless suite")
     Let fails = (TestS1_1() + TestS1_2() + TestS1_3() + TestS1_4() + TestS1_4b() + TestS1_5() + TestS1_6() + TestS1_7() +
                  TestS1_8() + TestS1_9() + TestS1_10() + TestS1_11() + TestS1_12() + TestS1_13() + TestS1_14() + TestS1_15() +
-                 TestDump() + TestPaint() + TestGolden() + TestSpeed())
+                 TestDump() + TestPaint() + TestCaptures() + TestScreen() + TestPanel() + TestGolden() + TestSpeed())
     If fails > 0 Then
         Error(Str(fails) & " CHECKS FAILED")
     Else

@@ -1,0 +1,102 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-panel.shoddy - the checks on the sidebar, S2.7, and the parts
+Rem of S2.6 that need no window. Included by test.shoddy after its
+Rem harness. One Def, TestPanel, counting failures as the other words do.
+Rem ==================================================================
+
+Rem The centre of a box.
+Def Middle(box As List Of Number) As List Of Number
+    { Nth(box, 1) + Floor(Nth(box, 3) / 2), Nth(box, 2) + Floor(Nth(box, 4) / 2) }
+
+Def ControlAt(p As List Of Number) As String
+    Control(First(p), Nth(p, 2))
+
+Rem n ticks of the joystick keys with the same keys held.
+Def KeyTicks(pn As Panel, held As List Of Number, n As Number) As Panel
+    If n = 0 Then
+        pn
+    Else
+        KeyTicks(JoyTick(pn, held), held, n - 1)
+
+Def ChanText(pn As Panel) As String
+    Join(Map(PnChan(pn), Str), " ")
+
+Rem The text of every ShText shape, joined.
+Def Labels(shapes As List Of Shape) As String
+    Join(Map(Filter(shapes, IsText), TextOf), "|")
+
+Def IsText(s As Shape) As Boolean
+    Select Case s
+        Case ShText(x, y, scale, r, g, b, text)
+            True
+        Case Else
+            False
+
+Def TextOf(s As Shape) As String
+    Select Case s
+        Case ShText(x, y, scale, r, g, b, text)
+            text
+        Case Else
+            ""
+
+Def TestPanel() As Number
+    Let pn = FreshPanel()
+    Let keysOn = ToggledJoyKeys(pn)
+    Let padLeft = MouseDown(pn, 660, 123, 0)
+    Let padRight = MouseMove(padLeft, 779, 64)
+    Let dragged = MouseMove(padLeft, 720, 180)
+    Let released = MouseUp(dragged)
+    Let slideTop = MouseDown(pn, 680, 250, 0)
+    Let slideBottom = MouseMove(slideTop, 680, 409)
+    Let slideMid = MouseMove(slideTop, 680, 300)
+    Let heldSlider = MouseUp(MouseDown(MouseDown(pn, 720, 440, 0), 680, 260, 0))
+    Let sprungSlider = MouseUp(MouseDown(pn, 680, 260, 0))
+    Let firing = MouseDown(MouseDown(pn, 680, 210, 0), 750, 210, 0)
+    Let shiftGlide = KeyTicks(keysOn, { 83, 301 }, 50)
+    Let halfGlide = KeyTicks(keysOn, { 83, 301 }, 25)
+    Let letGo = JoyTick(shiftGlide, { })
+    (Check("S2.7 every control is found", Join(Map({ breakBox, padBox, fire1Box, fire2Box, slide3Box, slide4Box, switchBox, dumpBox }, Fn(b) => ControlAt(Middle(b))), "/"), "break/pad/fire1/fire2/slide3/slide4/switch/dump") +
+    Check("S2.7 the gaps between them are none", Join(Map({ { 641, 8 }, { 720, 56 }, { 720, 190 }, { 720, 240 }, { 720, 300 }, { 720, 420 }, { 720, 460 }, { 720, 505 }, { 639, 100 } }, ControlAt), "/"), "none/none/none/none/none/none/none/none/none") +
+    Check("S2.7 the sidebar is drawn with the right labels", Labels(PanelShapes(pn)), "BREAK|FIRE|FIRE|3|4|SPRUNG|KEYS F11|DUMP F12|") +
+    Check("S2.7 a click on BREAK asks for a break", Str(PnBreak(MouseDown(pn, 720, 30, 0))) & " " & Str(PnBreak(MouseDown(pn, 720, 30, 2))) & " " & Ifte(PnDump(MouseDown(pn, 720, 30, 1)), "dump first", "no dump"), "1 2 dump first") +
+    Check("S2.7 the break request is handed over once", Str(PnBreak(BreakTaken(MouseDown(pn, 720, 30, 0)))), "0") +
+    Check("S2.7 the pad's left and top edges read 65520", ChanText(MouseMove(padLeft, 660, 64)), "65520 65520 32768 32768") +
+    Check("S2.7 the pad's right and bottom edges read 0", ChanText(MouseMove(padLeft, 779, 183)), "0 0 32768 32768") +
+    Check("S2.7 the knob follows a drag", Ifte(Nth(PnChan(dragged), 1) < 32768 And Nth(PnChan(dragged), 2) < 2000, "followed", ChanText(dragged)), "followed") +
+    Check("S2.7 the knob springs back to the centre", ChanText(released) & " " & PnDrag(released), "32768 32768 32768 32768 ") +
+    Check("S2.7 a slider reads 65520 at the top and 0 at the bottom", Str(Nth(PnChan(slideTop), 3)) & " " & Str(Nth(PnChan(slideBottom), 3)), "65520 0") +
+    Check("S2.7 a slider moves in steps of 16", Str(Nth(PnChan(slideMid), 3) Mod 16) & " " & Ifte(Nth(PnChan(slideMid), 3) > 40000 And Nth(PnChan(slideMid), 3) < 50000, "about two thirds", Str(Nth(PnChan(slideMid), 3))), "0 about two thirds") +
+    Check("S2.7 a held slider stays where it is left", Ifte(PnSprung(heldSlider), "sprung", "held") & " " & Str(Nth(PnChan(heldSlider), 3)), "held " & Str(Nth(PnChan(MouseDown(pn, 680, 260, 0)), 3))) +
+    Check("S2.7 a sprung slider returns to 32768", Str(Nth(PnChan(sprungSlider), 3)), "32768") +
+    Check("S2.7 the fire buttons read while held", Str(PnFire(firing)) & " " & Str(PnFire(MouseUp(firing))), "3 0") +
+    Check("S2.7 a click on Dump asks for a dump", Ifte(PnDump(MouseDown(pn, 720, 488, 0)), "asked", "no") & " " & Ifte(PnDump(DumpTaken(MouseDown(pn, 720, 488, 0))), "asked", "taken"), "asked taken") +
+    Check("S2.7 dump files are numbered", DumpName(1) & " " & DumpName(42) & " " & DumpName(999), "sophie-dump-001.txt sophie-dump-042.txt sophie-dump-999.txt") +
+    Check("S2.7 joystick keys start off and F11 turns them on", Ifte(PnJoyKeys(pn), "on", "off") & " " & Ifte(PnJoyKeys(keysOn), "on", "off") & " " & Ifte(PnJoyKeys(ToggledJoyKeys(keysOn)), "on", "off"), "off on off") +
+    Check("S2.7 S and F move channel 1", Str(Nth(PnChan(JoyTick(keysOn, { 83 })), 1)) & " " & Str(Nth(PnChan(JoyTick(keysOn, { 70 })), 1)), "65520 0") +
+    Check("S2.7 E and D move channel 2", Str(Nth(PnChan(JoyTick(keysOn, { 69 })), 2)) & " " & Str(Nth(PnChan(JoyTick(keysOn, { 68 })), 2)), "65520 0") +
+    Check("S2.7 J L I K move channels 3 and 4", ChanText(JoyTick(keysOn, { 74, 75 })) & " " & ChanText(JoyTick(keysOn, { 76, 73 })), "32768 32768 65520 0 32768 32768 0 65520") +
+    Check("S2.7 G and H are the fire buttons", Str(PnFire(JoyTick(keysOn, { 71 }))) & " " & Str(PnFire(JoyTick(keysOn, { 72 }))) & " " & Str(PnFire(JoyTick(keysOn, { 71, 72 }))), "1 2 3") +
+    Check("S2.7 a released key reads 32768", Str(Nth(PnChan(JoyTick(JoyTick(keysOn, { 83 }), { })), 1)), "32768") +
+    Check("S2.7 opposite keys read 32768", Str(Nth(PnChan(JoyTick(keysOn, { 83, 70 })), 1)), "32768") +
+    Check("S2.7 Shift glides to the limit across a second", Str(Nth(PnChan(shiftGlide), 1)) & " " & Ifte(Nth(PnChan(halfGlide), 1) > 40000 And Nth(PnChan(halfGlide), 1) < 60000, "halfway", Str(Nth(PnChan(halfGlide), 1))), "65520 halfway") +
+    Check("S2.7 a Shift-moved channel holds on release", Str(Nth(PnChan(letGo), 1)), "65520") +
+    Check("S2.7 the keys are off when the joystick keys are off", ChanText(JoyTick(pn, { 83 })), "32768 32768 32768 32768") +
+    Check("S2.7 the ten keys do not reach the machine while on", Join(Map(TypedFiltered(keysOn, { 101, 115, 100, 102, 103, 105, 106, 107, 108, 104, 97, 65 }), Str), " ") & " / " & Join(Map(HeldFiltered(keysOn, { 83, 70, 65, 301 }), Str), " "), "97 65 / 65 301") +
+    Check("S2.7 the ten keys type as usual while off", Str(Length(TypedFiltered(pn, { 101, 115, 100 }))) & " " & Str(Length(HeldFiltered(pn, { 83, 70 }))), "3 2") +
+    Check("S2.7 the knob shows the value the keys set", Ifte(Contains(Map(PanelShapes(JoyTick(keysOn, { 83 })), IsKnobAtLeft), True), "left", "elsewhere"), "left") +
+    Check("S2.6 F11 and F12 are the shell's keys", Str(KeyFor("F11")) & " " & Str(KeyFor("F12")), "291 292"))
+
+Rem Whether a shape is the knob drawn at the pad's left edge.
+Def IsKnobAtLeft(s As Shape) As Boolean
+    Select Case s
+        Case ShDisc(x, y, rad, r, g, b)
+            rad = 8 And x = Nth(padBox, 1) + 8
+        Case Else
+            False
+
+Rem The scribbler's code for a function key, as sophie.shoddy reads it.
+Def KeyFor(name As String) As Number
+    Ifte(name = "F11", 291, Ifte(name = "F12", 292, 0))

@@ -9,7 +9,7 @@ Def FeedLines(st As Sophie, lines As List Of String) As Sophie
     Fold(lines, st, Fn(s, l) => FeedKeys(s, Append(ToList(Codes(l)), 13), 100))
 
 Def FeedKeys(st As Sophie, keys As List Of Number, steps As Number) As Sophie
-    Let r = SophieStep(st, StepIn(keys, { }, 0))
+    Let r = SophieStep(st, StepKeys(keys, { }, 0))
     Select Case OutNeed(r)
         Case NeedNone
             Ifte(steps = 0, OutSt(r), FeedKeys(OutSt(r), { }, steps - 1))
@@ -34,7 +34,7 @@ Rem here". The hex rows cover only the ranges named, so the text stays
 Rem under 256 KB.
 Rem ==================================================================
 
-Let dumpVersion = "sophie 0.1, slice 1"
+Let dumpVersion = "sophie 0.2, slice 2"
 Let dumpMaxBlocks = 4096
 
 Rem ---- small pieces ----------------------------------------------------
@@ -263,8 +263,16 @@ Rem ---- THE MACHINE -------------------------------------------------------
 
 Def DumpMachine(st As Sophie) As String
     Let m = Mem(st)
+    Let sc = Scr(st)
+    Let an = Ana(st)
     (DumpLine("THE MACHINE") &
-     DumpLine("mode: " & Str(Mode(st)) & ", cursor " & Str(TextX(st)) & "," & Str(TextY(st))) &
+     DumpLine("mode: " & Str(Mode(st)) & ", cursor " & Str(TextX(st)) & "," & Str(TextY(st)) & Ifte(ScCursor(sc), " shown", " hidden") & ", screen start " & DumpAddr(ModeBase(Mode(st)) + ScStart(sc))) &
+     DumpLine("text window: " & DumpNumbers(ScWin(sc)) & " (left bottom right top)") &
+     DumpLine("graphics window: " & DumpNumbers(ScGWin(sc)) & ", origin " & DumpNumbers(ScOrg(sc)) & ", last point " & DumpNumbers(Taken(ScPts(sc), 2))) &
+     DumpLine("colours: text " & Str(ScFg(sc)) & " on " & Str(ScBg(sc)) & ", graphics " & Str(ScGFg(sc)) & " on " & Str(ScGBg(sc)) & ", actions " & Str(ScGAct(sc)) & " and " & Str(ScGBAct(sc)) & Ifte(ScVdu5(sc), ", VDU 5", "") & Ifte(ScPaged(sc), ", paged", "")) &
+     DumpLine("palette: " & DumpNumbers(ScPal(sc))) &
+     DumpLine("keyboard buffer: " & DumpNumbers(Keys(st))) &
+     DumpLine("analogue: " & DumpNumbers(AnConv(an)) & ", last channel " & Str(AnLast(an)) & ", fire " & Str(AnFire(an))) &
      DumpLine("memory &0000 to &008F:") & DumpRows(m, 0, 144) &
      DumpLine("memory &0400 to &07FF:") & DumpRows(m, 1024, 2048) &
      DumpLine("memory from PAGE to the heap top:") & DumpRows(m, PageOf(m), Mem16(m, zpVarTop)) &

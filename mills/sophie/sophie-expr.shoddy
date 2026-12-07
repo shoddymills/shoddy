@@ -638,9 +638,9 @@ Def Function(st As Sophie, t As Number, a As Number) As Ev
         Case 156
             EvOk(st, BInt(MemAt(Mem(st), zpCount)), a)
         Case 177
-            EvOk(st, BInt(TextX(st)), a)
+            EvOk(st, BInt(TextX(st) - WinLeft(st)), a)
         Case 188
-            EvOk(st, BInt(TextY(st)), a)
+            EvOk(st, BInt(TextY(st) - WinTop(st)), a)
         Case 158
             EvOk(st, BInt(Mem16(Mem(st), zpErl)), a)
         Case 159
@@ -654,7 +654,7 @@ Def Function(st As Sophie, t As Number, a As Number) As Ev
         Case 191
             InkeyFn(st, a, True)
         Case 150
-            MapEv(ExprUnary(st, a), Fn(v) => Ok(BInt(0)))
+            AdvalFn(st, a)
         Case 176
             PointFn(st, a)
         Case 186
@@ -666,20 +666,26 @@ Def Function(st As Sophie, t As Number, a As Number) As Ev
         Case Else
             EvErr(st, 16)
 
-Rem A function of one number, taking the unary term after it.
+Rem A function of one number, taking the unary term after it. With
+Rem nothing after it, PRINT INT says No such variable, as the capture of
+Rem 1 December 2026 shows.
 Def NumFunction(st As Sophie, t As Number, a As Number) As Ev
-    Select Case ExprUnary(st, a)
-        Case EvOk(st1, v, at)
-            If IsStr(v) Then
-                EvErr(st1, 6)
-            Else
-                Select Case NumFn(t, v)
-                    Case Ok(w)
-                        EvOk(st1, w, at)
-                    Case Err(why, code)
-                        EvErr(st1, code)
-        Case Else
-            ExprUnary(st, a)
+    Let c = MemAt(Mem(st), Sk(Mem(st), a))
+    If c = 13 Or c = 58 Or c = tkElse Then
+        EvErr(st, 26)
+    Else
+        Select Case ExprUnary(st, a)
+            Case EvOk(st1, v, at)
+                If IsStr(v) Then
+                    EvErr(st1, 6)
+                Else
+                    Select Case NumFn(t, v)
+                        Case Ok(w)
+                            EvOk(st1, w, at)
+                        Case Err(why, code)
+                            EvErr(st1, code)
+            Case Else
+                ExprUnary(st, a)
 
 Def NumFn(t As Number, v As BV) As Result
     Let x = NumOf(v)
@@ -932,10 +938,13 @@ Def EvalFn(st As Sophie, a As Number) As Ev
             ExprUnary(st, a)
 
 Rem ---- RND -------------------------------------------------------------
-Rem A 33-bit shift register in the five seed bytes at &0D, as the ROM
-Rem keeps it. RND(-n) seeds it, RND and RND(1) step it, RND(0) repeats the
-Rem last RND(1), and RND(n) above 1 scales. The taps are those of the
-Rem ROM as far as they are known; the capture of S0.7 settles them.
+Rem A 33-bit shift register in the five seed bytes at &0D, as the ROM at
+Rem &AF87 keeps it: thirty-two times, the new bit is bit 19 of the word
+Rem exclusive-ored with the bit above it, shifted in at the bottom.
+Rem RND(-n) stores n's 32-bit form and &40 above it, RND is the word as
+Rem a signed integer, RND(1) is the word with its bytes reversed over
+Rem 2^32, RND(0) repeats the last RND(1), and RND(n) above 1 scales. The
+Rem capture rnd.txt of 1 December 2026 holds the sequence.
 
 Def RndFn(st As Sophie, a As Number) As Ev
     If TokAt(st, a) = 40 Then
@@ -954,13 +963,13 @@ Def RndFn(st As Sophie, a As Number) As Ev
 
 Def RndWith(st As Sophie, n As Number, at As Number) As Ev
     If n < 0 Then
-        EvOk(With(st, Mem = PutPart(Put32(Mem(st), zpSeed, -n), zpSeed + 4, BytesOf({ 64 }))), BInt(n), at)
+        EvOk(With(st, Mem = PutPart(Put32(Mem(st), zpSeed, n), zpSeed + 4, BytesOf({ 64 }))), BInt(n), at)
     Else
         If n = 0 Then
-            EvOk(st, BReal(Round32(SeedLow32(Mem(st)) / 4294967296)), at)
+            EvOk(st, BReal(Round32(SeedFrac(Mem(st)))), at)
         Else
             Let st1 = SeedStepped(st)
-            Let frac = SeedLow32(Mem(st1)) / 4294967296
+            Let frac = SeedFrac(Mem(st1))
             If n = 1 Then
                 EvOk(st1, BReal(Round32(frac)), at)
             Else
@@ -970,23 +979,29 @@ Rem The low 32 bits of the seed, unsigned.
 Def SeedLow32(m As Bytes) As Number
     Unsigned32(Mem32(m, zpSeed))
 
-Rem Thirty-two shifts of the 33-bit register: the new bit is the top bit
-Rem exclusive-ored with bit 20, shifted in at the bottom.
+Rem The seed word as RND(1) reads it: the ROM copies the four bytes into
+Rem a mantissa, whose bytes run the other way, so &0D is the most
+Rem significant.
+Def SeedFrac(m As Bytes) As Number
+    (MemAt(m, zpSeed) * 16777216 + MemAt(m, zpSeed + 1) * 65536 + MemAt(m, zpSeed + 2) * 256 + MemAt(m, zpSeed + 3)) / 4294967296
+
+Rem Thirty-two shifts of the register: the new bit is bit 19 of the word
+Rem exclusive-ored with bit 0 of the fifth byte, shifted in at the bottom,
+Rem and the fifth byte takes the bit shifted out at the top, as the ROM's
+Rem ROL chain through &0D to &11 does.
 Def SeedStepped(st As Sophie) As Sophie
     Let m = Mem(st)
-    Let low = SeedLow32(m)
-    Let high = MemAt(m, zpSeed + 4) Mod 2
-    Let stepped = ShiftSeed(low, high, 32)
-    With(st, Mem = PutPart(Put32(m, zpSeed, Wrap32(Fst(stepped))), zpSeed + 4, BytesOf({ Snd(stepped) * 64 })))
+    Let stepped = ShiftSeed(SeedLow32(m), MemAt(m, zpSeed + 4), 32)
+    With(st, Mem = PutPart(Put32(m, zpSeed, Wrap32(Fst(stepped))), zpSeed + 4, BytesOf({ Snd(stepped) })))
 
-Def ShiftSeed(low As Number, high As Number, n As Number) As Pair
+Def ShiftSeed(low As Number, fifth As Number, n As Number) As Pair
     If n = 0 Then
-        Pair(low, high)
+        Pair(low, fifth)
     Else
-        Let bit20 = Floor(low / 1048576) Mod 2
-        Let newBit = BitXor(high, bit20)
-        Let newHigh = Floor(low / 2147483648) Mod 2
-        ShiftSeed(Wrap(low * 2, 4294967296) + newBit, newHigh, n - 1)
+        Let bit19 = Floor(low / 524288) Mod 2
+        Let newBit = BitXor(fifth Mod 2, bit19)
+        Let outBit = Floor(low / 2147483648) Mod 2
+        ShiftSeed(Wrap(low * 2, 4294967296) + newBit, Wrap(fifth * 2, 256) + outBit, n - 1)
 
 Rem ---- keys ------------------------------------------------------------
 
@@ -1028,13 +1043,27 @@ Def KeyHeld(st As Sophie, n As Number) As Boolean
     Let host = HostKeyFor(n)
     host <> 0 And Contains(Held(st), host)
 
-Rem POINT(x, y): slice 2 draws; until then every point is off the screen.
+Rem ADVAL(n): the analogue port, the fire buttons or the keyboard buffer,
+Rem as sophie-core.shoddy reads them.
+Def AdvalFn(st As Sophie, a As Number) As Ev
+    Select Case ExprUnary(st, a)
+        Case EvOk(st1, v, at)
+            Select Case ToInt32(v)
+                Case Ok(n)
+                    EvOk(st1, BInt(AdvalOf(st1, n)), at)
+                Case Err(why, code)
+                    EvErr(st1, code)
+        Case Else
+            ExprUnary(st, a)
+
+Rem POINT(x, y): the logical colour of the pixel, or -1 off the screen or
+Rem outside the graphics window.
 Def PointFn(st As Sophie, a As Number) As Ev
     Select Case Eval(st, a)
         Case EvOk(st1, xv, at)
             Select Case CommaInt(st1, at)
                 Case EvOk(st2, yv, at2)
-                    Closed(st2, BInt(-1), at2)
+                    Closed(st2, BInt(PointAt(st2, Floor(NumOf(xv)), Floor(NumOf(yv)))), at2)
                 Case Else
                     CommaInt(st1, at)
         Case Else
@@ -1051,11 +1080,12 @@ Def FnCall(st As Sophie, a As Number) As Ev
     If defAt = 0 Then
         EvErr(st, 29)
     Else
-        Select Case CallWithArgs(st, a + BytesLen(name), defAt, frameFn)
+        Let st0 = With(st, Mem = DefCached(Mem(st), True, name, defAt))
+        Select Case CallWithArgs(st0, a + BytesLen(name), defAt, frameFn)
             Case EvOk(st1, v, at)
                 RunFnBody(AtLineOf(st1, NumOf(v)), NumOf(v), at)
             Case Else
-                CallWithArgs(st, a + BytesLen(name), defAt, frameFn)
+                CallWithArgs(st0, a + BytesLen(name), defAt, frameFn)
 
 Rem The statements of an FN from its body until = answers.
 Def RunFnBody(st As Sophie, pos As Number, after As Number) As Ev

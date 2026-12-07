@@ -1,0 +1,288 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-panel.shoddy - the sidebar: its state, hit-testing, the values
+Rem it feeds the machine, and the shapes to draw.
+Rem
+Rem Pure, and used by the shell alone; the headless test checks every
+Rem word here with no window. The sidebar is the 160 columns at the right
+Rem of the 800 by 512 window. From the top: the BREAK button, a square
+Rem joystick pad with a knob, two fire buttons, two sliders labelled 3
+Rem and 4 with a sprung-or-held switch under them, the joystick-keys
+Rem light, the Dump button and a status line.
+Rem
+Rem THE FOUR CHANNELS ARE THE TRUTH. The pad shows channels 1 and 2, the
+Rem sliders 3 and 4, and whatever moves a channel, the mouse or the
+Rem joystick keys, the drawing follows the value the program reads. High
+Rem values are left and up, as on the real joysticks: 65520 at the left
+Rem and top edges, 0 at the right and bottom, 32768 at rest.
+Rem
+Rem JOYSTICK KEYS, on and off with F11: S and F move channel 1, E and D
+Rem channel 2, J and L channel 3, I and K channel 4, G and H are the fire
+Rem buttons. A key alone sends its channel to the limit and a release
+Rem brings it back to 32768; two opposite keys read 32768; with Shift the
+Rem channel glides to the limit across one second and stays where it is
+Rem let go. While the keys are on, those ten letters do not reach the
+Rem machine.
+Rem ==================================================================
+
+Rem ---- the state -------------------------------------------------------
+
+Type Panel
+    PnChan As List Of Number
+    PnLatched As List Of Boolean
+    PnSprung As Boolean
+    PnFire As Number
+    PnStatus As String
+    PnJoyKeys As Boolean
+    PnDrag As String
+    PnBreak As Number
+    PnDump As Boolean
+
+Let chanRest = 32768
+Let chanTop = 65520
+
+Def FreshPanel() As Panel
+    Panel({ chanRest, chanRest, chanRest, chanRest }, { False, False, False, False }, True, 0, "", False, "", 0, False)
+
+Rem ---- the layout ------------------------------------------------------
+Rem Every box is x, y, w, h in window pixels.
+
+Let panelLeft = 640
+Let breakBox = { 660, 16, 120, 32 }
+Let padBox = { 660, 64, 120, 120 }
+Let fire1Box = { 660, 200, 50, 28 }
+Let fire2Box = { 730, 200, 50, 28 }
+Let slide3Box = { 672, 250, 24, 160 }
+Let slide4Box = { 744, 250, 24, 160 }
+Let switchBox = { 660, 432, 120, 20 }
+Let dumpBox = { 660, 476, 120, 24 }
+Let lightAt = { 668, 466 }
+Let statusAt = { 644, 503 }
+
+Def InBox(box As List Of Number, x As Number, y As Number) As Boolean
+    x >= Nth(box, 1) And x < Nth(box, 1) + Nth(box, 3) And y >= Nth(box, 2) And y < Nth(box, 2) + Nth(box, 4)
+
+Rem The control under a window position, or none.
+Def Control(x As Number, y As Number) As String
+    If InBox(breakBox, x, y) Then
+        "break"
+    Else
+        If InBox(padBox, x, y) Then
+            "pad"
+        Else
+            If InBox(fire1Box, x, y) Then
+                "fire1"
+            Else
+                If InBox(fire2Box, x, y) Then
+                    "fire2"
+                Else
+                    Control2(x, y)
+
+Def Control2(x As Number, y As Number) As String
+    If InBox(slide3Box, x, y) Then
+        "slide3"
+    Else
+        If InBox(slide4Box, x, y) Then
+            "slide4"
+        Else
+            If InBox(switchBox, x, y) Then
+                "switch"
+            Else
+                Ifte(InBox(dumpBox, x, y), "dump", "none")
+
+Rem ---- values from positions ------------------------------------------
+
+Def Clamp(v As Number, lo As Number, hi As Number) As Number
+    Max(lo, Min(hi, v))
+
+Rem A fraction from 0 (right or bottom) to 1 (left or top) as a channel
+Rem value, in steps of 16.
+Def ChannelOf(fraction As Number) As Number
+    Clamp(Round(fraction * 4095) * 16, 0, chanTop)
+
+Rem The channel a mouse position on the pad gives, across and down.
+Def PadChannelX(x As Number) As Number
+    ChannelOf(1 - (x - Nth(padBox, 1)) / (Nth(padBox, 3) - 1))
+
+Def PadChannelY(y As Number) As Number
+    ChannelOf(1 - (y - Nth(padBox, 2)) / (Nth(padBox, 4) - 1))
+
+Rem The channel a mouse position on a slider gives: 65520 at the top.
+Def SliderChannel(box As List Of Number, y As Number) As Number
+    ChannelOf(1 - (y - Nth(box, 2)) / (Nth(box, 4) - 1))
+
+Rem Where a channel's value puts the knob or the slider, as a fraction
+Rem from 0 at the left or top to 1 at the right or bottom.
+Def PlaceOf(v As Number) As Number
+    1 - v / chanTop
+
+Def WithChan(pn As Panel, ch As Number, v As Number) As Panel
+    With(pn, PnChan = Map(Range(1, 4), Fn(k) => Ifte(k = ch, v, Nth(PnChan(pn), k))))
+
+Def WithLatch(pn As Panel, ch As Number, on As Boolean) As Panel
+    With(pn, PnLatched = Map(Range(1, 4), Fn(k) => Ifte(k = ch, on, Nth(PnLatched(pn), k))))
+
+Rem ---- the mouse -------------------------------------------------------
+Rem Mods is the scribbler's bitfield: 1 Shift, 2 Ctrl.
+
+Def MouseDown(pn As Panel, x As Number, y As Number, mods As Number) As Panel
+    Let ctl = Control(x, y)
+    Select Case ctl
+        Case "break"
+            With(pn, PnBreak = Ifte(BitAnd(mods, 2) = 2, 2, 1), PnDump = PnDump(pn) Or BitAnd(mods, 1) = 1)
+        Case "pad"
+            With(WithChan(WithChan(pn, 1, PadChannelX(x)), 2, PadChannelY(y)), PnDrag = "pad")
+        Case "fire1"
+            With(pn, PnFire = BitOr(PnFire(pn), 1))
+        Case "fire2"
+            With(pn, PnFire = BitOr(PnFire(pn), 2))
+        Case "slide3"
+            With(WithChan(pn, 3, SliderChannel(slide3Box, y)), PnDrag = "slide3")
+        Case "slide4"
+            With(WithChan(pn, 4, SliderChannel(slide4Box, y)), PnDrag = "slide4")
+        Case "switch"
+            With(pn, PnSprung = Not PnSprung(pn))
+        Case "dump"
+            With(pn, PnDump = True)
+        Case Else
+            pn
+
+Def MouseMove(pn As Panel, x As Number, y As Number) As Panel
+    Select Case PnDrag(pn)
+        Case "pad"
+            WithChan(WithChan(pn, 1, PadChannelX(x)), 2, PadChannelY(y))
+        Case "slide3"
+            WithChan(pn, 3, SliderChannel(slide3Box, y))
+        Case "slide4"
+            WithChan(pn, 4, SliderChannel(slide4Box, y))
+        Case Else
+            pn
+
+Rem The knob springs back to the centre; a sprung slider does too, a
+Rem held one stays; the fire buttons let go.
+Def MouseUp(pn As Panel) As Panel
+    Let pn1 = With(pn, PnFire = 0, PnDrag = "")
+    Select Case PnDrag(pn)
+        Case "pad"
+            WithChan(WithChan(pn1, 1, chanRest), 2, chanRest)
+        Case "slide3"
+            Ifte(PnSprung(pn), WithChan(pn1, 3, chanRest), pn1)
+        Case "slide4"
+            Ifte(PnSprung(pn), WithChan(pn1, 4, chanRest), pn1)
+        Case Else
+            pn1
+
+Rem ---- the joystick keys ------------------------------------------------
+
+Rem The scribbler's key codes for the ten keys: letters on their ASCII.
+Def JoyKeyCodes() As List Of Number
+    { 83, 70, 69, 68, 74, 76, 73, 75, 71, 72 }
+
+Rem The typed characters those keys produce, either case.
+Def JoyTypedCodes() As List Of Number
+    Concat(JoyKeyCodes(), Map(JoyKeyCodes(), Fn(c) => c + 32))
+
+Def IsJoyKey(code As Number) As Boolean
+    Contains(JoyKeyCodes(), code)
+
+Rem The key that sends channel ch high, and the one that sends it low.
+Def HighKey(ch As Number) As Number
+    Nth({ 83, 69, 74, 73 }, ch)
+
+Def LowKey(ch As Number) As Number
+    Nth({ 70, 68, 76, 75 }, ch)
+
+Rem How far a channel glides in one tick with Shift held: from rest to
+Rem the limit in fifty ticks, a second at 50 frames.
+Let glideStep = (chanTop - chanRest) / 50
+
+Rem One tick of the keys: the channels and the fire bits follow the keys
+Rem held, when the joystick keys are on.
+Def JoyTick(pn As Panel, held As List Of Number) As Panel
+    If Not PnJoyKeys(pn) Then
+        pn
+    Else
+        Let shift = Contains(held, 301) Or Contains(held, 302)
+        Let pn1 = Fold(Range(1, 4), pn, Fn(p, ch) => ChannelTick(p, ch, Contains(held, HighKey(ch)), Contains(held, LowKey(ch)), shift))
+        With(pn1, PnFire = Ifte(Contains(held, 71), 1, 0) + Ifte(Contains(held, 72), 2, 0))
+
+Def ChannelTick(pn As Panel, ch As Number, high As Boolean, low As Boolean, shift As Boolean) As Panel
+    Let v = Nth(PnChan(pn), ch)
+    If high And low Then
+        WithLatch(WithChan(pn, ch, chanRest), ch, False)
+    Else
+        If high Or low Then
+            Let limit = Ifte(high, chanTop, 0)
+            If shift Then
+                WithLatch(WithChan(pn, ch, Clamp(v + Ifte(high, glideStep, -glideStep), 0, chanTop)), ch, True)
+            Else
+                WithLatch(WithChan(pn, ch, limit), ch, False)
+        Else
+            Ifte(Nth(PnLatched(pn), ch), pn, Ifte(v = chanRest, pn, WithChan(pn, ch, chanRest)))
+
+Rem The typed codes and the held keys the machine gets: the ten letters
+Rem are taken out while the joystick keys are on.
+Def TypedFiltered(pn As Panel, typed As List Of Number) As List Of Number
+    Ifte(PnJoyKeys(pn), Filter(typed, Fn(c) => Not Contains(JoyTypedCodes(), c)), typed)
+
+Def HeldFiltered(pn As Panel, held As List Of Number) As List Of Number
+    Ifte(PnJoyKeys(pn), Filter(held, Fn(c) => Not IsJoyKey(c)), held)
+
+Rem F11 turns the keys on and off; a fresh start has them off.
+Def ToggledJoyKeys(pn As Panel) As Panel
+    With(pn, PnJoyKeys = Not PnJoyKeys(pn), PnStatus = Ifte(PnJoyKeys(pn), "joystick keys off", "joystick keys on"))
+
+Rem ---- what the machine gets -------------------------------------------
+
+Def PanelAdc(pn As Panel) As List Of Number
+    PnChan(pn)
+
+Def PanelFire(pn As Panel) As Number
+    PnFire(pn)
+
+Rem The break request handed over, and cleared.
+Def BreakTaken(pn As Panel) As Panel
+    With(pn, PnBreak = 0)
+
+Def DumpTaken(pn As Panel) As Panel
+    With(pn, PnDump = False)
+
+Rem ---- the dump file ---------------------------------------------------
+
+Def DumpName(n As Number) As String
+    "sophie-dump-" & Zeros(3 - Len(Str(n))) & Str(n) & ".txt"
+
+Rem ---- the shapes ------------------------------------------------------
+Rem The shell draws these in order with the scribbler's own words.
+
+Type Shape = ShFill(FX, FY, FW, FH, FR, FG, FB) | ShBox(BX, BY, BW, BH, BR, BG, BB) | ShDisc(DX, DY, DRad, DR, DG, DB) | ShRing(RX, RY, RRad, RR, RG, RB) | ShText(TX, TY, TScale, TR, TG, TB, TS)
+
+Def Grey(box As List Of Number) As Shape
+    ShBox(Nth(box, 1), Nth(box, 2), Nth(box, 3), Nth(box, 4), 160, 160, 160)
+
+Def FillBox(box As List Of Number, r As Number, g As Number, b As Number) As Shape
+    ShFill(Nth(box, 1), Nth(box, 2), Nth(box, 3), Nth(box, 4), r, g, b)
+
+Rem Text centred in a box, at scale 1: eight pixels a character.
+Def Label(box As List Of Number, s As String, r As Number, g As Number, b As Number) As Shape
+    ShText(Nth(box, 1) + Floor((Nth(box, 3) - 8 * Len(s)) / 2), Nth(box, 2) + Floor((Nth(box, 4) - 8) / 2), 1, r, g, b, s)
+
+Def KnobShape(pn As Panel) As Shape
+    Let kx = Nth(padBox, 1) + Round(PlaceOf(Nth(PnChan(pn), 1)) * (Nth(padBox, 3) - 1))
+    Let ky = Nth(padBox, 2) + Round(PlaceOf(Nth(PnChan(pn), 2)) * (Nth(padBox, 4) - 1))
+    ShDisc(Clamp(kx, Nth(padBox, 1) + 8, Nth(padBox, 1) + Nth(padBox, 3) - 9), Clamp(ky, Nth(padBox, 2) + 8, Nth(padBox, 2) + Nth(padBox, 4) - 9), 8, 255, 200, 0)
+
+Def SliderShapes(box As List Of Number, v As Number, name As String) As List Of Shape
+    Let y = Nth(box, 2) + Round(PlaceOf(v) * (Nth(box, 4) - 1))
+    { Grey(box), ShFill(Nth(box, 1) + 2, Clamp(y - 3, Nth(box, 2), Nth(box, 2) + Nth(box, 4) - 7), Nth(box, 3) - 4, 7, 255, 200, 0), ShText(Nth(box, 1) + 8, Nth(box, 2) + Nth(box, 4) + 4, 1, 200, 200, 200, name) }
+
+Def FireShape(box As List Of Number, down As Boolean) As List Of Shape
+    { Ifte(down, FillBox(box, 200, 40, 40), Grey(box)), Label(box, "FIRE", 220, 220, 220) }
+
+Def PanelShapes(pn As Panel) As List Of Shape
+    Concat(Concat({ ShFill(panelLeft, 0, 160, 512, 24, 24, 32), FillBox(breakBox, 150, 30, 30), Label(breakBox, "BREAK", 255, 255, 255), Grey(padBox), KnobShape(pn) }, Concat(FireShape(fire1Box, BitAnd(PnFire(pn), 1) = 1), FireShape(fire2Box, BitAnd(PnFire(pn), 2) = 2))), Concat(Concat(SliderShapes(slide3Box, Nth(PnChan(pn), 3), "3"), SliderShapes(slide4Box, Nth(PnChan(pn), 4), "4")), PanelShapes2(pn)))
+
+Def PanelShapes2(pn As Panel) As List Of Shape
+    { Grey(switchBox), Label(switchBox, Ifte(PnSprung(pn), "SPRUNG", "HELD"), 220, 220, 220), Ifte(PnJoyKeys(pn), ShDisc(First(lightAt), Nth(lightAt, 2), 6, 80, 255, 80), ShRing(First(lightAt), Nth(lightAt, 2), 6, 120, 120, 120)), ShText(680, 462, 1, 200, 200, 200, "KEYS F11"), Grey(dumpBox), Label(dumpBox, "DUMP F12", 220, 220, 220), ShText(First(statusAt), Nth(statusAt, 2), 1, 180, 180, 180, Left(PnStatus(pn), 19)) }

@@ -6,8 +6,9 @@ Rem sophie-core.shoddy - the state record and SophieStep, the one pure
 Rem function the shell and the test call.
 Rem
 Rem A step takes the state and what arrived since the last step: the
-Rem keys typed, the keys held down, and the clock in centiseconds. It
-Rem runs until the interpreter needs something or has done its budget of
+Rem keys typed, the keys held down, the clock in centiseconds, the four
+Rem analogue channels, the fire buttons and a break request. It runs
+Rem until the interpreter needs something or has done its budget of
 Rem statements, and answers the new state, the VDU bytes it produced and
 Rem what it needs next: nothing, because it is still running; a key; a
 Rem wait until a time; or the end of the session.
@@ -16,7 +17,8 @@ Rem EVERYTHING BASIC KNOWS IS IN THE MEMORY IMAGE: the program, the
 Rem variables, the stacks and the pointers at their ROM addresses, as
 Rem sophie-mem.shoddy maps them. The record below holds what the ROM
 Rem kept in hardware or in the MOS: the keyboard buffer, the clock, the
-Rem text cursor, the escape flag and the last error's text.
+Rem text cursor, the escape flag, the last error's text, the screen's
+Rem windows, colours and palette, and the analogue port.
 Rem
 Rem A STATEMENT THAT HAS TO WAIT IS RUN AGAIN. GET, INKEY and INPUT can
 Rem need a key that has not been typed. The statement then answers
@@ -32,6 +34,42 @@ Include "../../machines/seq.shoddy"
 
 Rem The types come before the files that match on them, which is why
 Rem the includes follow them.
+
+Rem The screen as the MOS kept it: the hardware scroll offset, the two
+Rem windows, the origin, the last three graphics points (newest first,
+Rem x then y, in absolute external units), the colours and their GCOL
+Rem actions, the palette, and the VDU flags.
+Type Picture
+    ScStart As Number
+    ScWin As List Of Number
+    ScGWin As List Of Number
+    ScOrg As List Of Number
+    ScPts As List Of Number
+    ScFg As Number
+    ScBg As Number
+    ScGFg As Number
+    ScGBg As Number
+    ScGAct As Number
+    ScGBAct As Number
+    ScPal As List Of Number
+    ScVdu5 As Boolean
+    ScQuiet As Boolean
+    ScPaged As Boolean
+    ScPagedN As Number
+    ScCursor As Boolean
+    ScHeld As List Of Number
+
+Rem The analogue port: the four values passed in, the four converted so
+Rem far, the channel converted last, how many channels are in use, the
+Rem next to convert, the clock at the last conversion, and the fire bits.
+Type Analog
+    AnIn As List Of Number
+    AnConv As List Of Number
+    AnLast As Number
+    AnCount As Number
+    AnNext As Number
+    AnLastCs As Number
+    AnFire As Number
 
 Type Sophie
     Mem As Bytes
@@ -59,6 +97,11 @@ Type Sophie
     Fields As Number
     AutoLine As Number
     AutoStep As Number
+    Gone As List Of String
+    Scr As Picture
+    Ana As Analog
+    Beeps As Number
+    KeyDefs As List Of String
 
 Rem Phases.
 Let phPrompt = 0
@@ -72,6 +115,9 @@ Type StepIn
     InTyped As List Of Number
     InHeld As List Of Number
     InCentis As Number
+    InAdc As List Of Number
+    InFire As Number
+    InBreak As Number
 
 Type StepOut
     OutSt As Sophie
@@ -94,20 +140,36 @@ Include "sophie-token.shoddy"
 Include "sophie-var.shoddy"
 Include "sophie-expr.shoddy"
 Include "sophie-mos.shoddy"
+Include "sophie-vdu.shoddy"
 Include "sophie-stmt.shoddy"
 Include "sophie-edit.shoddy"
 
 Rem ---- the fresh machine -----------------------------------------------
 
+Rem The inputs a step gets when nothing but keys matter: the sticks at
+Rem centre, no fire button, no break.
+Def CentreAdc() As List Of Number
+    { 32768, 32768, 32768, 32768 }
+
+Def StepKeys(typed As List Of Number, held As List Of Number, clock As Number) As StepIn
+    StepIn(typed, held, clock, CentreAdc(), 0, 0)
+
+Def FreshAnalog() As Analog
+    Analog(CentreAdc(), CentreAdc(), 1, 4, 1, 0, 0)
+
 Def FreshSophie() As Sophie
-    Sophie(FreshMem(), phPrompt, { }, { }, 0, 0, { }, BytesNew(0, 0), False, 0, 0, "(C)1982 Acorn", False, 0, 0, 7, -1, { }, 0, 0, "", False, 0, 0, 0)
+    Rem The ROM's start-up message ends with a line feed and a return,
+    Rem which REPORT prints with it; the capture startup-2.txt of
+    Rem 1 December 2026 shows the prompt on the row after it.
+    Sophie(FreshMem(), phPrompt, { }, { }, 0, 0, { }, BytesNew(0, 0), False, 0, 0, "(C)1982 Acorn" & Chr(10) & Chr(13), False, 0, 0, 7, -1, { }, 0, 0, "", False, 0, 0, 0, { }, FreshScreen(7), FreshAnalog(), 0, Map(Range(1, 16), Fn(i) => ""))
 
 Rem A fresh machine that has printed its banner and its prompt.
 Def BootSophie() As Sophie
-    Prompted(Banner(FreshSophie()))
+    Prompted(Banner(FreshSophie(), True))
 
-Def Banner(st As Sophie) As Sophie
-    OutNewline(OutNewline(OutText(OutNewline(OutNewline(OutText(st, "BBC Computer 32K"))), "BASIC")))
+Rem Power-on says 32K; BREAK does not, as startup.txt shows.
+Def Banner(st As Sophie, powerOn As Boolean) As Sophie
+    OutNewline(OutNewline(OutText(OutNewline(OutNewline(OutText(OutNewline(st), Ifte(powerOn, "BBC Computer 32K", "BBC Computer")))), "BASIC")))
 
 Rem The prompt is printed and the line reader started. Under AUTO the
 Rem prompt is the next line number.
@@ -144,7 +206,7 @@ Def ErrorText(code As Number) As String
         Case 12
             "Not LOCAL"
         Case 13
-            "Not PROC"
+            "No PROC"
         Case 14
             "Array"
         Case 15
@@ -184,7 +246,7 @@ Def ErrorText(code As Number) As String
         Case 32
             "No FOR"
         Case 33
-            "Can't match FOR"
+            "Can't Match FOR"
         Case 34
             "FOR variable"
         Case 35
@@ -233,136 +295,14 @@ Def ErrZero(st As Sophie, why As String) As Go
 Def ErrorMessage(st As Sophie, code As Number) As String
     Ifte(code = 0, Why(st), ErrorText(code))
 
-Rem ---- the VDU stream and the MODE 7 screen ----------------------------
-Rem Every byte the program sends to the screen goes through OutByte: into
-Rem the step's VDU list for the shell and the test, and into the text
-Rem screen in memory at &7C00. Codes 0 to 31 take the parameters the
-Rem VDU driver gives them; the ones the mill acts on in slice 1 are 7 to
-Rem 13, 22, 30, 31 and 127.
-
-Def VduParams(c As Number) As Number
-    Select Case c
-        Case 1, 17, 22
-            1
-        Case 18, 31
-            2
-        Case 28, 29
-            4
-        Case 19, 25
-            5
-        Case 24
-            8
-        Case 23
-            9
-        Case Else
-            0
-
-Def OutByte(st As Sophie, c As Number) As Sophie
-    Let st1 = With(st, Vdu = Prepend(c, Vdu(st)))
-    If VduNeed(st1) > 0 Then
-        VduParam(st1, c)
-    Else
-        If c < 32 Then
-            If VduParams(c) > 0 Then
-                With(st1, VduQ = { c }, VduNeed = VduParams(c))
-            Else
-                VduControl(st1, c, { })
-        Else
-            If c = 127 Then
-                VduDelete(st1)
-            Else
-                VduChar(st1, c)
-
-Rem One more parameter of a pending control code; the code acts when the
-Rem last arrives.
-Def VduParam(st As Sophie, c As Number) As Sophie
-    Let q = Append(VduQ(st), c)
-    If VduNeed(st) = 1 Then
-        VduControl(With(st, VduQ = { }, VduNeed = 0), First(q), Rest(q))
-    Else
-        With(st, VduQ = q, VduNeed = VduNeed(st) - 1)
-
-Def VduControl(st As Sophie, c As Number, params As List Of Number) As Sophie
-    Select Case c
-        Case 8
-            VduMoved(st, TextX(st) - 1, TextY(st))
-        Case 9
-            VduMoved(st, TextX(st) + 1, TextY(st))
-        Case 10
-            VduMoved(st, TextX(st), TextY(st) + 1)
-        Case 11
-            VduMoved(st, TextX(st), TextY(st) - 1)
-        Case 12
-            VduCls(st)
-        Case 13
-            With(st, TextX = 0)
-        Case 22
-            VduMode(st, First(params))
-        Case 30
-            With(st, TextX = 0, TextY = 0)
-        Case 31
-            VduTab(st, First(params), Nth(params, 2))
-        Case Else
-            st
-
-Def ScreenCols() As Number
-    40
-
-Def ScreenRows() As Number
-    25
-
-Rem The cursor moved, wrapping at the edges and scrolling at the bottom.
-Def VduMoved(st As Sophie, x As Number, y As Number) As Sophie
-    If x < 0 Then
-        VduMoved(st, ScreenCols() - 1, y - 1)
-    Else
-        If x >= ScreenCols() Then
-            VduMoved(st, 0, y + 1)
-        Else
-            If y < 0 Then
-                With(st, TextX = x, TextY = 0)
-            Else
-                If y >= ScreenRows() Then
-                    VduMoved(VduScroll(st), x, y - 1)
-                Else
-                    With(st, TextX = x, TextY = y)
-
-Rem The screen moves up a row and the bottom row clears.
-Def VduScroll(st As Sophie) As Sophie
-    Let m = Mem(st)
-    Let moved = MemPart(m, mode7Screen + ScreenCols(), ScreenCols() * (ScreenRows() - 1))
-    With(st, Mem = PutPart(m, mode7Screen, BytesJoin(moved, BytesNew(ScreenCols(), 32))))
-
-Def VduCls(st As Sophie) As Sophie
-    With(st, Mem = Put16(PutPart(Mem(st), mode7Screen, BytesNew(ScreenCols() * ScreenRows(), 32)), zpCount, 0), TextX = 0, TextY = 0)
-
-Rem VDU 22: slice 1 knows MODE 7's screen; the other modes set HIMEM as
-Rem S1.13 asks and clear what the mill shows.
-Def VduMode(st As Sophie, n As Number) As Sophie
-    With(VduCls(st), Mode = n Mod 8)
-
-Def VduTab(st As Sophie, x As Number, y As Number) As Sophie
-    If x < ScreenCols() And y < ScreenRows() Then
-        With(st, TextX = x, TextY = y)
-    Else
-        st
-
-Rem A character lands at the cursor and the cursor moves on.
-Def VduChar(st As Sophie, c As Number) As Sophie
-    Let m = MemPut(Mem(st), mode7Screen + TextY(st) * ScreenCols() + TextX(st), c)
-    VduMoved(With(st, Mem = m), TextX(st) + 1, TextY(st))
-
-Rem Delete: the cursor steps back and the character there is removed.
-Def VduDelete(st As Sophie) As Sophie
-    Let st1 = VduMoved(st, TextX(st) - 1, TextY(st))
-    With(st1, Mem = MemPut(Mem(st1), mode7Screen + TextY(st1) * ScreenCols() + TextX(st1), 32))
-
 Rem ---- printing through COUNT and WIDTH --------------------------------
 Rem PRINT's characters count toward COUNT and wrap at WIDTH; VDU's do not.
+Rem Every byte goes through OutByte in sophie-vdu.shoddy, into the step's
+Rem VDU list for the shell and the test, and into screen memory.
 
 Def OutChar(st As Sophie, c As Number) As Sophie
     Let st1 = OutByte(st, c)
-    Let count = MemAt(Mem(st1), zpCount) + 1
+    Let count = Ifte(c = 13, 0, MemAt(Mem(st1), zpCount) + 1)
     Let width = MemAt(Mem(st1), zpWidth)
     If width > 0 And count >= width Then
         OutNewline(st1)
@@ -405,6 +345,10 @@ Def NextKey(st As Sophie) As Number
 
 Def KeyTaken(st As Sophie) As Sophie
     With(st, Keys = Rest(Keys(st)), WaitFrom = -1)
+
+Rem Whether either Shift key is held, as the scribbler codes them.
+Def ShiftHeld(st As Sophie) As Boolean
+    Contains(Held(st), 301) Or Contains(Held(st), 302)
 
 Rem TIME, in centiseconds since the last TIME= or the start.
 Def TimeNow(st As Sophie) As Number
@@ -582,25 +526,86 @@ Def ReadLine(st As Sophie) As Sophie
                 Else
                     ReadLine(st1)
 
+Rem ---- the analogue port -----------------------------------------------
+Rem One channel is converted every centisecond of the clock passed in, in
+Rem turn through the channels in use; at most four a step, since a step
+Rem that is late can only have all four ready.
+
+Def Converted(st As Sophie) As Sophie
+    Let an = Ana(st)
+    Let due = Min(4, ClockCs(st) - AnLastCs(an))
+    If AnCount(an) = 0 Or due <= 0 Then
+        With(st, Ana = With(an, AnLastCs = Ifte(due < 0, ClockCs(st), AnLastCs(an))))
+    Else
+        With(st, Ana = With(Fold(Range(1, due), an, Fn(a, k) => ConvertOne(a)), AnLastCs = ClockCs(st)))
+
+Def ConvertOne(an As Analog) As Analog
+    Let ch = Min(AnNext(an), AnCount(an))
+    Let conv = Map(Range(1, 4), Fn(k) => Ifte(k = ch, Nth(AnIn(an), ch), Nth(AnConv(an), k)))
+    With(an, AnConv = conv, AnLast = ch, AnNext = Ifte(ch >= AnCount(an), 1, ch + 1))
+
+Rem ADVAL(n): 0 gives the fire bits and the channel converted last; 1 to
+Rem 4 a channel; -1 the count of keys waiting; the rest 0 until slice 5.
+Def AdvalOf(st As Sophie, n As Number) As Number
+    Let an = Ana(st)
+    If n = 0 Then
+        AnLast(an) * 256 + BitAnd(AnFire(an), 3)
+    Else
+        If n >= 1 And n <= 4 Then
+            Nth(AnConv(an), n)
+        Else
+            Ifte(n = -1, Length(Keys(st)), 0)
+
+Rem ---- BREAK -----------------------------------------------------------
+Rem A break resets the screen to MODE 7 through the VDU stream, marks the
+Rem program as NEW does, clears the variables and the buffers, prints the
+Rem banner and the prompt, and types key 10's text. TIME keeps counting.
+Rem A hard break also forgets the key definitions.
+
+Def Broken(st As Sophie, hard As Boolean) As Sophie
+    Let m0 = Mem(st)
+    Let page = PageOf(m0)
+    Let m1 = Put16(Put16(Put16(MemPut(m0, page + 1, 255), zpTop, page + 2), zpHimem, mode7Screen), zpStack, mode7Screen)
+    Let m2 = Put16(Put16(MemPut(MemPut(ClearedMem(m1), zpCount, 0), zpWidth, 0), zpTrace, 0), zpOnError, 0)
+    Let defs = Ifte(hard, Map(Range(1, 16), Fn(i) => ""), KeyDefs(st))
+    Let st1 = With(st, Mem = m2, Phase = phPrompt, Keys = { }, Esc = False, ErrNum = 0, ErrText = "(C)1982 Acorn" & Chr(10) & Chr(13), Reading = False, InputDone = 0, WaitFrom = -1, AutoLine = 0, VduQ = { }, VduNeed = 0, KeyDefs = defs)
+    Let st2 = Banner(OutByte(OutByte(With(st1, Scr = With(Scr(st1), ScQuiet = False, ScHeld = { })), 22), 7), False)
+    With(Prompted(st2), Keys = ToList(Codes(Nth(defs, 11))))
+
 Rem ---- the step --------------------------------------------------------
 
 Def SophieStep(st As Sophie, inp As StepIn) As StepOut
-    Let st1 = WithKeys(With(st, Vdu = { }, Held = InHeld(inp), ClockCs = InCentis(inp)), InTyped(inp))
-    Let r = Advance(st1, stepBudget)
+    Let st0 = With(st, Vdu = { }, Beeps = 0, Held = InHeld(inp), ClockCs = InCentis(inp))
+    Let st1 = Converted(With(st0, Ana = With(Ana(st0), AnIn = InAdc(inp), AnFire = InFire(inp))))
+    Let st2 = Ifte(InBreak(inp) > 0, Broken(st1, InBreak(inp) = 2), st1)
+    Let st3 = WithKeys(Unpaused(st2), InTyped(inp))
+    Let r = Advance(st3, stepBudget)
     StepOut(With(OutSt(r), Vdu = { }), VduOut(OutSt(r)), OutNeed(r))
+
+Rem Paged output held back by VDU 14 flows again once Shift is pressed,
+Rem until another window of lines has gone by.
+Def Unpaused(st As Sophie) As Sophie
+    If Not Paused(st) Or Not ShiftHeld(st) Then
+        st
+    Else
+        Let kept = Reverse(ScHeld(Scr(st)))
+        Fold(kept, With(st, Scr = With(Scr(st), ScHeld = { }, ScPagedN = 0)), OutByte)
 
 Rem One step's work, by phase.
 Def Advance(st As Sophie, budget As Number) As StepOut
-    If Esc(st) And Phase(st) = phPrompt Then
-        Advance(Prompted(Escaped(With(st, Esc = False))), budget)
+    If Paused(st) Then
+        StepOut(st, { }, NeedKey())
     Else
-        Select Case Phase(st)
-            Case phPrompt
-                AdvancePrompt(st, budget)
-            Case phRun
-                RunSteps(st, budget)
-            Case Else
-                StepOut(st, { }, NeedEnd())
+        If Esc(st) And Phase(st) = phPrompt Then
+            Advance(Prompted(Escaped(With(st, Esc = False))), budget)
+        Else
+            Select Case Phase(st)
+                Case phPrompt
+                    AdvancePrompt(st, budget)
+                Case phRun
+                    RunSteps(st, budget)
+                Case Else
+                    StepOut(st, { }, NeedEnd())
 
 Rem Escape at the prompt: the line typed so far is dropped and the message
 Rem shown.
@@ -672,23 +677,29 @@ Def RunSteps(st As Sophie, budget As Number) As StepOut
     If budget = 0 Then
         StepOut(st, { }, NeedNone())
     Else
-        If Esc(st) Then
-            Failed(With(st, Esc = False), 17, budget)
+        If Paused(st) Then
+            StepOut(st, { }, NeedKey())
         Else
-            Let pos = Mem16(Mem(st), zpPtrA)
-            Select Case Statement(With(st, Steps = Steps(st) + 1), pos)
-                Case GoOn(st2, at)
-                    RunSteps(With(st2, Mem = Put16(Mem(st2), zpPtrA, at)), budget - 1)
-                Case GoErr(st2, code)
-                    Failed(st2, code, budget)
-                Case GoWait(st2, need)
-                    StepOut(st2, { }, need)
-                Case GoPrompt(st2)
-                    Advance(Prompted(st2), budget - 1)
-                Case GoValue(st2, v)
-                    Failed(st2, 7, budget)
-                Case GoEnd(st2)
-                    StepOut(st2, { }, NeedEnd())
+            RunOne(st, budget)
+
+Def RunOne(st As Sophie, budget As Number) As StepOut
+    If Esc(st) Then
+        Failed(With(st, Esc = False), 17, budget)
+    Else
+        Let pos = Mem16(Mem(st), zpPtrA)
+        Select Case Statement(With(st, Steps = Steps(st) + 1), pos)
+            Case GoOn(st2, at)
+                RunSteps(With(st2, Mem = Put16(Mem(st2), zpPtrA, at)), budget - 1)
+            Case GoErr(st2, code)
+                Failed(st2, code, budget)
+            Case GoWait(st2, need)
+                StepOut(st2, { }, need)
+            Case GoPrompt(st2)
+                Advance(Prompted(st2), budget - 1)
+            Case GoValue(st2, v)
+                Failed(st2, 7, budget)
+            Case GoEnd(st2)
+                StepOut(st2, { }, NeedEnd())
 
 Rem An error: the stacks are emptied, the error recorded, and the ON ERROR
 Rem statement runs if one is set and the error has a number; else the
@@ -703,19 +714,3 @@ Def Failed(st As Sophie, code As Number, budget As Number) As StepOut
         RunSteps(With(st1, Mem = Put16(Put16(Mem(st1), zpPtrA, handler), zpCurLine, Mem16(Mem(st1), zpOnErrorLine))), budget - 1)
     Else
         Advance(Prompted(Reported(With(st1, Mem = Put16(Mem(st1), zpOnError, 0)), code)), budget - 1)
-
-Rem ---- the screen as text ----------------------------------------------
-Rem The MODE 7 screen as 25 rows of text with trailing spaces cut, which
-Rem is what a capture holds and what the test compares.
-
-Def ScreenRow(st As Sophie, y As Number) As String
-    TrimRight(BytesStr(MemPart(Mem(st), mode7Screen + y * ScreenCols(), ScreenCols())))
-
-Def ScreenText(st As Sophie) As List Of String
-    Map(Range(0, ScreenRows() - 1), Fn(y) => ScreenRow(st, y))
-
-Def TrimRight(s As String) As String
-    If Len(s) = 0 Or Right(s, 1) <> " " Then
-        s
-    Else
-        TrimRight(Left(s, Len(s) - 1))

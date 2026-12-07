@@ -39,7 +39,10 @@ Def Listed(st As Sophie, from As Number, upTo As Number, at As Number) As Go
     Let lines = Filter(LineAddresses(m), Fn(l) => LineNumberAt(m, l) >= from And LineNumberAt(m, l) <= upTo)
     GoOn(ListLines(st, lines, MemAt(m, zpListo), 0, 0), at)
 
-Rem Each line in turn, with the loop indent the LISTO bits ask for.
+Rem Each line in turn, with the loop indent the LISTO bits ask for. A
+Rem line is indented by the loops open before it, so the NEXT and UNTIL
+Rem lines sit with the body and the indent falls after them, as the
+Rem capture of 1 December 2026 shows.
 Def ListLines(st As Sophie, lines As List Of Number, listo As Number, forDepth As Number, repDepth As Number) As Sophie
     If IsEmpty(lines) Then
         st
@@ -47,11 +50,11 @@ Def ListLines(st As Sophie, lines As List Of Number, listo As Number, forDepth A
         Let m = Mem(st)
         Let a = First(lines)
         Let body = LineBodyAt(m, a)
-        Let forBefore = Max(0, forDepth - IndentCloses(body, tkNext))
-        Let repBefore = Max(0, repDepth - IndentCloses(body, tkUntil))
-        Let indent = Ifte(BitAnd(listo, 2) = 2, 2 * forBefore, 0) + Ifte(BitAnd(listo, 4) = 4, 2 * repBefore, 0)
+        Let indent = Ifte(BitAnd(listo, 2) = 2, 2 * forDepth, 0) + Ifte(BitAnd(listo, 4) = 4, 2 * repDepth, 0)
         Let st1 = OutNewline(OutBytes(st, ListedLine(LineNumberAt(m, a), body, indent, listo)))
-        ListLines(st1, Rest(lines), listo, forBefore + IndentOpens(body, tkFor), repBefore + IndentOpens(body, tkRepeat))
+        Let forAfter = Max(0, forDepth + IndentOpens(body, tkFor) - IndentCloses(body, tkNext))
+        Let repAfter = Max(0, repDepth + IndentOpens(body, tkRepeat) - IndentCloses(body, tkUntil))
+        ListLines(st1, Rest(lines), listo, forAfter, repAfter)
 
 Def IndentOpens(body As Bytes, open As Number) As Number
     Fold(BytesArray(body), 0, Fn(acc, c) => acc + Ifte(c = open, 1, 0))

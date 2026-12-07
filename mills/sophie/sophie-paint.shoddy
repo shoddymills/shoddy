@@ -4,26 +4,28 @@ Rem Licensed under the MIT License. See the LICENSE file in the project root.
 Rem ==================================================================
 Rem sophie-paint.shoddy - screen memory to an indexed image.
 Rem
-Rem Pure, and used by the shell and the headless test alike. In slice 1
-Rem the screen is MODE 7: the 1,000 bytes at &7C00 are 25 rows of 40
-Rem characters, and each character is a 16 by 20 window cell, an 8 by 10
-Rem cell drawn at double size: a blank row, the eight rows of the glyph
-Rem from sophie-glyphs.shoddy, and a blank row. The image is 640 by 500,
-Rem index 1 for a lit pixel and 0 for a dark one, and the shell draws it
-Rem through a two-colour palette. The last 12 window rows stay black.
+Rem Pure, and used by the shell and the headless test alike. The image
+Rem is 640 wide: 256 rows for the bitmap modes, 250 for the ten-line
+Rem text modes 3 and 6, and 500 for MODE 7; each byte is a logical
+Rem colour, and the shell draws it at 640 by 512 or 640 by 500 through
+Rem the palette the state holds. A palette change is the same image
+Rem drawn again.
 Rem
-Rem A byte below 32 or from 128 to 159 shows as a space, which is
-Rem deviation D15 until slice 5; a byte from 160 to 255 shows as the
+Rem THE FAST PATH is the one spike S0.3 measured. BytesTurn applies the
+Rem hardware scroll, BytesPick reorders the eight-byte character cells
+Rem into pixel lines, and BytesSpread turns each byte into its 8, 4 or
+Rem 2 colours through a table for the mode. No pixel is set one at a
+Rem time. In MODE 7 eight lookup tables turn a row of 40 characters
+Rem into the 40 bytes of one glyph row, and BytesSpread doubles each
+Rem bit into two pixels: a cell is 16 by 20, an 8 by 10 glyph at double
+Rem size with a blank row above and below.
+Rem
+Rem A MODE 7 byte below 32 or from 128 to 159 shows as a space, which
+Rem is deviation D15 until slice 5; a byte from 160 to 255 shows as the
 Rem glyph of the byte less 128. The cursor is an underline: the bottom
-Rem two cell rows of the cursor's cell lit.
-Rem
-Rem THE FAST PATH is the one spike S0.3 measured. Eight lookup tables
-Rem turn a row of 40 screen bytes into the 40 bytes of one glyph row with
-Rem one BytesLookup each, one BytesSpread doubles each bit into two
-Rem pixels, and the rows are joined. No pixel is set one at a time.
+Rem two cell rows of the cursor's cell lit in MODE 7, the bottom pixel
+Rem line of the cell in the other modes.
 Rem ==================================================================
-
-Include "sophie-glyphs.shoddy"
 
 Let cellsAcross = 40
 Let rowsDown = 25
@@ -32,8 +34,23 @@ Let cellTall = 20
 Let imageWide = 640
 Let imageTall = 500
 
-Rem The code whose glyph a screen byte shows.
+Rem ---- MODE 7 ----------------------------------------------------------
+
+Rem The code whose glyph a screen byte shows. The teletext chip draws
+Rem &5F as #, &60 as _ and &23 as the pound sign, which is why the MOS
+Rem stores those three the way it does.
 Def ShownCode(v As Number) As Number
+    Select Case BaseCode(v)
+        Case 95
+            35
+        Case 96
+            95
+        Case 35
+            163
+        Case Else
+            BaseCode(v)
+
+Def BaseCode(v As Number) As Number
     If v < 32 Then
         32
     Else
@@ -52,7 +69,7 @@ Rem The BytesSpread table that turns one glyph-row byte into 16 pixels,
 Rem each bit twice, the high bit leftmost.
 Let doubledBits = BytesOf(Map(Range(0, 4095), Fn(i) => Floor(Floor(i / 16) / 2 ^ (7 - Floor((i Mod 16) / 2))) Mod 2))
 
-Rem The 640 pixels of glyph row r across text row y's 40 cells.
+Rem The 640 pixels of glyph row r across a text row's 40 cells.
 Def GlyphRowPixels(cells As Bytes, r As Number) As Bytes
     BytesSpread(BytesLookup(cells, Nth(glyphRowTables, r + 1)), doubledBits, cellWide)
 
@@ -60,11 +77,10 @@ Rem A pixel row with the cursor's cell lit.
 Def Underlined(row As Bytes, cursorX As Number) As Bytes
     BytesPut(row, cursorX * cellWide + 1, BytesNew(cellWide, 1))
 
-Rem The 20 pixel rows of text row y: a blank row, each glyph row twice,
+Rem The 20 pixel rows of a text row: a blank row, each glyph row twice,
 Rem and a blank row, every row doubled. With the cursor on this row, the
 Rem bottom two cell rows of its cell are lit.
-Def TextRowPixels(mem As Bytes, y As Number, cursorX As Number, cursor As Boolean) As Bytes
-    Let cells = MemPart(mem, mode7Screen + y * cellsAcross, cellsAcross)
+Def TextRowPixels(cells As Bytes, cursorX As Number, cursor As Boolean) As Bytes
     Let blank = BytesNew(imageWide, 0)
     Let glyphRows = Map(Range(0, 7), Fn(r) => GlyphRowPixels(cells, r))
     Let lastRow = Ifte(cursor, Underlined(Nth(glyphRows, 8), cursorX), Nth(glyphRows, 8))
@@ -72,15 +88,106 @@ Def TextRowPixels(mem As Bytes, y As Number, cursorX As Number, cursor As Boolea
     Let doubled = Flatten(Map(Taken(glyphRows, 7), Fn(g) => { g, g }))
     Fold(Concat(Concat({ blank, blank }, doubled), { lastRow, lastRow, below, below }), BytesNew(0, 0), BytesJoin)
 
-Rem The whole screen as a 640 by 500 indexed image.
-Def Mode7Image(mem As Bytes, cursorX As Number, cursorY As Number, cursorOn As Boolean) As Image
-    ImageOfBytes(Fold(Range(0, rowsDown - 1), BytesNew(0, 0), Fn(acc, y) => BytesJoin(acc, TextRowPixels(mem, y, cursorX, cursorOn And y = cursorY))), imageWide, imageTall, "index")
+Rem The MODE 7 screen as a 640 by 500 indexed image, from the bytes the
+Rem start address shows.
+Def Mode7Image(st As Sophie, cursorOn As Boolean) As Image
+    Let shown = VisibleBytes(st)
+    ImageOfBytes(Fold(Range(0, rowsDown - 1), BytesNew(0, 0), Fn(acc, y) => BytesJoin(acc, TextRowPixels(BytesPart(shown, y * cellsAcross + 1, cellsAcross), TextX(st), cursorOn And y = TextY(st)))), imageWide, imageTall, "index")
 
-Rem Black for index 0, white for index 1.
-Def Mode7Palette() As List Of Number
-    { Color(0, 0, 0), Color(255, 255, 255) }
+Rem ---- the bitmap modes ------------------------------------------------
 
-Rem The window painted: black everywhere, the screen at the left, and
-Rem the sidebar's 160 columns dark until slice 2. The caller blits.
+Rem The BytesSpread table for a mode with ppb pixels a byte: byte v to
+Rem its ppb colours, leftmost first.
+Def PixelTable(ppb As Number) As Bytes
+    BytesOf(Map(Range(0, 256 * ppb - 1), Fn(i) => PixelIn(ppb, i Mod ppb, Floor(i / ppb))))
+
+Let pixelTable8 = PixelTable(8)
+Let pixelTable4 = PixelTable(4)
+Let pixelTable2 = PixelTable(2)
+
+Def PixelTableFor(ppb As Number) As Bytes
+    Select Case ppb
+        Case 8
+            pixelTable8
+        Case 4
+            pixelTable4
+        Case Else
+            pixelTable2
+
+Rem The BytesPick order that lays rows of eight-byte cells out as pixel
+Rem lines: bpl bytes a line, rows text rows of eight lines each, and
+Rem linesPerRow lines a row, the lines past the eighth blank. The blank
+Rem byte is the one past the end of the picture.
+Def PickOrder(bpl As Number, rows As Number, linesPerRow As Number) As List Of Number
+    Let blank = rows * 8 * bpl + 1
+    Flatten(Map(Range(0, rows * linesPerRow - 1), Fn(y) => LineOrder(bpl, Floor(y / linesPerRow), y Mod linesPerRow, blank)))
+
+Def LineOrder(bpl As Number, row As Number, line As Number, blank As Number) As List Of Number
+    If line >= 8 Then
+        Map(Range(0, bpl - 1), Fn(col) => blank)
+    Else
+        Map(Range(0, bpl - 1), Fn(col) => row * bpl * 8 + col * 8 + line + 1)
+
+Let order80x32 = PickOrder(80, 32, 8)
+Let order80x25 = PickOrder(80, 25, 10)
+Let order40x32 = PickOrder(40, 32, 8)
+Let order40x25 = PickOrder(40, 25, 10)
+
+Def OrderFor(mode As Number) As List Of Number
+    Select Case mode
+        Case 0, 1, 2
+            order80x32
+        Case 3
+            order80x25
+        Case 6
+            order40x25
+        Case Else
+            order40x32
+
+Rem Pixel lines a text row takes in the image: ten in MODE 3 and 6.
+Def LinesPerRow(mode As Number) As Number
+    Ifte(mode = 3 Or mode = 6, 10, 8)
+
+Rem The image's height: 256 for the bitmap modes, 250 for MODE 3 and 6.
+Def ImageRows(mode As Number) As Number
+    ModeRows(mode) * LinesPerRow(mode)
+
+Rem A bitmap mode's screen as an indexed image of logical colours, the
+Rem cursor's cell underlined in the text foreground when shown.
+Def BitmapImage(st As Sophie, cursorOn As Boolean) As Image
+    Let md = Mode(st)
+    Let ppb = ModePpb(md)
+    Let wide = ModeCols(md) * 8
+    Let picked = BytesPick(BytesJoin(VisibleBytes(st), BytesNew(1, 0)), OrderFor(md))
+    Let indices = BytesSpread(picked, PixelTableFor(ppb), ppb)
+    Let cursorAt = (TextY(st) * LinesPerRow(md) + 7) * wide + TextX(st) * 8 + 1
+    Let shown = Ifte(cursorOn, BytesPut(indices, cursorAt, BytesNew(8, ScFg(Scr(st)))), indices)
+    ImageOfBytes(shown, wide, ImageRows(md), "index")
+
+Rem ---- the whole -------------------------------------------------------
+
+Rem The screen as an indexed image, in the mode's own width.
+Def ScreenImage(st As Sophie, cursorOn As Boolean) As Image
+    Ifte(Mode(st) = 7, Mode7Image(st, cursorOn And ScCursor(Scr(st))), BitmapImage(st, cursorOn And ScCursor(Scr(st))))
+
+Rem The window rows the image fills: 512 for 256 pixel rows, else 500.
+Def ShownTall(st As Sophie) As Number
+    Ifte(ModeGraphic(Mode(st)), 512, 500)
+
+Rem A physical colour as the shell draws it: bit 0 red, 1 green, 2 blue.
+Def PhysicalColor(p As Number) As Number
+    Color(255 * (p Mod 2), 255 * (Floor(p / 2) Mod 2), 255 * (Floor(p / 4) Mod 2))
+
+Rem The palette for the image: logical colour i shows its physical
+Rem colour from the state; MODE 7 is white on black.
+Def ScreenPalette(st As Sophie) As List Of Number
+    If Mode(st) = 7 Then
+        { Color(0, 0, 0), Color(255, 255, 255) }
+    Else
+        Map(Range(0, 15), Fn(i) => PhysicalColor(PhysicalOf(st, i)))
+
+Rem The window painted: black everywhere, the screen at the left, scaled
+Rem to 640 wide. The sidebar is the shell's to draw after this, and the
+Rem caller blits.
 Def PaintScreen(sc As Scribbler, st As Sophie, cursorOn As Boolean) As Scribbler
-    ScribblerIndexed(ScribblerFill(sc, 0, 0, 0), Mode7Image(Mem(st), TextX(st), TextY(st), cursorOn), 0, 0, imageWide, imageTall, Mode7Palette())
+    ScribblerIndexed(ScribblerFill(sc, 0, 0, 0), ScreenImage(st, cursorOn), 0, 0, imageWide, ShownTall(st), ScreenPalette(st))

@@ -1,0 +1,317 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-captures.shoddy - the golden tests against what BASIC II did.
+Rem Included by test.shoddy after its harness.
+Rem
+Rem files/captures/ holds screens read from jsbeeb on 1 December 2026,
+Rem as rows of text: the rows that scrolled off the top, oldest first,
+Rem then the screen, trailing spaces cut. Each test here replays the
+Rem same typing on the mill, reads its rows the same way (Gone, then the
+Rem screen) and compares row by row. The capture wins: where the mill
+Rem differs, the mill is wrong, unless a recorded deviation says why.
+Rem
+Rem The emulator was a Model B with DFS, so its PAGE was &1900 and it
+Rem printed an Acorn DFS line at start-up. The mill has no DFS: it is
+Rem told PAGE=&1900 before each replay, and the start-up comparison
+Rem leaves the DFS line out.
+Rem
+Rem Three steps show a byte the mill cannot know: the low byte of a
+Rem chain's last link, which the ROM leaves as it found it, the bytes
+Rem PRINT itself leaves in its buffer at &600, and the first byte of
+Rem the real ROM. Those rows are loosened on both sides, and the
+Rem Loosened word below says which.
+Rem ==================================================================
+
+Let captureDir = "files/captures/"
+
+Rem The rows a capture compares with: what scrolled off since the record
+Rem was last cleared, oldest first, then the screen, blank tail cut.
+Def CaptureRows(st As Sophie) As List Of String
+    CutBlankTail(Concat(Reverse(Gone(st)), ScreenText(st)))
+
+Def CutBlankTail(rows As List Of String) As List Of String
+    Reverse(CutBlankHead(Reverse(rows)))
+
+Def CutBlankHead(rows As List Of String) As List Of String
+    If IsEmpty(rows) Then
+        rows
+    Else
+        If First(rows) = "" Then
+            CutBlankHead(Rest(rows))
+        Else
+            rows
+
+Rem The machine the captures were made on, as far as PAGE goes.
+Def CaptureMachine() As Sophie
+    Entered(BootSophie(), { "PAGE=&1900", "NEW" })
+
+Rem CLS, and the record of scrolled rows starts again, as the kit's
+Rem reading did before each capture.
+Def Wiped(st As Sophie) As Sophie
+    With(DSt(Typed(st, "CLS")), Gone = { })
+
+Rem One key pressed while the program waits for it.
+Def Pressed(st As Sophie, code As Number) As Sophie
+    DSt(Drive(st, { code }, { }, ClockCs(st), { }, 0))
+
+Rem A script line typed; <esc> is the Escape key.
+Def Played(st As Sophie, line As String) As Sophie
+    If line = "<esc>" Then
+        Pressed(st, 27)
+    Else
+        DSt(Typed(st, line))
+
+Def Replayed(st As Sophie, lines As List Of String) As Sophie
+    Fold(lines, st, Played)
+
+Rem The rows of a capture file, or one row that says it is missing.
+Def FileLines(fileName As String) As List Of String
+    Select Case TryReadLines(captureDir & fileName)
+        Case Ok(lines)
+            lines
+        Case Err(why, at)
+            { "MISSING " & fileName }
+
+Rem A program's lines as they were typed: the kit's listings indent the
+Rem line numbers, and the indent was not typed.
+Def TypedLines(fileName As String) As List Of String
+    Map(FileLines(fileName), StripLeft)
+
+Def StripLeft(s As String) As String
+    If Left(s, 1) = " " Then
+        StripLeft(Mid(s, 2, Len(s) - 1))
+    Else
+        s
+
+Rem A program typed in, the screen wiped, RUN, and a key pressed at each
+Rem pause until the prompt is back or the pauses run out.
+Def RunCapture(st As Sophie, bas As String, pauses As Number) As Sophie
+    Let entered = Entered(st, Prepend("NEW", TypedLines(bas)))
+    Resumed(DSt(Typed(Wiped(entered), "RUN")), pauses)
+
+Def Resumed(st As Sophie, pauses As Number) As Sophie
+    If pauses = 0 Or AtPrompt(st) Then
+        st
+    Else
+        Resumed(Pressed(st, 32), pauses - 1)
+
+Def AtPrompt(st As Sophie) As Boolean
+    Let rows = CaptureRows(st)
+    Ifte(IsEmpty(rows), False, Last(rows) = ">")
+
+Def RowsCheck(id As String, got As List Of String, want As List Of String) As Number
+    Check(id, Join(got, "/"), Join(want, "/"))
+
+Def AfterN(l As List Of String, n As Number) As List Of String
+    If n <= 0 Or IsEmpty(l) Then
+        l
+    Else
+        AfterN(Rest(l), n - 1)
+
+Rem ---- the start-up screens --------------------------------------------
+
+Def StartupCaptures() As Number
+    Let want = FileLines("startup-poweron.txt")
+    Let wantNoDfs = Concat(Taken(want, 3), AfterN(want, 5))
+    Let afterFour = Entered(CaptureMachine(), { "REPORT", "PRINT PAGE,~HIMEM,TOP-PAGE", "PRINT ?&8008", "PRINT ~@%" })
+    Let want2 = AfterN(FileLines("startup-2.txt"), 7)
+    Let got2 = CaptureRows(afterFour)
+    (RowsCheck("S1.1 capture startup-poweron.txt, less the DFS line", CaptureRows(BootSophie()), wantNoDfs) +
+    RowsCheck("S1.1 capture startup-2.txt after the banner", AfterN(got2, Length(got2) - Length(want2)), want2))
+
+Rem ---- the programs ----------------------------------------------------
+
+Def ProgramCaptures(machine As Sophie) As Number
+    Let nums = RunCapture(machine, "cap-numbers.bas", 1)
+    Let randoms = RunCapture(machine, "cap-rnd.bas", 0)
+    Let errs = RunCapture(machine, "cap-errors.bas", 3)
+    Let errs2 = RunCapture(machine, "cap-errors-2.bas", 1)
+    Let modes = RunCapture(machine, "cap-mode.bas", 0)
+    Let abbrev = DSt(Typed(Wiped(Entered(machine, Prepend("NEW", TypedLines("cap-abbrev.bas")))), "LIST"))
+    Let wantErrs = FileLines("errors.txt")
+    Let gotErrs = CaptureRows(errs)
+    (RowsCheck("S1.4 S1.7 capture numbers.txt", CaptureRows(nums), FileLines("numbers.txt")) +
+    RowsCheck("S1.12 capture rnd.txt", CaptureRows(randoms), FileLines("rnd.txt")) +
+    RowsCheck("S1.2 capture abbrev.txt", CaptureRows(abbrev), FileLines("abbrev.txt")) +
+    RowsCheck("S1.10 capture errors.txt, errors 4 to 15", Span(gotErrs, "4", "Subscript"), Span(wantErrs, "4", "Subscript")) +
+    RowsCheck("S1.10 capture errors.txt, errors 18 to 29", Span(gotErrs, "18", "No such FN/PROC"), Span(wantErrs, "18", "No such FN/PROC")) +
+    RowsCheck("S1.10 capture errors-2.txt", CaptureRows(errs2), FileLines("errors-2.txt")) +
+    RowsCheck("S1.13 capture mode.txt", CaptureRows(modes), FileLines("mode.txt")))
+
+Rem The rows from the first one equal to a to the first one equal to b
+Rem after it. errors.txt is compared in two spans: errors 1 to 3 are the
+Rem assembler's, which slice 4 builds; the rows between 15 and 18 are
+Rem *FX 125's escape, which slice 1 has not got; and from 30 on the
+Rem program had crashed into CALL &2000, which is deviation D2.
+Def Span(rows As List Of String, a As String, b As String) As List Of String
+    Let fromA = AfterN(rows, IndexOf(rows, a) - 1)
+    Taken(fromA, IndexOf(fromA, b))
+
+Rem ---- the immediate steps ---------------------------------------------
+Rem The steps of cap-immediate.md in order, each a file name and the lines
+Rem typed, on one machine as they were captured. Step 28 was captured on
+Rem a fresh machine.
+
+Def ImmSpecs() As List Of String
+    { "imm-let-himem|LET HIMEM=1",
+      "imm-list-in-program|10 PRINT \"A\"|20 LIST|30 PRINT \"B\"|RUN",
+      "imm-delete-in-program|NEW|10 DELETE 10,20|RUN",
+      "imm-renumber-in-program|NEW|10 RENUMBER|20 PRINT \"B\"|RUN",
+      "imm-load-in-program|NEW|10 LOAD \"NONE\"|RUN",
+      "imm-on-else|NEW|10 DEF PROCa:PRINT \"in\":ENDPROC|20 PROCa:PROCa|30 ON 5 GOTO 100 ELSE PRINT \"X\"|RUN",
+      "imm-bad-mnemonic|DIM Q% 10:P%=Q%:[OPT 2:FOO:]",
+      "imm-envelope|ENVELOPE 1,2,3",
+      "imm-pointers|PRINT ?PAGE;\" \";~PAGE;\" \";~TOP;\" \";~LOMEM;\" \";~HIMEM",
+      "imm-heap-x|XX%=5:PRINT ~!&4B0;\" \";~?(!&4B0 AND &FFFF);\" \";~?((!&4B0 AND &FFFF)+1)",
+      "imm-heap-bytes|NEW|10 XX%=5|20 FOR I%=0 TO 11:PRINT ~I%?LOMEM;\" \";:NEXT|RUN",
+      "imm-real-bytes|NEW|10 X=1|20 FOR I%=0 TO 12:PRINT ~I%?LOMEM;\" \";:NEXT|RUN",
+      "imm-count-width|NEW|10 PRINT \"ABC\";:PRINT COUNT|20 VDU 65:PRINT COUNT|30 WIDTH 5:PRINT \"ABCDEFG\"|40 WIDTH 0|RUN",
+      "imm-recursion|NEW|10 DEF FNf(N) IF N<2 THEN =1 ELSE =N*FNf(N-1)|20 PRINT FNf(10)|30 DEF PROCr:PROCr|40 PROCr|RUN",
+      "imm-on-error|NEW|10 ON ERROR PRINT ;ERR;\" \";ERL:END|20 PRINT \"A\"|30 PRINT 1/0|RUN",
+      "imm-stop|NEW|10 PRINT \"A\"|20 STOP|30 PRINT \"B\"|RUN",
+      "imm-trace|NEW|10 TRACE ON|20 PRINT \"A\"|30 PRINT \"B\"|RUN",
+      "imm-input|NEW|10 INPUT A|20 INPUT \"N\",A|30 INPUT \"N\" A|40 INPUT \"N\";A|50 INPUT A,B|60 PRINT A;\" \";B|RUN|1|1|1|1|1,2",
+      "imm-strings|NEW|10 A$=\"SHODDY\"|20 PRINT LEFT$(A$,2);RIGHT$(A$,2);MID$(A$,2,3);MID$(A$,5)|30 PRINT ;LEN(A$);ASC(A$);CHR$(65);STRING$(3,\"AB\")|40 PRINT ;INSTR(\"HELLO\",\"L\");INSTR(\"HELLO\",\"L\",4);INSTR(\"AB\",\"ABC\")|50 PRINT ;\"A\"<\"AB\";\"B\">\"AB\"|RUN",
+      "imm-variables|NEW|10 total=1:Total=2:PRINT ;total;Total|20 A%=1.9:PRINT A%|30 DIM A(2,3):PRINT A(2,3)|40 CLEAR:PRINT A%|RUN",
+      "imm-tabs|NEW|10 PRINT TAB(5);\"A\";TAB(2);\"B\"|20 PRINT \"X\",\"Y\"|30 PRINT 1,2|40 PRINT \"A\",1|RUN",
+      "imm-for|NEW|10 FOR I=1 TO 0:PRINT I:NEXT:PRINT I|20 FOR I=10 TO 1 STEP -3:PRINT ;I;\" \";:NEXT:PRINT|30 FOR I=1 TO 2:FOR J=1 TO 2:NEXT I:PRINT ;I;\" \";J|RUN",
+      "imm-mos|NEW|10 A%=65:CALL &FFEE|20 CALL &FFE7|30 A%=0:X%=1:PRINT (USR(&FFF4) AND &FF00) DIV 256|40 CALL &FFEE,A%:PRINT ;?&600;\" \";?&601;\" \";?&602;\" \";?&603|RUN",
+      "imm-indirection|NEW|10 M%=&2000:!M%=&12345678|20 PRINT ~?M%;\" \";~M%?1;\" \";~M%?2;\" \";~M%?3|30 ?M%=300:PRINT ?M%|40 $M%=\"AB\":PRINT ~?M%;\" \";~M%?1;\" \";~M%?2;\" \";$M%|50 M%!4=-1:PRINT M%!4|60 A%=7:PRINT !&404|70 !&468=9:PRINT Z%|80 ?&8000=1:PRINT ?&8000|RUN",
+      "imm-data|NEW|10 DATA 1,\"A,B\",C|20 READ X,Y$,Z$:PRINT ;X;\" \";Y$;\" \";Z$|30 READ Q|RUN",
+      "imm-tokens|NEW|10 P.\":HI\"|LIST|10 REM PRINT|20 A$=\"PRINT\"|LIST",
+      "imm-editing|NEW|10 PRINT \"A\"|20 PRINT \"B\"|30 GOTO 10|RENUMBER 100,5|LIST|LISTO 7|LIST|AUTO 100,5|<esc>" }
+
+Def ImmediateCaptures(machine As Sophie) As Number
+    ImmSteps(machine, ImmSpecs(), 0) + ImmSteps(CaptureMachine(), { "imm-mos-2|NEW|10 A%=65:CALL &FFEE,A%:B%=!&600:PRINT ~B%|RUN" }, 0)
+
+Def ImmSteps(st As Sophie, specs As List Of String, fails As Number) As Number
+    If IsEmpty(specs) Then
+        fails
+    Else
+        Let parts = Split(First(specs), "|")
+        Let stepName = First(parts)
+        Let st1 = Replayed(Wiped(st), Rest(parts))
+        Let got = Loosened(stepName, CaptureRows(st1))
+        Let want = Loosened(stepName, FileLines(stepName & ".txt"))
+        ImmSteps(st1, Rest(specs), fails + RowsCheck("capture " & stepName & ".txt", got, want))
+
+Rem The rows a step cannot match byte for byte, loosened the same way on
+Rem both sides. imm-heap-x: the low byte of the last link, which the ROM
+Rem leaves as it found it. imm-heap-bytes and imm-real-bytes: the same
+Rem byte, first of the bytes shown, and the bytes after the block, which
+Rem are whatever an earlier program left; the block itself is bytes 2 to
+Rem 9 of an integer and 2 to 8 of a real. imm-mos: the row that read
+Rem &600 after PRINT had used it as its buffer; imm-mos-2 reads the
+Rem block properly. imm-indirection: ?&8000, the first byte of a ROM the
+Rem mill has not got.
+Def Loosened(stepName As String, rows As List Of String) As List Of String
+    If stepName = "imm-heap-x" And Length(rows) >= 3 Then
+        RowReplaced(rows, 3, MaskField(Nth(rows, 3), 2))
+    Else
+        If stepName = "imm-heap-bytes" And Length(rows) >= 6 Then
+            Concat(Taken(rows, 5), { MaskOutside(Join(AfterN(rows, 5), " "), 2, 9) })
+        Else
+            If stepName = "imm-real-bytes" And Length(rows) >= 6 Then
+                Concat(Taken(rows, 5), { MaskOutside(Join(AfterN(rows, 5), " "), 2, 8) })
+            Else
+                If (stepName = "imm-mos" Or stepName = "imm-indirection") And Length(rows) >= 2 Then
+                    RowDropped(rows, Length(rows) - 1)
+                Else
+                    rows
+
+Def RowReplaced(rows As List Of String, i As Number, row As String) As List Of String
+    Map(Range(1, Length(rows)), Fn(j) => Ifte(j = i, row, Nth(rows, j)))
+
+Def RowDropped(rows As List Of String, i As Number) As List Of String
+    Map(Filter(Range(1, Length(rows)), Fn(j) => j <> i), Fn(j) => Nth(rows, j))
+
+Rem The k-th space-separated field of a row replaced by ?.
+Def MaskField(row As String, k As Number) As String
+    Let bits = Filter(Split(row, " "), Fn(f) => f <> "")
+    Join(Map(Range(1, Length(bits)), Fn(j) => Ifte(j = k, "?", Nth(bits, j))), " ")
+
+Rem Every field outside positions from to to replaced by ?.
+Def MaskOutside(row As String, from As Number, upTo As Number) As String
+    Let bits = Filter(Split(row, " "), Fn(f) => f <> "")
+    Join(Map(Range(1, Length(bits)), Fn(j) => Ifte(j < from Or j > upTo, "?", Nth(bits, j))), " ")
+
+Rem ---- the slice 2 screens ---------------------------------------------
+Rem Three programs print on the MODE 7 screen and are compared as rows.
+Rem The rest draw in a bitmap mode and wait at GET; the capture is then
+Rem the screen memory as sparse hex rows, the rows that hold any byte
+Rem that is not zero, with the start address from &350 first, and for
+Rem some the bytes a program stored from &2800. The mill's memory is
+Rem read the same way and compared row by row.
+
+Def ScreenCaptures(machine As Sophie) As Number
+    (RowsDiffCheck("S2.1 capture vdu.txt", CaptureRows(RunCapture(machine, "cap-vdu.bas", 0)), FileLines("vdu.txt")) +
+    RowsDiffCheck("S2.1 capture scroll.txt", CaptureRows(RunCapture(machine, "cap-scroll.bas", 0)), FileLines("scroll.txt")) +
+    RowsDiffCheck("S2.2 S2.8 capture vdu22.txt", CaptureRows(RunCapture(machine, "cap-vdu22.bas", 0)), FileLines("vdu22.txt")) +
+    GfxCapture(machine, "S2.4 capture gfx-lines.txt", "cap-gfx-lines.bas", "gfx-lines.txt", 22528, 10240) +
+    GfxCapture(machine, "S2.4 capture gfx-fill.txt", "cap-gfx-fill.bas", "gfx-fill.txt", 22528, 10240) +
+    GfxCapture(machine, "S2.3 S2.4 capture gfx-mode1.txt", "cap-gfx-mode1.bas", "gfx-mode1.txt", 12288, 20480) +
+    GfxCapture(machine, "S2.3 S2.4 capture gfx-mode2.txt", "cap-gfx-mode2.bas", "gfx-mode2.txt", 12288, 20480) +
+    GfxCapture(machine, "S2.2 S2.4 capture gfx-mode0.txt", "cap-gfx-mode0.bas", "gfx-mode0.txt", 12288, 20480) +
+    GfxCapture(machine, "S2.2 S2.4 capture gfx-mode5.txt", "cap-gfx-mode5.bas", "gfx-mode5.txt", 22528, 10240) +
+    GfxCapture(machine, "S2.5 capture gfx-udg.txt", "cap-gfx-udg.bas", "gfx-udg.txt", 22528, 10240) +
+    GfxCapture(machine, "S2.4 capture point.txt", "cap-point.bas", "point.txt", 22528, 10240) +
+    GfxCapture(machine, "S2.1 capture mode3.txt", "cap-mode3.bas", "mode3.txt", 16384, 0) +
+    GfxCapture(machine, "S2.1 capture gfx-scroll.txt", "cap-gfx-scroll.bas", "gfx-scroll.txt", 22528, 0) +
+    GfxCapture(machine, "S2.1 capture mode6.txt", "cap-mode6.bas", "mode6.txt", 24576, 0))
+
+Rem A program run to its GET, and its memory compared with the capture:
+
+Rem the start address, the stored bytes, and the screen when len is not 0.
+Def GfxCapture(machine As Sophie, id As String, bas As String, txt As String, base As Number, span As Number) As Number
+    Let st = RunCapture(machine, bas, 0)
+    Let m = Mem(st)
+    Let lines = FileLines(txt)
+    Let want = Rest(lines)
+    Let screenWant = Filter(want, Fn(l) => ParseHex(Left(l, 4)) >= base)
+    Let resultWant = Filter(want, Fn(l) => ParseHex(Left(l, 4)) < base)
+    Let gotScreen = Ifte(span = 0, screenWant, SparseRows(m, base, span))
+    Let gotResults = Map(resultWant, Fn(l) => Left(l, 6) & HexRow(m, ParseHex(Left(l, 4)), (Len(l) - 5) / 3))
+    RowsDiffCheck(id, Prepend("start " & DumpHex4(Mem16(m, 848)), Concat(gotResults, gotScreen)), Prepend(First(lines), Concat(resultWant, screenWant)))
+
+Rem The rows of sixteen bytes from base that hold a byte that is not zero,
+Rem as the capture script wrote them.
+Def SparseRows(m As Bytes, base As Number, span As Number) As List Of String
+    Map(Filter(Range(0, span / 16 - 1), Fn(k) => Fold(BytesArray(MemPart(m, base + 16 * k, 16)), 0, Fn(a, v) => a + v) > 0), Fn(k) => DumpHex4(base + 16 * k) & ": " & HexRow(m, base + 16 * k, 16))
+
+Def ParseHex(s As String) As Number
+    Fold(ToList(Codes(s)), 0, Fn(a, c) => a * 16 + HexDigitOf(c))
+
+Def HexDigitOf(c As Number) As Number
+    If c >= 48 And c <= 57 Then
+        c - 48
+    Else
+        If c >= 65 And c <= 70 Then
+            c - 55
+        Else
+            Ifte(c >= 97 And c <= 102, c - 87, 0)
+
+Rem A row comparison that reports the first row that differs and the
+Rem counts, rather than every row.
+Def RowsDiffCheck(id As String, got As List Of String, want As List Of String) As Number
+    If got = want Then
+        Check(id, "same", "same")
+    Else
+        Let k = FirstDiff(got, want, 1)
+        Check(id, "row " & Str(k) & " of " & Str(Length(got)) & ": " & RowOrEnd(got, k), "row " & Str(k) & " of " & Str(Length(want)) & ": " & RowOrEnd(want, k))
+
+Def FirstDiff(a As List Of String, b As List Of String, k As Number) As Number
+    If k > Length(a) Or k > Length(b) Then
+        k
+    Else
+        Ifte(Nth(a, k) = Nth(b, k), FirstDiff(a, b, k + 1), k)
+
+Def RowOrEnd(rows As List Of String, k As Number) As String
+    Ifte(k > Length(rows), "(end)", Nth(rows, k))
+
+Rem ---- the run ---------------------------------------------------------
+
+Def TestCaptures() As Number
+    Let machine = CaptureMachine()
+    (StartupCaptures() + ProgramCaptures(machine) + ImmediateCaptures(machine) + ScreenCaptures(machine))

@@ -34,7 +34,7 @@ Def Statement(st As Sophie, pos As Number) As Go
                     FnReturn(st, p + 1)
                 Else
                     If c = 42 Then
-                        GoErr(st, 254)
+                        StarStmt(st, p + 1)
                     Else
                         If c = 91 Then
                             GoErr(st, 16)
@@ -156,7 +156,9 @@ Def Keyword(st As Sophie, c As Number, a As Number) As Go
         Case 253
             UntilStmt(st, a)
         Case 224
-            GoPrompt(st)
+            Rem END with anything after it is a Syntax error, as the
+            Rem capture of 1 December 2026 shows for END 1.
+            Ifte(AtEnd(st, a), GoPrompt(st), GoErr(st, 16))
         Case 250
             ErrZero(st, "STOP")
         Case 244, 221, 220
@@ -178,7 +180,9 @@ Def Keyword(st As Sophie, c As Number, a As Number) As Go
         Case 252
             TraceStmt(st, a)
         Case 246
-            GoOn(OutNewline(OutText(OutNewline(st), ErrText(st))), a)
+            Rem REPORT: a new line and the text, nothing after it, as the
+            Rem capture of 1 December 2026 shows.
+            GoOn(OutText(OutNewline(st), ErrText(st)), a)
         Case 239
             VduStmt(st, a)
         Case 219
@@ -193,6 +197,46 @@ Def Keyword(st As Sophie, c As Number, a As Number) As Go
             CallStmt(st, a)
         Case 249
             RunStmt(st)
+        Case 202, 203, 201, 199, 204, 198, 200
+            PromptOnly(st, c, a)
+        Case 251
+            WithInt(st, Eval(st, a), Fn(st1, n, at) => GoOn(OutByte(OutByte(st1, 17), Wrap(n, 256)), at))
+        Case 230
+            GcolStmt(st, a)
+        Case 236
+            PlotStmt(st, a, 4)
+        Case 223
+            PlotStmt(st, a, 5)
+        Case 240
+            WithInt(st, Eval(st, a), Fn(st1, k, at) => AfterComma(st1, at, Fn(st2, at2) => PlotStmt(st2, at2, Wrap(k, 256))))
+        Case 218
+            GoOn(OutByte(st, 16), a)
+        Case 212
+            GoOn(st, SkipStatement(st, a))
+        Case 226
+            EnvelopeStmt(st, a, 1)
+        Case 213
+            Ifte(TokAt(st, a) = 35, GoErr(st, 254), GoErr(st, 45))
+        Case 205, 215, 255, 217
+            GoErr(st, 254)
+        Case Else
+            GoErr(st, 4)
+
+Rem Whether a program line is running rather than the prompt's line.
+Def InProgram(st As Sophie) As Boolean
+    Mem16(Mem(st), zpCurLine) <> 0
+
+Rem The prompt's own commands. Inside a program each is a Syntax error,
+Rem as the captures of 1 December 2026 show for LIST, DELETE, RENUMBER
+Rem and LOAD.
+Def PromptOnly(st As Sophie, c As Number, a As Number) As Go
+    If InProgram(st) Then
+        GoErr(st, 16)
+    Else
+        PromptCommand(st, c, a)
+
+Def PromptCommand(st As Sophie, c As Number, a As Number) As Go
+    Select Case c
         Case 202
             NewStmt(st)
         Case 203
@@ -205,14 +249,47 @@ Def Keyword(st As Sophie, c As Number, a As Number) As Go
             RenumberStmt(st, a)
         Case 198
             AutoStmt(st, a)
-        Case 251, 230, 236, 223, 240, 218, 212, 226
-            GoOn(st, SkipStatement(st, a))
-        Case 213
-            Ifte(TokAt(st, a) = 35, GoErr(st, 254), GoErr(st, 45))
-        Case 200, 205, 215, 255, 217
-            GoErr(st, 254)
         Case Else
-            GoErr(st, 4)
+            GoErr(st, 254)
+
+Rem ENVELOPE takes fourteen values with commas between; fewer is Missing
+Rem comma, as ENVELOPE 1,2,3 shows in the capture of 1 December 2026.
+Rem Slice 5 gives the values a meaning.
+Def EnvelopeStmt(st As Sophie, a As Number, k As Number) As Go
+    WithInt(st, Eval(st, a), Fn(st1, n, at) => EnvelopeNext(st1, at, k))
+
+Def EnvelopeNext(st As Sophie, at As Number, k As Number) As Go
+    If k = 14 Then
+        GoOn(st, at)
+    Else
+        If TokAt(st, at) = 44 Then
+            EnvelopeStmt(st, TokAfter(st, at) + 1, k + 1)
+        Else
+            GoErr(st, 5)
+
+Rem ---- the screen statements -------------------------------------------
+Rem COLOUR, GCOL, MOVE, DRAW, PLOT and CLG send VDU bytes, as the ROM did,
+Rem so the driver in sophie-vdu.shoddy is the one place the screen changes.
+
+Rem A comma at at, then k on the address after it; Missing , without one.
+Def AfterComma(st As Sophie, at As Number, k As [ Sophie Number -- Go ]) As Go
+    If TokAt(st, at) = 44 Then
+        Call(k, st, TokAfter(st, at) + 1)
+    Else
+        GoErr(st, 5)
+
+Rem GCOL a,n: VDU 18,a,n.
+Def GcolStmt(st As Sophie, a As Number) As Go
+    WithInt(st, Eval(st, a), Fn(st1, act, at) => AfterComma(st1, at, Fn(st2, at2) => WithInt(st2, Eval(st2, at2), Fn(st3, n, at3) => GoOn(OutByte(OutByte(OutByte(st3, 18), Wrap(act, 256)), Wrap(n, 256)), at3))))
+
+Rem MOVE x,y, DRAW x,y and PLOT k,x,y: VDU 25,k,x;y;.
+Def PlotStmt(st As Sophie, a As Number, k As Number) As Go
+    WithInt(st, Eval(st, a), Fn(st1, x, at) => AfterComma(st1, at, Fn(st2, at2) => WithInt(st2, Eval(st2, at2), Fn(st3, y, at3) => GoOn(PlotBytes(st3, k, x, y), at3))))
+
+Def PlotBytes(st As Sophie, k As Number, x As Number, y As Number) As Sophie
+    Let ux = Wrap(x, 65536)
+    Let uy = Wrap(y, 65536)
+    OutByte(OutByte(OutByte(OutByte(OutByte(OutByte(st, 25), k), ux Mod 256), Floor(ux / 256)), uy Mod 256), Floor(uy / 256))
 
 Rem ---- assignment ------------------------------------------------------
 
@@ -254,10 +331,11 @@ Def Assign(st As Sophie, p As Number) As Go
 Def Stored(st As Sophie, addr As Number, kind As Number, v As BV, at As Number) As Go
     WithMem(st, WriteVar(Mem(st), addr, kind, v), Fn(st1) => GoOn(st1, at))
 
-Rem LET and then an assignment; LET before a pseudo-variable is a mistake.
+Rem LET and then an assignment; LET before a pseudo-variable is a Syntax
+Rem error, as LET HIMEM=1 shows in the capture of 1 December 2026.
 Def LetStmt(st As Sophie, a As Number) As Go
     If TokAt(st, a) >= 128 Then
-        GoErr(st, 4)
+        GoErr(st, 16)
     Else
         Assign(st, TokAfter(st, a))
 
@@ -679,7 +757,9 @@ Def NextStmt(st As Sophie, a As Number) As Go
             Case TgOk(st1, addr, kind, at)
                 NextVar(st1, addr, at)
             Case TgErr(st1, code)
-                GoErr(st1, Ifte(code = 26, 33, code))
+                Rem NEXT K with no K is a Syntax error, as the capture of
+                Rem 1 December 2026 shows; with a K it is Can't Match FOR.
+                GoErr(st1, Ifte(code = 26, 16, code))
             Case TgWait(need)
                 GoWait(WaitState(st), need)
 
@@ -763,7 +843,8 @@ Def ProcStmt(st As Sophie, a As Number) As Go
     If defAt = 0 Then
         GoErr(st, 29)
     Else
-        WithValue(st, CallWithArgs(st, a + BytesLen(name), defAt, frameProc), Fn(st1, body, at) => GoOn(AtLineOf(st1, NumOf(body)), NumOf(body)))
+        Let st0 = With(st, Mem = DefCached(Mem(st), False, name, defAt))
+        WithValue(st0, CallWithArgs(st0, a + BytesLen(name), defAt, frameProc), Fn(st1, body, at) => GoOn(AtLineOf(st1, NumOf(body)), NumOf(body)))
 
 Rem The state with the current line set to the line that holds address a.
 Def AtLineOf(st As Sophie, a As Number) As Sophie
@@ -937,7 +1018,9 @@ Def DimArray(st As Sophie, name As Bytes, at As Number) As Go
     Select Case Subscripts(st, at, { })
         Case EvOk(st1, subs, after)
             Let sizes = Map(IntList(subs), Fn(i) => i + 1)
-            If Any(sizes, Fn(s) => s < 1) Then
+            Rem A size that will not fit sixteen bits is Bad DIM, not DIM
+            Rem space: DIM Z(100000) says so in the capture.
+            If Any(sizes, Fn(s) => s < 1) Or ArrayCount(sizes) * ValueSize(ElemKind(name)) > 65535 Then
                 GoErr(st1, 10)
             Else
                 WithMem(st1, MakeArray(Mem(st1), name, sizes), Fn(st2) => DimMore(st2, after))
@@ -952,7 +1035,7 @@ Def DimBlock(st As Sophie, name As Bytes, at As Number) As Go
     WithInt(st, Eval(st, at), Fn(st1, n, at2) => DimReserved(st1, name, n, at2))
 
 Def DimReserved(st As Sophie, name As Bytes, n As Number, at As Number) As Go
-    If n < -1 Then
+    If n < -1 Or n > 65535 Then
         GoErr(st, 10)
     Else
         Select Case VarTarget(st, name, at, True)
@@ -961,7 +1044,9 @@ Def DimReserved(st As Sophie, name As Bytes, n As Number, at As Number) As Go
                     Case Ok(taken)
                         WithMem(With(st1, Mem = Fst(taken)), WriteVar(Fst(taken), addr, kind, BInt(Snd(taken))), Fn(st2) => DimMore(st2, at2))
                     Case Err(why, code)
-                        ErrZero(st1, why)
+                        Rem A block that will not fit is DIM space, as DIM Z
+                        Rem 30000 shows in the capture of 1 December 2026.
+                        GoErr(st1, 11)
             Case TgErr(st1, code)
                 GoErr(st1, code)
             Case TgWait(need)
@@ -1122,13 +1207,10 @@ Def VduSent(st As Sophie, n As Number, at As Number) As Go
             GoOn(OutByte(st, u Mod 256), at)
 
 Rem MODE n: refused inside a PROC or FN, or when HIMEM would fall below
-Rem the variables; else HIMEM moves, the stack empties and the screen
-Rem clears.
+Rem the variables; else HIMEM moves, the stack empties and VDU 22 sets up
+Rem and clears the screen.
 Def ModeStmt(st As Sophie, a As Number) As Go
     WithInt(st, Eval(st, a), Fn(st1, n, at) => ModeSet(st1, n, at))
-
-Def ModeHimem(n As Number) As Number
-    Nth({ 12288, 12288, 12288, 16384, 22528, 22528, 24576, 31744 }, (n Mod 8) + 1)
 
 Def ModeSet(st As Sophie, n As Number, at As Number) As Go
     Let m = Mem(st)
@@ -1137,8 +1219,7 @@ Def ModeSet(st As Sophie, n As Number, at As Number) As Go
         GoErr(st, 25)
     Else
         Let m1 = Put16(Put16(m, zpHimem, himem), zpStack, himem)
-        Let m2 = PutPart(m1, himem, BytesNew(romStart - himem, Ifte(n = 7, 32, 0)))
-        GoOn(OutByte(OutByte(With(st, Mem = m2), 22), n), at)
+        GoOn(OutByte(OutByte(With(st, Mem = m1), 22), n), at)
 
 Rem ---- CALL ------------------------------------------------------------
 
@@ -1179,10 +1260,13 @@ Def RunStmt(st As Sophie) As Go
     GoOn(With(st, Mem = Put16(m, zpData, 0)), PageOf(m))
 
 Rem NEW puts &FF where the first line's high byte was; OLD puts 0 back.
+Rem NEW writes the whole end marker, 0D FF, since after PAGE= the byte at
+Rem PAGE is whatever was there; it also turns TRACE off, as the probe of
+Rem 1 December 2026 showed.
 Def NewStmt(st As Sophie) As Go
-    Let m = Mem(st)
+    Let m = Put16(Mem(st), zpTrace, 0)
     Let page = PageOf(m)
-    GoPrompt(Cleared(With(st, Mem = Put16(MemPut(m, page + 1, 255), zpTop, page + 2))))
+    GoPrompt(Cleared(With(st, Mem = Put16(MemPut(MemPut(m, page, 13), page + 1, 255), zpTop, page + 2))))
 
 Def OldStmt(st As Sophie, a As Number) As Go
     Let m = MemPut(Mem(st), PageOf(Mem(st)) + 1, 0)

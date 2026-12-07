@@ -103,7 +103,12 @@ Def FindInChain(m As Bytes, b As Number, tail As Bytes) As Number
         If TailMatches(m, b + 2, tail, 1) Then
             b + 2 + BytesLen(tail) + 1
         Else
-            FindInChain(m, Mem16(m, b), tail)
+            FindInChain(m, LinkAt(m, b), tail)
+
+Rem The block a block links to, or 0 at the end of the chain. The ROM
+Rem ends a chain with a zero high byte alone, so only that byte is asked.
+Def LinkAt(m As Bytes, b As Number) As Number
+    Ifte(MemAt(m, b + 1) = 0, 0, Mem16(m, b))
 
 Def TailMatches(m As Bytes, a As Number, tail As Bytes, k As Number) As Boolean
     If k > BytesLen(tail) Then
@@ -116,10 +121,10 @@ Def TailMatches(m As Bytes, a As Number, tail As Bytes, k As Number) As Boolean
 
 Rem The last block of a chain, or 0 when it is empty.
 Def ChainEnd(m As Bytes, b As Number) As Number
-    If b = 0 Or Mem16(m, b) = 0 Then
+    If b = 0 Or LinkAt(m, b) = 0 Then
         b
     Else
-        ChainEnd(m, Mem16(m, b))
+        ChainEnd(m, LinkAt(m, b))
 
 Rem A new block for the name with a zeroed value of the size given, at the
 Rem heap top: the address of its value, or No room.
@@ -130,7 +135,10 @@ Def MakeVar(m As Bytes, name As Bytes, valueBytes As Number) As Result
     If top + size + 64 > Mem16(m, zpStack) Then
         Err("No room", 0)
     Else
-        Let block = BytesJoin(BytesJoin(BytesOf({ 0, 0 }), BytesJoin(tail, BytesOf({ 0 }))), BytesNew(valueBytes, 0))
+        Rem The ROM ends a chain with a zero high byte and leaves the low
+        Rem byte as it found it; the captures of 1 December 2026 show &0A
+        Rem and &20 there. The mill does the same.
+        Let block = BytesJoin(BytesJoin(BytesOf({ MemAt(m, top), 0 }), BytesJoin(tail, BytesOf({ 0 }))), BytesNew(valueBytes, 0))
         Let m1 = Put16(PutPart(m, top, block), zpVarTop, top + size)
         Let tailBlock = ChainEnd(m1, Mem16(m1, HeadAddr(name)))
         Let m2 = Ifte(tailBlock = 0, Put16(m1, HeadAddr(name), top), Put16(m1, tailBlock, top))
@@ -409,6 +417,22 @@ Def NameMatchFrom(m As Bytes, a As Number, name As Bytes, k As Number) As Boolea
             NameMatchFrom(m, a, name, k + 1)
         Else
             False
+
+Rem A PROC or FN that has been called has a block on the heap, as the
+Rem ROM makes one: the chain for PROC hangs from &4F6 and for FN from
+Rem &4F8, the tail is the name, and the two-byte value is the address
+Rem after the name in the DEF. The capture imm-heap-x.txt of 1 December
+Rem 2026 shows the six bytes PROCa took before XX% was made.
+Def DefCached(m As Bytes, isFn As Boolean, name As Bytes, defAt As Number) As Bytes
+    Let key = BytesJoin(BytesOf({ Ifte(isFn, 124, 123) }), name)
+    If FindVar(m, key) <> 0 Then
+        m
+    Else
+        Select Case MakeVar(m, key, 2)
+            Case Ok(made)
+                Put16(Fst(made), Snd(made), defAt)
+            Case Else
+                m
 
 Rem The name after PROC or FN at p: letters, digits and underscores.
 Def ProcNameAt(m As Bytes, p As Number) As Bytes

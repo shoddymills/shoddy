@@ -2,10 +2,8 @@
 # Build / run the sophie mill (Windows).
 # Unix users: use build.sh (same commands).
 #
-#   ./build.ps1 run              BBC BASIC II, in a window
-#   ./build.ps1 test             the headless suite: no window needed
-#   ./build.ps1 dump NAME        run the BASIC text file NAME with no window
-#                                and write the state to NAME.dump.txt
+#   ./build.ps1 run              BBC BASIC II, at this terminal
+#   ./build.ps1 test             the headless suite: no terminal needed
 #   ./build.ps1 build            weave the program into bin/
 #
 # run is LIVE: it launches from wherever you actually typed .\build.ps1,
@@ -13,14 +11,13 @@
 # your own shell. test stays pinned to this directory: it reads the
 # mill's own fixtures under files/.
 #
-# The test target needs NOTHING - no window, no sound device, no
+# The test target needs NOTHING - no terminal, no window, no
 # network. Everything between a typed line and the bytes it produces is
 # pure, which is the whole reason sophie-core.shoddy and sophie.shoddy
 # are separate files.
 [CmdletBinding()]
 param(
-    [Parameter(Position = 0)][string]$Command = 'run',
-    [Parameter(Position = 1)][string]$Name = ''
+    [Parameter(Position = 0)][string]$Command = 'run'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,17 +44,12 @@ try {
             Invoke-Native { $null | & $Mill run test.shoddy }
             exit $LASTEXITCODE
         }
-        'dump' {
-            Assert-Mill
-            Invoke-Live $OrigLocation { & $Mill run (Join-Path $MillDir 'sophie-dumptool.shoddy') $Name }
-            exit $LASTEXITCODE
-        }
         'build' {
             Invoke-Weave sophie.shoddy
             Write-Host 'woven into bin/'
         }
         default {
-            [Console]::Error.WriteLine('usage: ./build.ps1 [run|test|dump NAME|build]')
+            [Console]::Error.WriteLine('usage: ./build.ps1 [run|test|build]')
             exit 2
         }
     }

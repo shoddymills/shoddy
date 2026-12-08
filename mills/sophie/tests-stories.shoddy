@@ -15,7 +15,7 @@ Def TestS1_3() As Number
     Let three = Program({ "1 GOTO 3", "2 PRINT 2", "3 PRINT 3" })
     Let autoed = Typed(BootSophie(), "AUTO 100,5")
     Let autoSecond = Typed(DSt(autoed), "PRINT 1")
-    Let autoEsc = Drive(DSt(autoSecond), { 27 }, { }, 0, { }, 0)
+    Let autoEsc = Drive(DSt(autoSecond), { 27 }, 0)
     Rem The space after each number is the typed one, stored in the line;
     Rem LISTO 7 adds one more and indents the NEXT and UNTIL lines with
     Rem the body, as the capture of 1 December 2026 shows.
@@ -111,7 +111,7 @@ Def ErrorCases() As List Of String
       "14|PRINT B(1)|Array", "15|DIM C(2):C(3)=1|Subscript", "16|END 1|Syntax error", "18|PRINT 1/0|Division by zero", "19|A$=STRING$(255,\"A\")+\"A\"|String too long",
       "20|PRINT 1E10 AND 1|Too big", "21|PRINT SQR(-1)|-ve root", "22|PRINT LN(0)|Log range", "23|PRINT SIN(1E10)|Accuracy lost", "24|PRINT EXP(100)|Exp range",
       "25|MODE 8|Bad MODE", "26|PRINT ZZ|No such variable", "27|PRINT (1|Missing )", "28|PRINT &|Bad HEX", "29|PROCnone|No such FN/PROC",
-      "30|CALL &2000|Bad call", "32|NEXT|No FOR", "33|K=0:FOR I=1 TO 2:NEXT K|Can't Match FOR", "34|FOR A$=1 TO 2|FOR variable", "36|FOR I=1:NEXT|No TO",
+      "32|NEXT|No FOR", "33|K=0:FOR I=1 TO 2:NEXT K|Can't Match FOR", "34|FOR A$=1 TO 2|FOR variable", "36|FOR I=1:NEXT|No TO",
       "38|RETURN|No GOSUB", "39|ON 1 PRINT|ON syntax", "40|ON 5 GOTO 100,200|ON range", "41|GOTO 9999|No such line", "42|READ X|Out of DATA",
       "43|UNTIL 1|No REPEAT", "45|BPUT 1,2|Missing #" }
 
@@ -161,13 +161,13 @@ Def TestS1_11() As Number
     Let st = BootSophie()
     Let twoAnswers = Typed(DSt(Typed(Program({ "10 INPUT A,B", "20 PRINT ;A;\" \";B" }), "RUN")), "1")
     Let busy = Program({ "10 GOTO 10" })
-    Let running = SophieStep(busy, StepKeys(KeysOf("RUN"), { }, 0))
-    Let escaped = Drive(OutSt(running), { 27 }, { }, 0, { }, 0)
-    Let edited = Drive(st, Concat(ToList(Codes("PRINT 12")), { 127, 51, 13 }), { }, 0, { }, 0)
+    Let running = SophieStep(busy, StepKeys(KeysOf("RUN"), 0))
+    Let escaped = Drive(OutSt(running), { 27 }, 0)
+    Let edited = Drive(st, Concat(ToList(Codes("PRINT 12")), { 127, 51, 13 }), 0)
     Let inkeyWait = Typed(st, "PRINT INKEY(100)")
-    Let inkeyTimed = Drive(DSt(inkeyWait), { }, { }, 100, { }, 0)
+    Let inkeyTimed = Drive(DSt(inkeyWait), { }, 100)
     Let inkeyStrWait = Typed(st, "PRINT \"[\";INKEY$(100);\"]\"")
-    Let inkeyStrTimed = Drive(DSt(inkeyStrWait), { }, { }, 100, { }, 0)
+    Let inkeyStrTimed = Drive(DSt(inkeyStrWait), { }, 100)
     (Check("S1.11 INPUT A prompts ?", PromptOf({ "10 INPUT A" }), "?") +
     Check("S1.11 INPUT with a comma", PromptOf({ "10 INPUT \"N\",A" }), "N?") +
     Check("S1.11 INPUT with a space", PromptOf({ "10 INPUT \"N\" A" }), "N") +
@@ -177,39 +177,24 @@ Def TestS1_11() As Number
     Check("S1.11 INPUT A with X is 0", Answered({ "10 INPUT A", "20 PRINT A" }, "X"), "X/         0/>") +
     Check("S1.11 INPUT A$ stops at the comma", Answered({ "10 INPUT A$", "20 PRINT A$" }, "  hi, there"), "  hi, there/hi/>") +
     Check("S1.11 INPUT LINE takes it all", Answered({ "10 INPUT LINE A$", "20 PRINT A$" }, "  hi, there"), "  hi, there/  hi, there/>") +
-    Check("S1.11 GET from the buffer", Join(LinesOf(DOut(Drive(st, Concat(KeysOf("PRINT GET"), { 65 }), { }, 0, { }, 0))), "/"), "PRINT GET/        65/>") +
-    Check("S1.11 GET$ from the buffer", Join(LinesOf(DOut(Drive(st, Concat(KeysOf("PRINT GET$"), { 66 }), { }, 0, { }, 0))), "/"), "PRINT GET$/B/>") +
-    Check("S1.11 GET waits for a key", Ifte(OutNeed(SophieStep(st, StepKeys(KeysOf("PRINT GET"), { }, 0))) = NeedKey(), "waits", "no"), "waits") +
+    Check("S1.11 GET from the buffer", Join(LinesOf(DOut(Drive(st, Concat(KeysOf("PRINT GET"), { 65 }), 0))), "/"), "PRINT GET/        65/>") +
+    Check("S1.11 GET$ from the buffer", Join(LinesOf(DOut(Drive(st, Concat(KeysOf("PRINT GET$"), { 66 }), 0))), "/"), "PRINT GET$/B/>") +
+    Check("S1.11 GET waits for a key", Ifte(OutNeed(SophieStep(st, StepKeys(KeysOf("PRINT GET"), 0))) = NeedKey(), "waits", "no"), "waits") +
     Check("S1.11 INKEY(100) gives -1 after 100 centiseconds", Join(LinesOf(DOut(inkeyTimed)), "/"), "        -1/>") +
     Check("S1.11 INKEY$(100) gives the empty string", Join(LinesOf(DOut(inkeyStrTimed)), "/"), "[]/>") +
-    Check("S1.11 INKEY(-87) with L held", Join(LinesOf(DOut(TypedAt(st, "PRINT INKEY(-87)", 0, { 76 }))), "/"), "PRINT INKEY(-87)/        -1/>") +
-    Check("S1.11 INKEY(-87) with L up", Said(st, "PRINT INKEY(-87)"), "         0") +
-    Check("S1.11 the game keys", Join(LinesOf(DOut(TypedAt(st, "PRINT ;INKEY(-98);INKEY(-67);INKEY(-73);INKEY(-105)", 0, { 90, 88, 39, 47 }))), "/"), "PRINT ;INKEY(-98);INKEY(-67);INKEY(-73);INKEY(-105)/-1-1-1-1/>") +
-    Check("S1.11 the key table", KeyTableCheck(), "") +
+    Check("S1.11 INKEY(-87) is 0", Said(st, "PRINT INKEY(-87)"), "         0") +
+    Check("S1.11 INKEY$(-87) is empty", Said(st, "PRINT \"[\";INKEY$(-87);\"]\""), "[]") +
+    Check("S1.11 INKEY(-1) is 0", Said(st, "PRINT INKEY(-1)"), "         0") +
     Check("S1.11 Escape stops a running program", Join(LinesOf(DOut(escaped)), "/"), "/Escape at line 10/>") +
-    Check("S1.11 Escape while INPUT waits", Join(LinesOf(DOut(Drive(DSt(Typed(Program({ "10 INPUT A" }), "RUN")), { 27 }, { }, 0, { }, 0))), "/"), "/Escape at line 10/>") +
+    Check("S1.11 Escape while INPUT waits", Join(LinesOf(DOut(Drive(DSt(Typed(Program({ "10 INPUT A" }), "RUN")), { 27 }, 0))), "/"), "/Escape at line 10/>") +
     Check("S1.11 Delete takes the last character back", Join(LinesOf(DOut(edited)), "/"), "PRINT 123/        13/>"))
-
-Rem Every BBC key with a host key: the INKEY number and the scribbler code.
-Def KeyTable() As List Of String
-    { "-66:65", "-101:66", "-83:67", "-51:68", "-35:69", "-68:70", "-84:71", "-85:72", "-38:73", "-70:74", "-71:75", "-87:76", "-102:77",
-      "-86:78", "-55:79", "-56:80", "-17:81", "-52:82", "-82:83", "-36:84", "-54:85", "-100:86", "-34:87", "-67:88", "-69:89", "-98:90",
-      "-40:48", "-49:49", "-50:50", "-18:51", "-19:52", "-20:53", "-53:54", "-37:55", "-22:56", "-39:57",
-      "-99:32", "-74:13", "-113:27", "-97:9", "-90:8", "-106:259", "-1:301", "-2:303", "-26:262", "-122:263", "-58:264", "-42:265",
-      "-33:290", "-114:281", "-115:282", "-116:283", "-21:284", "-117:285", "-118:286", "-23:287", "-119:288", "-120:289",
-      "-24:45", "-25:61", "-121:92", "-72:96", "-57:91", "-88:59", "-73:39", "-89:93", "-103:44", "-104:46", "-105:47" }
-
-Rem The rows whose host key the core disagrees with, joined; empty when
-Rem every row holds.
-Def KeyTableCheck() As String
-    Join(Filter(KeyTable(), Fn(row) => HostKeyFor(Val(First(Split(row, ":")))) <> Val(Nth(Split(row, ":"), 2))), " ")
 
 Rem ---- S1.12 RND, TIME, DATA, TRACE ------------------------------------
 
 Def TestS1_12() As Number
     Let st = BootSophie()
     Let seeded = DSt(Typed(st, "X=RND(-1)"))
-    Let timed = TypedAt(DSt(TypedAt(st, "TIME=0", 1000, { })), "PRINT TIME", 1250, { })
+    Let timed = TypedAt(DSt(TypedAt(st, "TIME=0", 1000)), "PRINT TIME", 1250)
     (Check("S1.12 RND(-1) is -1", Said(st, "X=RND(-1):PRINT X"), "        -1") +
     Check("S1.12 the seed bytes", HexRow(Mem(seeded), zpSeed, 5), "FF FF FF FF 40") +
     Check("S1.12 RND(0) repeats RND(1)", Said(st, "A=RND(1):PRINT RND(0)=A"), "        -1") +
@@ -229,7 +214,6 @@ Def TestS1_13() As Number
     Let firstVar = DSt(Typed(st, "XX%=5"))
     Let real = DSt(Typed(st, "X=1"))
     Let lomem = Mem16(Mem(firstVar), zpLomem)
-    Let poked = DSt(Typed(Program({ "10 MODE 7:?&7C00=65:G=GET" }), "RUN"))
     Let himems = Join(Map(Range(0, 7), Fn(n) => Said(st, "MODE " & Str(n) & ":PRINT ~HIMEM")), "/")
     Let pokes = Typed(st, "FOR I%=1 TO 10000:?&2000=I%:NEXT:PRINT \"ok\"")
     (Check("S1.13 DIM M% 3 reserves four bytes", Said(st, "DIM M% 3:DIM N% 0:PRINT N%-M%"), "         4") +
@@ -246,45 +230,53 @@ Def TestS1_13() As Number
     Check("S1.13 the first integer block, XX% since X% is resident", HexRow(Mem(firstVar), lomem, 9), "00 00 58 25 00 05 00 00 00") +
     Check("S1.13 the first real block", HexRow(Mem(real), Mem16(Mem(real), zpLomem) + 3, 5), "81 00 00 00 00") +
     Check("S1.13 the list head for X", Str(Mem16(Mem(firstVar), 1200)), Str(lomem)) +
-    Check("S1.13 a poke to &7C00 shows", Left(First(Screen(poked)), 1), "A") +
     Check("S1.13 HIMEM in each MODE", himems, "      3000/      3000/      3000/      4000/      5800/      5800/      6000/      7C00") +
     Check("S1.13 LOMEM=&2000", Said(st, "LOMEM=&2000:XX%=5:PRINT ~!&4B0"), "      2000") +
     Check("S1.13 the ROM is zeros", Said(st, "S=0:FOR I%=&8000 TO &BFFF:S=S+?I%:NEXT:PRINT S"), "         1") +
     Check("S1.13 the ROM cannot be written", Said(st, "?&8000=1:PRINT ?&8000"), "         0") +
     Check("S1.13 10,000 pokes finish", Join(Taken(Rest(LinesOf(DOut(pokes))), 1), "/"), "ok"))
 
-Rem ---- S1.14 CALL and USR ----------------------------------------------
+Rem ---- S1.14 the words sophie does not carry ---------------------------
+
+Rem Each statement and function that is Not in Sophie, typed at the
+Rem prompt: the message, and ERR afterwards.
+Def NotInSophieCases() As List Of String
+    { "CALL &FFEE", "PRINT USR(&FFF4)", "PLOT 69,100,100", "MOVE 0,0", "DRAW 100,100", "PRINT POINT(0,0)", "PRINT ADVAL(1)",
+      "OSCLI \"CAT\"", "*FX 0", "*CAT", "X=OPENIN(\"F\")", "X=OPENOUT(\"F\")", "X=OPENUP(\"F\")", "PRINT BGET#1", "BPUT#1,2",
+      "PRINT PTR#1", "PRINT EXT#1", "PRINT EOF#1", "CLOSE#1", "PRINT#1,2", "INPUT#1,A" }
+
+Def NotInSophieCase(st As Sophie, text As String) As Number
+    (Check("S1.14 " & text & " is Not in Sophie", Said(st, text), "Not in Sophie") +
+    Check("S1.14 " & text & " is error 0", Said(DSt(Typed(st, text)), "PRINT ERR"), "         0"))
 
 Def TestS1_14() As Number
     Let st = BootSophie()
-    Let escAcked = OsByte(With(st, Esc = True), 126, 0, 0)
-    Let called = DSt(Typed(st, "CALL &FFEE,A%"))
-    (Check("S1.14 OSWRCH", Said(st, "PRINT \"[\";:A%=65:CALL &FFEE:PRINT \"]\""), "[A]") +
-    Check("S1.14 OSNEWL", SaidAll(st, "PRINT \"A\";:CALL &FFE7:PRINT \"B\""), "A/B") +
-    Check("S1.14 OSBYTE 0", Said(st, "A%=0:X%=1:PRINT (USR(&FFF4) AND &FF00) DIV 256"), "         1") +
-    Check("S1.14 OSBYTE &86 reads the cursor", Said(st, "PRINT TAB(3,2);:A%=&86:U%=USR(&FFF4):PRINT ;(U% AND &FF00) DIV 256;\" \";(U% AND &FF0000) DIV 65536"), "3 2") +
-    Check("S1.14 OSBYTE &7E clears Escape", EscAckText(escAcked), "clear 255") +
-    Check("S1.14 Bad call", Said(st, "CALL &2000"), "Bad call") +
-    Check("S1.14 USR Bad call", Said(st, "PRINT USR(&2000)"), "Bad call") +
-    Check("S1.14 [ is a Syntax error until slice 4", Said(st, "[OPT 0"), "Syntax error") +
-    Check("S1.14 the parameter block", HexRow(Mem(called), stringBuffer, 4), "01 04 04 04"))
-
-Def EscAckText(r As MosR) As String
-    Select Case r
-        Case MosOk(st2, a, x, y)
-            Ifte(Esc(st2), "set", "clear") & " " & Str(x)
-        Case Else
-            "?"
+    Let notIn = Fold(NotInSophieCases(), 0, Fn(acc, text) => acc + NotInSophieCase(st, text))
+    (notIn +
+    Check("S1.14 REPORT prints Not in Sophie", Last(LinesOf(DOut(Typed(DSt(Typed(st, "CALL &FFEE")), "REPORT")))), "Not in Sophie>") +
+    Check("S1.14 Not in Sophie names the line", RanAll({ "10 PRINT \"A\"", "20 MOVE 0,0" }), "A//Not in Sophie at line 20") +
+    Check("S1.14 ON ERROR does not trap it, as no error 0 is trapped", RanAll({ "10 ON ERROR PRINT \"trapped\":END", "20 CALL &FFEE" }), "/Not in Sophie at line 20") +
+    Check("S1.14 MODE 4 moves HIMEM", Said(st, "MODE 4:PRINT ~HIMEM"), "      5800") +
+    Check("S1.14 MODE sends nothing", Ifte(Contains(DOut(Typed(st, "MODE 4")), 22), "VDU 22 sent", "nothing"), "nothing") +
+    Check("S1.14 MODE 8 is Bad MODE", Said(st, "MODE 8"), "Bad MODE") +
+    Check("S1.14 COLOUR GCOL CLG SOUND ENVELOPE are accepted", Said(st, "COLOUR 1:GCOL 0,1:CLG:SOUND 1,-15,100,10:ENVELOPE 1,2,3,4,5,6,7,8,9,10,11,12,13,14:PRINT \"ok\""), "ok") +
+    Check("S1.14 COLOUR sends nothing", Ifte(Contains(DOut(Typed(st, "COLOUR 1")), 17), "VDU 17 sent", "nothing"), "nothing") +
+    Check("S1.14 ENVELOPE with three values", Said(st, "ENVELOPE 1,2,3"), "Missing ,") +
+    Check("S1.14 SOUND with three values", Said(st, "SOUND 1,2,3"), "Missing ,") +
+    Check("S1.14 GCOL evaluates its arguments", Said(st, "GCOL 0,ZZ"), "No such variable") +
+    Check("S1.14 VDU 19 is dropped with its five parameters", Said(st, "VDU 19,0,65,66,67,68:PRINT POS"), "         0") +
+    Check("S1.14 VDU 23 is dropped with its nine parameters", Said(st, "VDU 23,65,65,65,65,65,65,65,65,65:PRINT POS"), "         0") +
+    Check("S1.14 [ is a Syntax error", Said(st, "[OPT 0"), "Syntax error"))
 
 Rem ---- S1.15 the core performs no effect --------------------------------
 
 Rem The core's source files name no word that prints, reads, draws,
 Rem sounds, times or files.
 Def CoreFiles() As List Of String
-    { "sophie-core.shoddy", "sophie-mem.shoddy", "sophie-num.shoddy", "sophie-token.shoddy", "sophie-var.shoddy", "sophie-expr.shoddy", "sophie-stmt.shoddy", "sophie-edit.shoddy", "sophie-mos.shoddy", "sophie-vdu.shoddy", "sophie-glyphs.shoddy" }
+    { "sophie-core.shoddy", "sophie-mem.shoddy", "sophie-num.shoddy", "sophie-token.shoddy", "sophie-var.shoddy", "sophie-expr.shoddy", "sophie-out.shoddy", "sophie-stmt.shoddy", "sophie-edit.shoddy" }
 
 Def EffectWords() As List Of String
-    { "Print(", "Input(", "InputLine(", "InKey(", "ReadFile(", "WriteFile(", "ReadBytes(", "WriteBytes(", "TryReadBytes(", "TryWriteBytes(", "Scribbler", "Sound", "Ticks(", "Clock(", "Rnd(" }
+    { "Print(", "Write(", "Input(", "InputLine(", "InKey(", "Sleep(", "ReadFile(", "WriteFile(", "ReadBytes(", "WriteBytes(", "TryReadBytes(", "TryWriteBytes(", "Scribbler", "Sound", "Ticks(", "Clock(", "Rnd(" }
 
 Def ImpureUses(file As String) As List Of String
     Let src = ReadFile(file)

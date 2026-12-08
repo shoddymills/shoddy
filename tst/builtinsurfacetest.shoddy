@@ -113,7 +113,7 @@ Def BuiltinsD() As List Of String
       "TCPSEND", "TICKS", "TIMES", "TOARRAY", "TOLIST", "TRUE", "TRYBOPEN",
       "TRYDELETEFILE", "TRYREADBYTES", "TRYREADFILE", "TRYREADLINES", "TRYSCRIBBLEROPEN", "TRYTCPCONNECT",
       "TRYTCPREQUEST", "TRYWRITEBYTES", "TRYWRITEFILE", "TUCK", "UPPER", "VAL", "VALOR", "WRAP",
-      "WRITEBYTES", "WRITEFILE", "ZIPWITH", "^" }
+      "WRITE", "WRITEBYTES", "WRITEFILE", "ZIPWITH", "^" }
 
 Rem ---- what is deliberately absent, and the rule that decides --------
 
@@ -126,7 +126,7 @@ Type Rule
     RuleNames As List Of String
 
 Def Excluded() As List Of Rule
-    { RuleHandle(), RuleSocket(), RuleDevice(), RuleEffect(), RuleNoCell(), RuleSpelled(), RuleBytes(), RuleImage() }
+    { RuleHandle(), RuleSocket(), RuleDevice(), RuleEffect(), RuleHalfLine(), RuleNoCell(), RuleSpelled(), RuleBytes(), RuleImage() }
 
 Rem THERE WAS A SEVENTH RULE HERE, and it is gone rather than emptied.
 Rem RuleNoTry excluded DELETEFILE alone, for "aborts on a failure it
@@ -251,6 +251,18 @@ Rem a second thing reading the same keyboard.
 Def RuleEffect() As Rule
     Rule("the engine performs no effect on input: the shell owns the keyboard (R3.2)",
          { "INPUT", "INPUTLINE", "INKEY" })
+
+Rem WRITE is PRINT without the newline, added for the sophie mill's
+Rem terminal shell, whose prompt and echo need half a line. The reckoner
+Rem prints whole lines: PRINT was claimed on the terms that a line
+Rem reported as a loop runs is worth the trade of not being UNDOne, and
+Rem a half line left on the screen between words would leave the tape
+Rem and the screen disagreeing mid-line, which is the thing R3.2 was
+Rem written against. So PRINT is the one writing word the dictionary
+Rem has, and WRITE stays out with a reason rather than drifting in.
+Def RuleHalfLine() As Rule
+    Rule("a word that writes half a line: the reckoner's screen moves a whole line at a time, and PRINT is its one writing word",
+         { "WRITE" })
 
 Rem R4.16: there is no ARRAY cell and no RESULT cell at the keyboard, so
 Rem these have nothing to answer WITH. TOARRAY and TOLIST would be
@@ -416,6 +428,7 @@ Def Main()
     Assert(NoneKnown(st, RuleSpelled()), "NOR A SECOND SPELLING OF A WORD THE DICTIONARY ALREADY HAS")
     Assert(NoneKnown(st, RuleBytes()), "NOR A WORD THAT TAKES OR GIVES A BYTES VALUE")
     Assert(NoneKnown(st, RuleImage()), "NOR A WORD THAT TAKES OR GIVES AN IMAGE, OR A COLOUR FOR ONE")
+    Assert(NoneKnown(st, RuleHalfLine()), "NOR THE WORD THAT WRITES HALF A LINE")
 
     Print("--- the two parts cover the whole surface, once each ---")
     Assert(Length(claimed) + Length(excl) + Length(free) = Length(surface), "CLAIMED PLUS EXCLUDED PLUS FREE IS THE WHOLE DISPATCH, WITH NOTHING COUNTED TWICE")

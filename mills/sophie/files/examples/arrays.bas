@@ -1,0 +1,25 @@
+10 REM Arrays: DIM, a sort and a two-dimensional table
+20 DIM A(9)
+30 FOR I=0 TO 9:A(I)=(I*7) MOD 10:NEXT
+40 PRINT "Before: ";
+50 FOR I=0 TO 9:PRINT ;A(I);" ";:NEXT
+60 PRINT
+70 FOR I=0 TO 8
+80 FOR J=0 TO 8-I
+90 IF A(J)>A(J+1) THEN T=A(J):A(J)=A(J+1):A(J+1)=T
+100 NEXT:NEXT
+110 PRINT "After:  ";
+120 FOR I=0 TO 9:PRINT ;A(I);" ";:NEXT
+130 PRINT
+140 DIM T%(3,3)
+150 FOR R=0 TO 3:FOR C=0 TO 3:T%(R,C)=(R+1)*(C+1):NEXT:NEXT
+160 FOR R=0 TO 3
+170 FOR C=0 TO 3:PRINT ;T%(R,C);" ";:NEXT
+180 PRINT
+190 NEXT
+200 DIM N$(2)
+210 N$(0)="ONE":N$(1)="TWO":N$(2)="THREE"
+220 FOR I=2 TO 0 STEP -1:PRINT N$(I);" ";:NEXT
+230 PRINT
+240 DIM B 3:PRINT "DIM B 3 reserved four bytes from ";B
+250 PRINT A(10)

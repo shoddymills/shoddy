@@ -34,7 +34,7 @@ Def Statement(st As Sophie, pos As Number) As Go
                     FnReturn(st, p + 1)
                 Else
                     If c = 42 Then
-                        StarStmt(st, p + 1)
+                        ErrZero(st, "Not in Sophie")
                     Else
                         If c = 91 Then
                             GoErr(st, 16)
@@ -193,31 +193,28 @@ Def Keyword(st As Sophie, c As Number, a As Number) As Go
             WithInt(st, Eval(st, a), Fn(st1, n, at) => GoOn(With(st1, Mem = MemPut(Mem(st1), zpWidth, Wrap(n, 256))), at))
         Case 208, 209, 210, 211
             PseudoSet(st, c, a)
-        Case 214
-            CallStmt(st, a)
+        Case 214, 236, 223, 240, 255, 217, 207
+            Rem CALL, MOVE, DRAW, PLOT, OSCLI, CLOSE and PTR.
+            ErrZero(st, "Not in Sophie")
         Case 249
             RunStmt(st)
         Case 202, 203, 201, 199, 204, 198, 200
             PromptOnly(st, c, a)
         Case 251
-            WithInt(st, Eval(st, a), Fn(st1, n, at) => GoOn(OutByte(OutByte(st1, 17), Wrap(n, 256)), at))
+            Rem COLOUR n, GCOL a,n, CLG, SOUND a,b,c,d and ENVELOPE's fourteen:
+            Rem the values are evaluated and nothing else happens.
+            Dropped(st, a, 1)
         Case 230
-            GcolStmt(st, a)
-        Case 236
-            PlotStmt(st, a, 4)
-        Case 223
-            PlotStmt(st, a, 5)
-        Case 240
-            WithInt(st, Eval(st, a), Fn(st1, k, at) => AfterComma(st1, at, Fn(st2, at2) => PlotStmt(st2, at2, Wrap(k, 256))))
+            Dropped(st, a, 2)
         Case 218
-            GoOn(OutByte(st, 16), a)
+            GoOn(st, a)
         Case 212
-            GoOn(st, SkipStatement(st, a))
+            Dropped(st, a, 4)
         Case 226
-            EnvelopeStmt(st, a, 1)
+            Dropped(st, a, 14)
         Case 213
-            Ifte(TokAt(st, a) = 35, GoErr(st, 254), GoErr(st, 45))
-        Case 205, 215, 255, 217
+            Ifte(TokAt(st, a) = 35, ErrZero(st, "Not in Sophie"), GoErr(st, 45))
+        Case 205, 215
             GoErr(st, 254)
         Case Else
             GoErr(st, 4)
@@ -226,9 +223,8 @@ Rem Whether a program line is running rather than the prompt's line.
 Def InProgram(st As Sophie) As Boolean
     Mem16(Mem(st), zpCurLine) <> 0
 
-Rem The prompt's own commands. Inside a program each is a Syntax error,
-Rem as the captures of 1 December 2026 show for LIST, DELETE, RENUMBER
-Rem and LOAD.
+Rem The prompt's own commands. Inside a program each is a Syntax error
+Rem on the ROM: LIST, DELETE, RENUMBER and LOAD alike.
 Def PromptOnly(st As Sophie, c As Number, a As Number) As Go
     If InProgram(st) Then
         GoErr(st, 16)
@@ -252,44 +248,20 @@ Def PromptCommand(st As Sophie, c As Number, a As Number) As Go
         Case Else
             GoErr(st, 254)
 
-Rem ENVELOPE takes fourteen values with commas between; fewer is Missing
-Rem comma, as ENVELOPE 1,2,3 shows in the capture of 1 December 2026.
-Rem Slice 5 gives the values a meaning.
-Def EnvelopeStmt(st As Sophie, a As Number, k As Number) As Go
-    WithInt(st, Eval(st, a), Fn(st1, n, at) => EnvelopeNext(st1, at, k))
+Rem n integer values with commas between, evaluated and dropped; fewer
+Rem is Missing comma, as ENVELOPE 1,2,3 shows in the capture of
+Rem 1 December 2026.
+Def Dropped(st As Sophie, a As Number, n As Number) As Go
+    WithInt(st, Eval(st, a), Fn(st1, v, at) => DroppedNext(st1, at, n - 1))
 
-Def EnvelopeNext(st As Sophie, at As Number, k As Number) As Go
-    If k = 14 Then
+Def DroppedNext(st As Sophie, at As Number, n As Number) As Go
+    If n = 0 Then
         GoOn(st, at)
     Else
         If TokAt(st, at) = 44 Then
-            EnvelopeStmt(st, TokAfter(st, at) + 1, k + 1)
+            Dropped(st, TokAfter(st, at) + 1, n)
         Else
             GoErr(st, 5)
-
-Rem ---- the screen statements -------------------------------------------
-Rem COLOUR, GCOL, MOVE, DRAW, PLOT and CLG send VDU bytes, as the ROM did,
-Rem so the driver in sophie-vdu.shoddy is the one place the screen changes.
-
-Rem A comma at at, then k on the address after it; Missing , without one.
-Def AfterComma(st As Sophie, at As Number, k As [ Sophie Number -- Go ]) As Go
-    If TokAt(st, at) = 44 Then
-        Call(k, st, TokAfter(st, at) + 1)
-    Else
-        GoErr(st, 5)
-
-Rem GCOL a,n: VDU 18,a,n.
-Def GcolStmt(st As Sophie, a As Number) As Go
-    WithInt(st, Eval(st, a), Fn(st1, act, at) => AfterComma(st1, at, Fn(st2, at2) => WithInt(st2, Eval(st2, at2), Fn(st3, n, at3) => GoOn(OutByte(OutByte(OutByte(st3, 18), Wrap(act, 256)), Wrap(n, 256)), at3))))
-
-Rem MOVE x,y, DRAW x,y and PLOT k,x,y: VDU 25,k,x;y;.
-Def PlotStmt(st As Sophie, a As Number, k As Number) As Go
-    WithInt(st, Eval(st, a), Fn(st1, x, at) => AfterComma(st1, at, Fn(st2, at2) => WithInt(st2, Eval(st2, at2), Fn(st3, y, at3) => GoOn(PlotBytes(st3, k, x, y), at3))))
-
-Def PlotBytes(st As Sophie, k As Number, x As Number, y As Number) As Sophie
-    Let ux = Wrap(x, 65536)
-    Let uy = Wrap(y, 65536)
-    OutByte(OutByte(OutByte(OutByte(OutByte(OutByte(st, 25), k), ux Mod 256), Floor(ux / 256)), uy Mod 256), Floor(uy / 256))
 
 Rem ---- assignment ------------------------------------------------------
 
@@ -450,7 +422,7 @@ Def PrintItems(st As Sophie, p As Number, pad As Boolean, lastSep As Boolean) As
                                 PrintExpr(st, a + 1, pad, True)
                             Else
                                 If c = 35 Then
-                                    GoErr(st, 254)
+                                    ErrZero(st, "Not in Sophie")
                                 Else
                                     PrintExpr(st, a, pad, False)
 
@@ -512,7 +484,7 @@ Rem text to print before it.
 
 Def InputStmt(st As Sophie, a As Number) As Go
     If TokAt(st, a) = 35 Then
-        GoErr(st, 254)
+        ErrZero(st, "Not in Sophie")
     Else
         If TokAt(st, a) = tkLine Then
             InputItems(st, TokAfter(st, a) + 1, True, 0, True, BytesNew(0, 0))
@@ -757,8 +729,8 @@ Def NextStmt(st As Sophie, a As Number) As Go
             Case TgOk(st1, addr, kind, at)
                 NextVar(st1, addr, at)
             Case TgErr(st1, code)
-                Rem NEXT K with no K is a Syntax error, as the capture of
-                Rem 1 December 2026 shows; with a K it is Can't Match FOR.
+                Rem NEXT K with no K is a Syntax error on the ROM; with a
+                Rem K it is Can't Match FOR.
                 GoErr(st1, Ifte(code = 26, 16, code))
             Case TgWait(need)
                 GoWait(WaitState(st), need)
@@ -1111,7 +1083,7 @@ Def LineStartsAt(m As Bytes, line As Number, p As Number) As Boolean
         If line = p Then
             True
         Else
-            LineStartsAt(m, NextLine(m, line), p)
+            LineStartsAt(m, LineAfter(m, line), p)
 
 Rem The address of the line after the one that holds p.
 Def NextLineFrom(m As Bytes, p As Number) As Number
@@ -1207,8 +1179,9 @@ Def VduSent(st As Sophie, n As Number, at As Number) As Go
             GoOn(OutByte(st, u Mod 256), at)
 
 Rem MODE n: refused inside a PROC or FN, or when HIMEM would fall below
-Rem the variables; else HIMEM moves, the stack empties and VDU 22 sets up
-Rem and clears the screen.
+Rem the variables; else HIMEM moves, the stack empties and COUNT starts
+Rem again, as the ROM's did. Nothing goes to the terminal: there is no
+Rem screen to set up.
 Def ModeStmt(st As Sophie, a As Number) As Go
     WithInt(st, Eval(st, a), Fn(st1, n, at) => ModeSet(st1, n, at))
 
@@ -1218,40 +1191,8 @@ Def ModeSet(st As Sophie, n As Number, at As Number) As Go
     If Mem16(m, zpStack) <> Mem16(m, zpHimem) Or himem < Mem16(m, zpVarTop) Or n < 0 Or n > 7 Then
         GoErr(st, 25)
     Else
-        Let m1 = Put16(Put16(m, zpHimem, himem), zpStack, himem)
-        GoOn(OutByte(OutByte(With(st, Mem = m1), 22), n), at)
-
-Rem ---- CALL ------------------------------------------------------------
-
-Rem CALL addr, var, var: the parameter block at &0600 holds the count,
-Rem then each variable's address and kind, and the MOS entry runs.
-Def CallStmt(st As Sophie, a As Number) As Go
-    WithInt(st, Eval(st, a), Fn(st1, addr, at) => CallParams(st1, addr, at, { }))
-
-Def CallParams(st As Sophie, addr As Number, at As Number, acc As List Of Number) As Go
-    If TokAt(st, at) = 44 Then
-        Select Case ParseTarget(st, TokAfter(st, at) + 1, True)
-            Case TgOk(st1, vaddr, kind, at2)
-                CallParams(st1, addr, at2, Concat(acc, { vaddr Mod 256, Floor(vaddr / 256), CallKind(kind) }))
-            Case TgErr(st1, code)
-                GoErr(st1, code)
-            Case TgWait(need)
-                GoWait(WaitState(st), need)
-    Else
-        Let block = BytesOf(Prepend(Length(acc) / 3, acc))
-        Let st1 = With(st, Mem = PutPart(Mem(st), stringBuffer, block))
-        Select Case MosCall(st1, addr)
-            Case MosOk(st2, ra, rx, ry)
-                GoOn(st2, at)
-            Case MosWait(need)
-                GoWait(WaitState(st), need)
-            Case MosErr(st2, code)
-                GoErr(st2, code)
-
-Rem The ROM's type byte for a CALL parameter: 0 a byte, 4 an integer, 5 a
-Rem real, &80 a string variable, &81 a string in memory.
-Def CallKind(kind As Number) As Number
-    Ifte(kind = kByte, 0, Ifte(kind = kStr, 128, Ifte(kind = kStrAt, 129, Ifte(kind = kWord, 4, kind))))
+        Let m1 = Put16(Put16(MemPut(m, zpCount, 0), zpHimem, himem), zpStack, himem)
+        GoOn(With(st, Mem = m1), at)
 
 Rem ---- RUN, NEW, OLD ---------------------------------------------------
 
@@ -1277,4 +1218,4 @@ Def EndMarkerAfter(m As Bytes, a As Number) As Number
     If IsEndLine(m, a) Or LineLengthAt(m, a) < 4 Or a >= romStart Then
         a
     Else
-        EndMarkerAfter(m, NextLine(m, a))
+        EndMarkerAfter(m, LineAfter(m, a))

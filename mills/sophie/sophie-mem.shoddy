@@ -77,7 +77,7 @@ Let gosubMax = 26
 Let stringBuffer = 1536
 Let lineBuffer = 1792
 Let defaultPage = 3584
-Let mode7Screen = 31744
+Let defaultHimem = 31744
 Let romVersionAddr = 32776
 
 Rem ---- bytes and words -------------------------------------------------
@@ -170,8 +170,10 @@ Def PutText(m As Bytes, a As Number, b As Bytes) As Bytes
 
 Rem ---- the fresh image -------------------------------------------------
 
-Rem Zeros, the version byte, and the pointers of a fresh start in MODE 7:
-Rem PAGE &0E00, HIMEM &7C00, an empty program, LOMEM at TOP.
+Rem Zeros, the version byte, and the pointers of a fresh start: PAGE
+Rem &0E00, HIMEM &7C00 as a 32K machine's MODE 7 left it, an empty
+Rem program, LOMEM at TOP, @% at &90A and the RND seed. Nothing above
+Rem HIMEM is a screen.
 Def FreshMem() As Bytes
     Let m0 = BytesSet(BytesNew(memSize, 0), romVersionAddr + 1, 1)
     Let m1 = PutPart(m0, defaultPage, BytesOf({ 13, 255 }))
@@ -179,9 +181,7 @@ Def FreshMem() As Bytes
     Let m3 = Put16(m2, zpTop, defaultPage + 2)
     Let m4 = Put16(m3, zpLomem, defaultPage + 2)
     Let m5 = Put16(m4, zpVarTop, defaultPage + 2)
-    Let m6 = Put16(m5, zpHimem, mode7Screen)
-    Let m7 = Put16(m6, zpStack, mode7Screen)
+    Let m6 = Put16(m5, zpHimem, defaultHimem)
+    Let m7 = Put16(m6, zpStack, defaultHimem)
     Let m8 = Put32(m7, residents, 2314)
-    Let m9 = PutPart(m8, mode7Screen, BytesNew(1024, 32))
-    Rem &350 holds the screen start address, as the MOS kept it.
-    Put16(PutPart(m9, zpSeed, BytesOf({ 1, 0, 0, 0, 64 })), 848, mode7Screen)
+    PutPart(m8, zpSeed, BytesOf({ 1, 0, 0, 0, 64 }))

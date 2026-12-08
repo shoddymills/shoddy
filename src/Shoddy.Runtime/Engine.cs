@@ -972,6 +972,10 @@ public sealed partial class Engine
                 Printer.PrintValue(O, Pop(line));
                 O.Write('\n');
                 return true;
+            case "WRITE":                       // ( v -- ) the value with no newline, for a prompt or a partial line
+                Printer.PrintValue(O, Pop(line));
+                O.Flush();
+                return true;
             case "READFILE":                    // ( path -- s ) whole file
             {
                 string path = PopPath(line, w);
@@ -3035,7 +3039,7 @@ public sealed partial class Engine
         "COLOR", "COLORA", "REDOF", "GREENOF", "BLUEOF", "ALPHAOF",
         "IMAGENEW", "IMAGEOF", "IMAGEFROM", "IMAGEPART", "IMAGEFLIP", "IMAGECOLORED",
         "IMAGEWIDTH", "IMAGEHEIGHT", "IMAGECOLOR", "IMAGEOFBYTES", "IMAGEBYTES",
-        "PRINT", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
+        "PRINT", "WRITE", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
         "TRYWRITEFILE", "FILEEXISTS",
         "DELETEFILE", "TRYDELETEFILE",
         "BOPEN", "TRYBOPEN", "BCLOSE", "SEEK", "BPOS", "BSIZE",

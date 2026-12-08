@@ -2,265 +2,155 @@ Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
 Rem Licensed under the MIT License. See the LICENSE file in the project root.
 
 Rem ==================================================================
-Rem sophie.shoddy - the shell: a window, the keys, the mouse, the clock,
-Rem the sidebar and the loop.
+Rem sophie.shoddy - the shell: BBC BASIC II at the terminal.
 Rem
 Rem     ./build.sh run                          (from this directory)
 Rem     ./build.sh run mills/sophie/sophie.shoddy  (from the repo root)
 Rem
 Rem Everything that touches the outside world is here and nothing else
-Rem is: the window, the events it reports, the clock, the painting and
-Rem the dump file. Every decision about what a typed line MEANS is in the
-Rem core, which is pure and which test.shoddy grades with no window
-Rem anywhere near it; the sidebar's own rules are in sophie-panel.shoddy,
-Rem pure too.
+Rem is: the keyboard through InKey, the clock through Ticks, the
+Rem terminal through Write, and the waiting through Sleep. Every
+Rem decision about what a typed line MEANS is in the core, which is pure
+Rem and which test.shoddy grades with no terminal anywhere near it.
 Rem
 Rem THE LOOP IS ONE DEF THAT CALLS ONLY ITSELF, in tail position, as the
-Rem house style asks. Each turn takes one event from the window and
-Rem hands the core what arrived: the keys typed, the keys held, the clock
-Rem in centiseconds, the four analogue channels, the fire buttons and any
-Rem break request. While the core is running it answers NeedNone, and the
-Rem loop peeks for an event instead of waiting, so a program keeps going
-Rem between keystrokes; while it waits for a key or a time, the loop
-Rem blocks at zero CPU until the window has something.
+Rem house style asks. Each turn hands the core the keys typed since the
+Rem last turn and the clock in centiseconds, writes the bytes the core
+Rem produced, and reads what the core needs next: nothing, so the next
+Rem turn follows at once and a program keeps running between
+Rem keystrokes; a key or a time, so the turn sleeps a little first.
 Rem
-Rem KEYS. A typed character goes into the keyboard buffer as its code.
-Rem Return, Delete, Escape and Tab are sent from the key-down event, so
-Rem a typed 13 or 8 is dropped rather than sent twice. The keys held down
-Rem are a set the core reads for INKEY with a negative number and for
-Rem Shift under VDU 14. F11 turns the joystick keys on and off, F12
-Rem writes a dump.
+Rem THE OUTPUT is the stream of bytes the ROM sent its VDU. A terminal
+Rem wants characters and VT100 strings, so Rendered turns one step's
+Rem bytes into one string: printable bytes as themselves, 10 and 13 as
+Rem they are, 127 as a rub-out, 12 as a clear, 31 and its two parameter
+Rem bytes as a cursor position through vt100.shoddy, and every other
+Rem control code dropped with the parameter bytes it owns, which the
+Rem core's output layer counts for it.
 Rem
-Rem THE WINDOW is 800 by 512: the screen at the left, 640 wide, drawn
-Rem from screen memory by sophie-paint.shoddy, and the sidebar's 160
-Rem columns at the right. It is painted at most 50 times a second, and
-Rem only when something changed or the cursor flashed.
+Rem KEYS. Return is 13, Delete and Backspace are 127, the Escape key on
+Rem its own is 27, and a sequence that starts with Escape and goes on,
+Rem such as an arrow key, is dropped whole. Ctrl-D ends the session: a
+Rem terminal cannot tell the core that its input is over, so the shell
+Rem takes that one key for itself.
 Rem ==================================================================
 
 Include "sophie-core.shoddy"
-Include "sophie-paint.shoddy"
-Include "sophie-panel.shoddy"
-Include "sophie-dump.shoddy"
-Include "../../machines/scribbler.shoddy"
+Include "../../machines/vt100.shoddy"
 
-Rem ---- the shell's own state ------------------------------------------
+Rem ---- the clock -------------------------------------------------------
 
-Type Shell
-    ShSt As Sophie
-    ShHeld As List Of Number
-    ShNeed As Need
-    ShTicks As Number
-    ShStale As Boolean
-    ShPanel As Panel
-
-Let flashTicks = 25
-
-Def IsNeedKey(n As Need) As Boolean
-    Select Case n
-        Case NeedKey
-            True
-        Case Else
-            False
-
-Def IsNeedNone(n As Need) As Boolean
-    Select Case n
-        Case NeedNone
-            True
-        Case Else
-            False
-
-Def IsNeedEnd(n As Need) As Boolean
-    Select Case n
-        Case NeedEnd
-            True
-        Case Else
-            False
-
-Rem Centiseconds from a millisecond clock.
+Rem Centiseconds, which is what TIME counts, from the millisecond ticks.
 Def Centis(ms As Number) As Number
     Floor(ms / 10)
 
-Rem ---- one step of the core -------------------------------------------
-
-Rem The core steps with what the sidebar and the keys give it; a break
-Rem request is handed over once.
-Def Stepped(sh As Shell, typed As List Of Number, clock As Number) As Shell
-    Let pn = ShPanel(sh)
-    Let inp = StepIn(TypedFiltered(pn, typed), HeldFiltered(pn, ShHeld(sh)), clock, PanelAdc(pn), PanelFire(pn), PnBreak(pn))
-    Let r = SophieStep(ShSt(sh), inp)
-    With(sh, ShSt = OutSt(r), ShNeed = OutNeed(r), ShStale = ShStale(sh) Or Not IsEmpty(OutVdu(r)) Or PnBreak(pn) > 0, ShPanel = BreakTaken(pn))
-
 Rem ---- keys ------------------------------------------------------------
 
-Rem The code a typed character sends: printable characters only; Return
-Rem and Delete come from the key-down event.
-Def TypedCodes(ch As Number) As List Of Number
-    If ch >= 32 And ch <= 126 Then
-        { ch }
-    Else
+Rem The codes one InKey answer sends the core. An escape sequence comes
+Rem as one string of several characters and is dropped whole.
+Def KeyCodes(k As String) As List Of Number
+    Let cs = ToList(Codes(k))
+    If Length(cs) > 1 And First(cs) = 27 Then
         { }
+    Else
+        Filter(Map(cs, KeyCode), Fn(c) => c > 0)
 
-Rem The code a key going down sends, or none.
-Def KeyDownCodes(key As Number) As List Of Number
-    Select Case key
-        Case 13
-            { 13 }
-        Case 8
-            { 127 }
-        Case 27
-            { 27 }
+Rem One host code as the core's code, or 0 for one the core has no use
+Rem for. 4 is Ctrl-D, which the loop takes as the end.
+Def KeyCode(c As Number) As Number
+    Select Case c
+        Case 10, 13
+            13
+        Case 8, 127
+            127
+        Case 27, 4
+            c
+        Case Else
+            Ifte(c >= 32 And c <= 126, c, 0)
+
+Rem ---- the terminal ----------------------------------------------------
+
+Rem The terminal text for the output bytes of one step.
+Def Rendered(bytes As List Of Number) As String
+    RenderFrom(bytes, "")
+
+Def RenderFrom(bytes As List Of Number, acc As String) As String
+    If IsEmpty(bytes) Then
+        acc
+    Else
+        Let b = First(bytes)
+        Let n = VduParams(b)
+        If n > 0 Then
+            RenderParams(bytes, b, n, acc)
+        Else
+            RenderFrom(Rest(bytes), acc & TermText(b))
+
+Rem A control code that owns n parameter bytes. 31 places the cursor at
+Rem column x, row y, which VT100 counts from 1 and row first; any other
+Rem is dropped with its parameters. A sequence cut short by the end of
+Rem the step's output is dropped too.
+Def RenderParams(bytes As List Of Number, b As Number, n As Number, acc As String) As String
+    If Length(bytes) - 1 < n Then
+        acc
+    Else
+        Let rest = DropN(bytes, n + 1)
+        If b = 31 Then
+            RenderFrom(rest, acc & CursorPos(Nth(bytes, 3) + 1, Nth(bytes, 2) + 1))
+        Else
+            RenderFrom(rest, acc)
+
+Rem What one byte shows as. The ROM's new line is 10 then 13, which a
+Rem terminal takes as it is; 127 rubs out the character to the left; 12
+Rem clears the screen and homes the cursor; 30 homes it; 7 is the bell;
+Rem 8 and 9 step the cursor; a byte above 127, a teletext code or a
+Rem user-defined shape on the machine, is a space; any other control
+Rem code shows nothing.
+Def TermText(b As Number) As String
+    Select Case b
+        Case 7, 8, 10, 13
+            Chr(b)
         Case 9
-            { 9 }
-        Case 259
-            { 135 }
+            CursorRight(1)
+        Case 12
+            ClearScreen() & CursorHome()
+        Case 30
+            CursorHome()
+        Case 127
+            Chr(8) & " " & Chr(8)
         Case Else
-            { }
+            Ifte(b >= 32 And b <= 126, Chr(b), Ifte(b > 127, " ", ""))
 
-Def HeldWith(held As List Of Number, key As Number) As List Of Number
-    If Contains(held, key) Then
-        held
-    Else
-        Append(held, key)
-
-Def HeldWithout(held As List Of Number, key As Number) As List Of Number
-    Filter(held, Fn(k) => k <> key)
-
-Rem F11 and F12 are the shell's own; every other key goes to the core.
-Def KeyDownOn(sh As Shell, key As Number, clock As Number) As Shell
-    Select Case key
-        Case 291
-            With(sh, ShPanel = ToggledJoyKeys(ShPanel(sh)), ShStale = True)
-        Case 292
-            Dumped(With(sh, ShPanel = With(ShPanel(sh), PnDump = True)), "the F12 key")
-        Case Else
-            Stepped(With(sh, ShHeld = HeldWith(ShHeld(sh), key)), KeyDownCodes(key), clock)
-
-Def KeyUpOn(sh As Shell, key As Number) As Shell
-    With(sh, ShHeld = HeldWithout(ShHeld(sh), key))
-
-Rem ---- the mouse -------------------------------------------------------
-
-Def MouseDownOn(sh As Shell, x As Number, y As Number, mods As Number, clock As Number) As Shell
-    Let sh1 = With(sh, ShPanel = MouseDown(ShPanel(sh), x, y, mods), ShStale = True)
-    Stepped(Dumped(sh1, "Shift with BREAK"), { }, clock)
-
-Def MouseMoveOn(sh As Shell, x As Number, y As Number) As Shell
-    Let pn = MouseMove(ShPanel(sh), x, y)
-    With(sh, ShPanel = pn, ShStale = ShStale(sh) Or PnDrag(ShPanel(sh)) <> "")
-
-Def MouseUpOn(sh As Shell) As Shell
-    With(sh, ShPanel = MouseUp(ShPanel(sh)), ShStale = True)
-
-Rem ---- the dump --------------------------------------------------------
-
-Rem The first dump name not yet used in the current directory.
-Def FreeDumpName(n As Number) As String
-    If n < 999 And FileExists(DumpName(n)) Then
-        FreeDumpName(n + 1)
-    Else
-        DumpName(n)
-
-Rem A dump written when one was asked for, and the status line told.
-Def Dumped(sh As Shell, why As String) As Shell
-    If Not PnDump(ShPanel(sh)) Then
-        sh
-    Else
-        Let name = FreeDumpName(1)
-        Let ok = TryWriteFile(name, DumpText(ShSt(sh), why))
-        With(sh, ShPanel = DumpTaken(With(ShPanel(sh), PnStatus = Ifte(ok, "wrote " & name, "cannot write " & name))), ShStale = True)
-
-Rem ---- painting --------------------------------------------------------
-
-Rem The cursor shows while the core waits for a key, on for 25 ticks and
-Rem off for 25.
-Def Waiting(sh As Shell) As Boolean
-    IsNeedKey(ShNeed(sh))
-
-Def CursorOn(sh As Shell) As Boolean
-    Waiting(sh) And Floor(ShTicks(sh) / flashTicks) Mod 2 = 0
-
-Rem Whether this tick is one the cursor changes on.
-Def Flashes(sh As Shell) As Boolean
-    Waiting(sh) And ShTicks(sh) Mod flashTicks = 0
-
-Def DrawShape(sc As Scribbler, s As Shape) As Scribbler
-    Select Case s
-        Case ShFill(x, y, w, h, r, g, b)
-            FillRect(sc, x, y, w, h, r, g, b)
-        Case ShBox(x, y, w, h, r, g, b)
-            DrawRect(sc, x, y, w, h, r, g, b)
-        Case ShDisc(x, y, rad, r, g, b)
-            FillCircle(sc, x, y, rad, r, g, b)
-        Case ShRing(x, y, rad, r, g, b)
-            DrawCircle(sc, x, y, rad, r, g, b)
-        Case ShText(x, y, scale, r, g, b, text)
-            ScribblerText(sc, x, y, scale, r, g, b, text)
-
-Def PaintAll(sc As Scribbler, sh As Shell) As Scribbler
-    ScribblerBlit(Fold(PanelShapes(ShPanel(sh)), PaintScreen(sc, ShSt(sh), CursorOn(sh)), DrawShape))
-
-Def PaintIf(sc As Scribbler, sh As Shell) As Scribbler
-    If ShStale(sh) Or Flashes(sh) Then
-        PaintAll(sc, sh)
-    Else
-        sc
-
-Rem A frame: the joystick keys move their channels, the core steps with
-Rem no new keys, the tick is counted, and the screen is painted when
-Rem anything changed.
-Def Ticked(sh As Shell, at As Number) As Shell
-    Let pn = JoyTick(ShPanel(sh), ShHeld(sh))
-    Let moved = PnChan(pn) <> PnChan(ShPanel(sh)) Or PnFire(pn) <> PnFire(ShPanel(sh))
-    Let sh2 = Stepped(With(sh, ShPanel = pn, ShStale = ShStale(sh) Or moved), { }, Centis(at))
-    With(sh2, ShTicks = ShTicks(sh2) + 1)
+Rem The output of one step, written at once. Nothing is written for none.
+Def Shown(bytes As List Of Number)
+    Let text = Rendered(bytes)
+    If text <> "" Then
+        Write(text)
 
 Rem ---- the loop --------------------------------------------------------
 
-Rem Blocking while the core waits, peeking while it runs.
-Def NextOrPeek(sc As Scribbler, sh As Shell) As ScribblerEvent
-    If IsNeedNone(ShNeed(sh)) Then
-        PeekEvent(sc)
+Rem One turn. The keys typed since the last turn and the clock go in,
+Rem the output goes to the terminal, and what the core needs says how the
+Rem next turn starts: at once while it runs, after a short sleep while it
+Rem waits for a key or a time, and not at all when it has ended.
+Def Loop(st As Sophie, start As Number)
+    Let typed = KeyCodes(InKey())
+    If Contains(typed, 4) Then
+        Print("")
     Else
-        NextEvent(sc)
-
-Def Loop(sc As Scribbler, sh As Shell) As Scribbler
-    If IsNeedEnd(ShNeed(sh)) Then
-        ScribblerClose(sc)
-    Else
-        Select Case NextOrPeek(sc, sh)
-            Case ScribblerTick(at)
-                Let sh2 = Ticked(sh, at)
-                Loop(PaintIf(sc, sh2), With(sh2, ShStale = False))
-            Case ScribblerTyped(ch, mods, at)
-                Loop(sc, Stepped(sh, TypedCodes(ch), Centis(at)))
-            Case ScribblerKeyDown(key, mods, at)
-                Loop(sc, KeyDownOn(sh, key, Centis(at)))
-            Case ScribblerKeyUp(key, mods, at)
-                Loop(sc, KeyUpOn(sh, key))
-            Case ScribblerMouseDown(x, y, button, mods, at)
-                Loop(sc, MouseDownOn(sh, x, y, mods, Centis(at)))
-            Case ScribblerMouseMove(x, y, mods, at)
-                Loop(sc, MouseMoveOn(sh, x, y))
-            Case ScribblerMouseUp(x, y, button, mods, at)
-                Loop(sc, MouseUpOn(sh))
-            Case ScribblerQuit
-                ScribblerClose(sc)
+        Let r = SophieStep(st, StepKeys(typed, Centis(Ticks() - start)))
+        Shown(OutVdu(r))
+        Select Case OutNeed(r)
+            Case NeedEnd
+                Print("")
+            Case NeedNone
+                Loop(OutSt(r), start)
             Case Else
-                Loop(sc, Stepped(sh, { }, Centis(Ticks())))
+                Sleep(20)
+                Loop(OutSt(r), start)
 
-Rem With no window backend the shell says so in one line and the run ends
-Rem with a non-zero code, which is what Error gives.
+Rem The machine boots with its banner and prompt already in its output,
+Rem which the first step would otherwise discard, so they are shown first.
 Def Main()
-    Select Case TryScribblerOpen(800, 512)
-        Case Ok(slot)
-            Run(ScribblerOf(slot))
-        Case Err(why, code)
-            Error("sophie needs a window: " & why)
-
-Def Run(sc0 As Scribbler)
-    Let sc1 = ScribblerTitle(sc0, "sophie")
-    Let sc2 = SetFps(sc1, 50)
     Let st = BootSophie()
-    Let sh = Shell(st, { }, NeedKey(), 0, False, FreshPanel())
-    Let sc3 = PaintAll(sc2, sh)
-    Let done = Loop(sc3, sh)
+    Shown(VduOut(st))
+    Loop(With(st, Vdu = { }), Ticks())

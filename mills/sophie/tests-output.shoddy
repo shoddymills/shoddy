@@ -1,0 +1,87 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-output.shoddy - the checks for the output layer's counts (S2.2)
+Rem and for the fold the harness reads the output with (S2.4). Included
+Rem by test.shoddy after its harness.
+Rem ==================================================================
+
+Rem ---- S2.2 the counts -------------------------------------------------
+
+Rem POS and VPOS after a statement typed at the prompt, as "x,y", both
+Rem read before either is printed, since printing moves them. The typed
+Rem line and its Return leave the cursor at column 0 of row 6 on a fresh
+Rem machine, under the banner and the prompt, as long as the prompt and
+Rem the line together stay under 40 columns; the probe is kept short.
+Def PosAfter(st As Sophie, line As String) As String
+    Said(st, line & ":X=POS:Y=VPOS:P.;X;\",\";Y")
+
+Rem The bytes a typed line put out, as decimal numbers with spaces around.
+Def DecimalsOf(out As List Of Number) As String
+    " " & Join(Map(out, Str), " ") & " "
+
+Def TestCounts() As Number
+    Let st = BootSophie()
+    (Check("S2.2 the prompt leaves the cursor under it", PosAfter(st, "X=0"), "0,6") +
+    Check("S2.2 VDU 31 x,y places the cursor", PosAfter(st, "VDU 31,5,3"), "5,3") +
+    Check("S2.2 VDU 9 moves right", PosAfter(st, "VDU 31,5,3,9"), "6,3") +
+    Check("S2.2 VDU 8 moves left", PosAfter(st, "VDU 31,5,3,8"), "4,3") +
+    Check("S2.2 VDU 10 moves down", PosAfter(st, "VDU 31,5,3,10"), "5,4") +
+    Check("S2.2 VDU 13 starts the row", PosAfter(st, "VDU 31,5,3,13"), "0,3") +
+    Check("S2.2 VDU 30 homes", PosAfter(st, "VDU 31,5,3,30"), "0,0") +
+    Check("S2.2 VDU 12 homes", PosAfter(st, "VDU 12"), "0,0") +
+    Check("S2.2 VDU 127 moves left", PosAfter(st, "VDU 31,5,3,127"), "4,3") +
+    Check("S2.2 VDU 7 moves nothing", PosAfter(st, "VDU 31,5,3,7"), "5,3") +
+    Check("S2.2 a printable byte takes a column", PosAfter(st, "VDU 31,5,3,65"), "A6,3") +
+    Check("S2.2 a byte above 127 takes a column", PosAfter(st, "VDU 31,5,3,200"), Chr(200) & "6,3") +
+    Check("S2.2 column 40 wraps to the next row", PosAfter(st, "VDU 31,39,3,65"), "A0,4") +
+    Check("S2.2 left of column 0 is the end of the row above", PosAfter(st, "VDU 31,0,3,8"), "39,2") +
+    Check("S2.2 above row 0 stays on row 0", PosAfter(st, "VDU 31,0,0,8"), "39,0") +
+    Check("S2.2 below row 24 stays on row 24", PosAfter(st, "VDU 31,5,24,10"), "5,24") +
+    Check("S2.2 a position off the screen is ignored", PosAfter(st, "VDU 31,40,3"), "0,6") +
+    Check("S2.2 a row off the screen is ignored", PosAfter(st, "VDU 31,5,25"), "0,6") +
+    Check("S2.2 VDU 19 is dropped with its parameters", PosAfter(st, "VDU 31,5,3,19,1,2,3,4,5"), "5,3") +
+    Check("S2.2 VDU 11 is dropped", PosAfter(st, "VDU 31,5,3,11"), "5,3") +
+    Check("S2.2 TAB(x,y) places the cursor", PosAfter(st, "PRINT TAB(3,2);"), "3,2") +
+    Check("S2.2 TAB(x,y) sends 31, x, y", Ifte(Instr(DecimalsOf(DOut(Typed(st, "PRINT TAB(3,2);"))), " 31 3 2 ") > 0, "sent", "not sent"), "sent") +
+    Check("S2.2 CLS homes", PosAfter(st, "CLS"), "0,0") +
+    Check("S2.2 CLS sends 12", Ifte(Contains(DOut(Typed(st, "CLS")), 12), "sent", "not sent"), "sent") +
+    Check("S2.2 CLS sets COUNT to 0", Said(st, "PRINT \"ABC\";:CLS:PRINT COUNT"), "ABC         0") +
+    Check("S2.2 a new line is column 0 of the next row", SaidAll(st, "VDU 31,5,3:PRINT:PRINT ;POS;\",\";VPOS"), "/0,4") +
+    Check("S2.2 PRINT moves POS on", Said(st, "PRINT \"AB\";:PRINT ;POS"), "AB2"))
+
+Rem ---- S2.4 the fold ---------------------------------------------------
+
+Def CodesOf(s As String) As List Of Number
+    ToList(Codes(s))
+
+Rem The fold of a byte list, its rows joined with / between them.
+Def FoldOf(bytes As List Of Number) As String
+    Join(Folded(bytes), "/")
+
+Rem Thirty numbered rows, each ended with the ROM's new line.
+Def ThirtyRows() As List Of Number
+    Flatten(Map(Range(1, 30), Fn(i) => Concat(CodesOf("R" & Str(i)), { 10, 13 })))
+
+Def TestFold() As Number
+    (Check("S2.4 text lands on the first row", FoldOf(CodesOf("AB")), "AB") +
+    Check("S2.4 nothing is nothing", FoldOf({ }), "") +
+    Check("S2.4 10 13 is a new line", FoldOf(Concat(CodesOf("A"), Concat({ 10, 13 }, CodesOf("B")))), "A/B") +
+    Check("S2.4 column 40 wraps", FoldOf(Map(Range(1, 41), Fn(i) => 65)), Spaces(0) & Join(Map(Range(1, 40), Fn(i) => "A"), "") & "/A") +
+    Check("S2.4 127 rubs out", FoldOf(Concat(CodesOf("AB"), { 127 })), "A") +
+    Check("S2.4 12 clears", FoldOf(Concat(CodesOf("AB"), Concat({ 12 }, CodesOf("C")))), "C") +
+    Check("S2.4 30 homes", FoldOf(Concat(CodesOf("AB"), Concat({ 30 }, CodesOf("C")))), "CB") +
+    Check("S2.4 31 x y places", FoldOf(Concat({ 31, 3, 1 }, CodesOf("X"))), "/   X") +
+    Check("S2.4 9 steps right", FoldOf(Concat(CodesOf("A"), Concat({ 9 }, CodesOf("B")))), "A B") +
+    Check("S2.4 8 steps left", FoldOf(Concat(CodesOf("AB"), Concat({ 8 }, CodesOf("C")))), "AC") +
+    Check("S2.4 10 steps down", FoldOf(Concat(CodesOf("A"), Concat({ 10 }, CodesOf("B")))), "A/ B") +
+    Check("S2.4 13 starts the row", FoldOf(Concat(CodesOf("AB"), Concat({ 13 }, CodesOf("C")))), "CB") +
+    Check("S2.4 19 is dropped with five parameters", FoldOf(Concat({ 19, 65, 66, 67, 68, 69 }, CodesOf("X"))), "X") +
+    Check("S2.4 a byte above 127 is a space", FoldOf(Concat({ 200 }, CodesOf("X"))), " X") +
+    Check("S2.4 7 shows nothing", FoldOf(Concat({ 7 }, CodesOf("X"))), "X") +
+    Check("S2.4 rows that scroll off are kept above", FoldOf(ThirtyRows()), Join(Map(Range(1, 30), Fn(i) => "R" & Str(i)), "/")) +
+    Check("S2.4 a session folds the banner and a line", Join(Rows(Play(Started(), "PRINT 2+2")), "/"), "/BBC Computer 32K//BASIC//>PRINT 2+2/         4/>"))
+
+Def TestOutput() As Number
+    TestCounts() + TestFold()

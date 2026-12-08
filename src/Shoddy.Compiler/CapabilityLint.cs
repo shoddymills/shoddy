@@ -43,7 +43,7 @@ public static class CapabilityLint
     /// armed is not using it.</summary>
     static readonly Dictionary<string, string> BuiltinCaps = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["PRINT"] = "terminal", ["INPUT"] = "terminal",
+        ["PRINT"] = "terminal", ["WRITE"] = "terminal", ["INPUT"] = "terminal",
         ["INPUTLINE"] = "terminal", ["INKEY"] = "terminal",
 
         ["TCPCONNECT"] = "net", ["TRYTCPCONNECT"] = "net", ["TRYTCPREQUEST"] = "net",

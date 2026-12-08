@@ -638,9 +638,9 @@ Def Function(st As Sophie, t As Number, a As Number) As Ev
         Case 156
             EvOk(st, BInt(MemAt(Mem(st), zpCount)), a)
         Case 177
-            EvOk(st, BInt(TextX(st) - WinLeft(st)), a)
+            EvOk(st, BInt(TextX(st)), a)
         Case 188
-            EvOk(st, BInt(TextY(st) - WinTop(st)), a)
+            EvOk(st, BInt(TextY(st)), a)
         Case 158
             EvOk(st, BInt(Mem16(Mem(st), zpErl)), a)
         Case 159
@@ -653,16 +653,12 @@ Def Function(st As Sophie, t As Number, a As Number) As Ev
             InkeyFn(st, a, False)
         Case 191
             InkeyFn(st, a, True)
-        Case 150
-            AdvalFn(st, a)
-        Case 176
-            PointFn(st, a)
-        Case 186
-            UsrFn(st, a)
         Case 164
             FnCall(st, a)
-        Case 142, 173, 174, 154, 162, 197, 143
-            EvErr(st, 254)
+        Case 150, 176, 186, 142, 173, 174, 154, 162, 197, 143
+            Rem ADVAL, POINT, USR and the file words OPENIN, OPENUP,
+            Rem OPENOUT, BGET, EXT, EOF and PTR: Not in Sophie.
+            EvZero(st, "Not in Sophie")
         Case Else
             EvErr(st, 16)
 
@@ -1013,16 +1009,17 @@ Def GetFn(st As Sophie, a As Number, asString As Boolean) As Ev
     Else
         EvWait(NeedKey())
 
-Rem INKEY(n) and INKEY$(n): a negative n asks whether a key is held; n of
-Rem 0 or more waits that many centiseconds for a key and answers -1, or
-Rem the empty string, when none comes.
+Rem INKEY(n) and INKEY$(n): n of 0 or more waits that many centiseconds
+Rem for a key and answers -1, or the empty string, when none comes. A
+Rem negative n asked the machine whether a key was held down; a terminal
+Rem cannot say, so the answer is 0, or the empty string.
 Def InkeyFn(st As Sophie, a As Number, asString As Boolean) As Ev
     Select Case Bracketed(st, TokAfter(st, a) + 1)
         Case EvOk(st1, v, at)
             Select Case ToInt32(v)
                 Case Ok(n)
                     If n < 0 Then
-                        EvOk(st1, Ifte(asString, BStr(BytesNew(0, 0)), BInt(Ifte(KeyHeld(st1, n), -1, 0))), at)
+                        EvOk(st1, Ifte(asString, BStr(BytesNew(0, 0)), BInt(0)), at)
                     Else
                         If HasKey(st1) Then
                             Let k = NextKey(st1)
@@ -1037,37 +1034,6 @@ Def InkeyFn(st As Sophie, a As Number, asString As Boolean) As Ev
                     EvErr(st1, code)
         Case Else
             Bracketed(st, TokAfter(st, a) + 1)
-
-Rem Whether the key with the negative INKEY number n is held down.
-Def KeyHeld(st As Sophie, n As Number) As Boolean
-    Let host = HostKeyFor(n)
-    host <> 0 And Contains(Held(st), host)
-
-Rem ADVAL(n): the analogue port, the fire buttons or the keyboard buffer,
-Rem as sophie-core.shoddy reads them.
-Def AdvalFn(st As Sophie, a As Number) As Ev
-    Select Case ExprUnary(st, a)
-        Case EvOk(st1, v, at)
-            Select Case ToInt32(v)
-                Case Ok(n)
-                    EvOk(st1, BInt(AdvalOf(st1, n)), at)
-                Case Err(why, code)
-                    EvErr(st1, code)
-        Case Else
-            ExprUnary(st, a)
-
-Rem POINT(x, y): the logical colour of the pixel, or -1 off the screen or
-Rem outside the graphics window.
-Def PointFn(st As Sophie, a As Number) As Ev
-    Select Case Eval(st, a)
-        Case EvOk(st1, xv, at)
-            Select Case CommaInt(st1, at)
-                Case EvOk(st2, yv, at2)
-                    Closed(st2, BInt(PointAt(st2, Floor(NumOf(xv)), Floor(NumOf(yv)))), at2)
-                Case Else
-                    CommaInt(st1, at)
-        Case Else
-            Eval(st, a)
 
 Rem ---- FN --------------------------------------------------------------
 
@@ -1089,8 +1055,8 @@ Def FnCall(st As Sophie, a As Number) As Ev
 
 Rem The statements of an FN from its body until = answers.
 Def RunFnBody(st As Sophie, pos As Number, after As Number) As Ev
-    If Esc(st) Then
-        EvErr(With(st, Esc = False), 17)
+    If EscPending(st) Then
+        EvErr(With(st, EscPending = False), 17)
     Else
         Select Case Statement(With(st, Steps = Steps(st) + 1), pos)
             Case GoOn(st2, at)

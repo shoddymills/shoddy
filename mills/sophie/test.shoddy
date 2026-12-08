@@ -9,20 +9,20 @@ Rem     ./build.sh run mills/sophie/test.shoddy (from the repo root)
 Rem
 Rem Check-driven: every check prints its verdict, one run shows every
 Rem failure, and the suite ends with ALL CHECKS PASSED or stops with the
-Rem count that failed. No window, no sound device, no network, no file it
-Rem did not write itself. Each check carries the id of the criterion it
-Rem checks, as S1.15 asks.
+Rem count that failed. No window, no terminal input, no network, no file
+Rem it did not write itself: the goldens under files/examples/ are
+Rem sophie's own output, written when missing and compared when present.
+Rem Each check carries the id of the criterion it checks, as S1.15 asks.
 Rem
 Rem THE HARNESS types lines into the core exactly as the shell would:
 Rem the characters and a Return go in as keys, the core runs until it
-Rem asks for a key again, and the test reads what came out, either the
-Rem VDU bytes as lines of text or the MODE 7 screen as rows.
+Rem asks for a key again, and the test reads what came out, either as
+Rem lines of text split at the new lines, or folded onto a screen of 40
+Rem columns and 25 rows, which is how a test says what a screen would
+Rem have shown.
 Rem ==================================================================
 
 Include "sophie-core.shoddy"
-Include "sophie-paint.shoddy"
-Include "sophie-panel.shoddy"
-Include "sophie-dump.shoddy"
 
 Rem ---- the harness -----------------------------------------------------
 
@@ -30,19 +30,17 @@ Rem The key codes of a line and the Return that ends it.
 Def KeysOf(line As String) As List Of Number
     Append(ToList(Codes(line)), 13)
 
-Rem A machine driven until it waits for a key: the state and every VDU
-Rem byte produced. A run that needs more than two thousand steps is a
-Rem loop the test did not mean.
+Rem A machine driven until it waits for a key: the state and every byte
+Rem produced. A run that needs more than three hundred steps is a loop
+Rem the test did not mean.
 Type Drove
     DSt As Sophie
     DOut As List Of Number
 
-Def Drive(st As Sophie, typed As List Of Number, held As List Of Number, clock As Number, acc As List Of Number, steps As Number) As Drove
-    DriveWith(st, StepKeys(typed, held, clock), acc, steps)
+Def Drive(st As Sophie, typed As List Of Number, clock As Number) As Drove
+    Driven(st, StepKeys(typed, clock), { }, 0)
 
-Rem The same with every input given: the sticks, the fire buttons and a
-Rem break request go in on the first step only.
-Def DriveWith(st As Sophie, inp As StepIn, acc As List Of Number, steps As Number) As Drove
+Def Driven(st As Sophie, inp As StepIn, acc As List Of Number, steps As Number) As Drove
     Let r = SophieStep(st, inp)
     Let out = Concat(acc, OutVdu(r))
     Select Case OutNeed(r)
@@ -50,25 +48,26 @@ Def DriveWith(st As Sophie, inp As StepIn, acc As List Of Number, steps As Numbe
             If steps > 300 Then
                 Error("THE PROGRAM DID NOT STOP")
             Else
-                DriveWith(OutSt(r), With(inp, InTyped = { }, InBreak = 0), out, steps + 1)
+                Driven(OutSt(r), With(inp, InTyped = { }), out, steps + 1)
         Case Else
             Drove(OutSt(r), out)
 
-Rem One line typed at the prompt, with the clock as it was and no key held.
+Rem One line typed at the prompt, with the clock as it was.
 Def Typed(st As Sophie, line As String) As Drove
-    Drive(st, KeysOf(line), { }, ClockCs(st), { }, 0)
+    Drive(st, KeysOf(line), ClockCs(st))
 
-Rem The same with a clock and held keys.
-Def TypedAt(st As Sophie, line As String, clock As Number, held As List Of Number) As Drove
-    Drive(st, KeysOf(line), held, clock, { }, 0)
+Rem The same with a clock.
+Def TypedAt(st As Sophie, line As String, clock As Number) As Drove
+    Drive(st, KeysOf(line), clock)
 
 Rem Several lines typed in turn; the state after the last.
 Def Entered(st As Sophie, lines As List Of String) As Sophie
     Fold(lines, st, Fn(s, l) => DSt(Typed(s, l)))
 
-Rem VDU bytes as lines of text, split at the line feed a new line starts
-Rem with. Control bytes other than that are dropped, with the parameter
-Rem bytes that follow them, so a PLOT's coordinates are not read as text.
+Rem Output bytes as lines of text, split at the line feed a new line
+Rem starts with. Control bytes other than that are dropped, with the
+Rem parameter bytes that follow them, so a TAB(x,y)'s coordinates are not
+Rem read as text.
 Def LinesOf(out As List Of Number) As List Of String
     Reverse(SplitLines(out, "", { }))
 
@@ -84,6 +83,12 @@ Def SplitLines(out As List Of Number, cur As String, acc As List Of String) As L
                 SplitLines(AfterN(Rest(out), VduParams(c)), cur, acc)
             Else
                 SplitLines(Rest(out), cur & Chr(c), acc)
+
+Def AfterN(l As List Of String, n As Number) As List Of String
+    If n <= 0 Or IsEmpty(l) Then
+        l
+    Else
+        AfterN(Rest(l), n - 1)
 
 Rem What a typed line showed: the lines after the echo of the line itself
 Rem and before the prompt that followed.
@@ -112,10 +117,6 @@ Def Ran(lines As List Of String) As List Of String
 Def RanAll(lines As List Of String) As String
     Join(Ran(lines), "/")
 
-Rem The MODE 7 screen as rows, trailing blanks cut.
-Def Screen(st As Sophie) As List Of String
-    ScreenText(st)
-
 Rem A check prints its verdict and counts 1 when it fails, so that one
 Rem run shows every failure; Main stops at the end if any did.
 Def Check(id As String, got As String, want As String) As Number
@@ -137,6 +138,165 @@ Def HexRow(m As Bytes, a As Number, n As Number) As String
 Def Hex2(n As Number) As String
     Mid("0123456789ABCDEF", Floor(n / 16) + 1, 1) & Mid("0123456789ABCDEF", (n Mod 16) + 1, 1)
 
+Rem ---- the fold --------------------------------------------------------
+Rem A session is the state and every byte it has put out since the
+Rem session began, so that the fold can show what a screen would have
+Rem shown after several lines. The fold itself is a pure function from
+Rem the bytes to rows: the rows that scrolled off the top, oldest first,
+Rem then the 25 rows of the screen, each trimmed on the right, with the
+Rem blank tail cut. It counts as the output layer counts (S2.2) and
+Rem shows what the shell shows: a printable byte as itself, a byte above
+Rem 127 as a space, 127 as a rub-out, 12 as a clear.
+
+Type Session
+    SsSt As Sophie
+    SsOut As List Of Number
+
+Rem A fresh machine with its banner and prompt in the output.
+Def Started() As Session
+    Let st = BootSophie()
+    Session(st, VduOut(st))
+
+Rem One line typed; its output kept.
+Def Play(ss As Session, line As String) As Session
+    Let d = Typed(SsSt(ss), line)
+    Session(DSt(d), Concat(SsOut(ss), DOut(d)))
+
+Rem Keys pressed at a clock; the output kept.
+Def PlayKeys(ss As Session, keys As List Of Number, clock As Number) As Session
+    Let d = Drive(SsSt(ss), keys, clock)
+    Session(DSt(d), Concat(SsOut(ss), DOut(d)))
+
+Rem Several lines typed in turn, the output of each kept.
+Def Replayed(ss As Session, lines As List Of String) As Session
+    Fold(lines, ss, Play)
+
+Rem CLS typed, and the record started again from the prompt after it, so
+Rem that the fold begins at the top of an empty screen.
+Def Wiped(ss As Session) As Session
+    Let d = Typed(SsSt(ss), "CLS")
+    Session(DSt(d), AfterClear(DOut(d)))
+
+Def AfterClear(out As List Of Number) As List Of Number
+    If IsEmpty(out) Then
+        out
+    Else
+        Ifte(First(out) = 12, Rest(out), AfterClear(Rest(out)))
+
+Rem The session's output folded.
+Def Rows(ss As Session) As List Of String
+    Folded(SsOut(ss))
+
+Type Sheet
+    ShAbove As List Of String
+    ShRows As List Of String
+    ShX As Number
+    ShY As Number
+    ShNeed As Number
+    ShQ As List Of Number
+
+Def BlankRows() As List Of String
+    Map(Range(1, outRows), Fn(i) => Spaces(outCols))
+
+Def FreshSheet() As Sheet
+    Sheet({ }, BlankRows(), 0, 0, 0, { })
+
+Def Folded(out As List Of Number) As List Of String
+    SheetRows(Fold(out, FreshSheet(), SheetByte))
+
+Def SheetRows(sh As Sheet) As List Of String
+    CutBlankTail(Map(Concat(Reverse(ShAbove(sh)), ShRows(sh)), TrimRight))
+
+Def SheetByte(sh As Sheet, c As Number) As Sheet
+    If ShNeed(sh) > 0 Then
+        SheetParam(sh, c)
+    Else
+        If c < 32 Then
+            Ifte(VduParams(c) > 0, With(sh, ShQ = { c }, ShNeed = VduParams(c)), SheetControl(sh, c, { }))
+        Else
+            Ifte(c = 127, SheetDeleted(sh), SheetChar(sh, Ifte(c > 126, 32, c)))
+
+Def SheetParam(sh As Sheet, c As Number) As Sheet
+    Let q = Append(ShQ(sh), c)
+    If ShNeed(sh) = 1 Then
+        SheetControl(With(sh, ShQ = { }, ShNeed = 0), First(q), Rest(q))
+    Else
+        With(sh, ShQ = q, ShNeed = ShNeed(sh) - 1)
+
+Def SheetControl(sh As Sheet, c As Number, params As List Of Number) As Sheet
+    Select Case c
+        Case 8
+            SheetMoved(sh, ShX(sh) - 1, ShY(sh))
+        Case 9
+            SheetMoved(sh, ShX(sh) + 1, ShY(sh))
+        Case 10
+            SheetMoved(sh, ShX(sh), ShY(sh) + 1)
+        Case 12
+            With(sh, ShRows = BlankRows(), ShX = 0, ShY = 0)
+        Case 13
+            With(sh, ShX = 0)
+        Case 30
+            With(sh, ShX = 0, ShY = 0)
+        Case 31
+            Ifte(First(params) < outCols And Nth(params, 2) < outRows, With(sh, ShX = First(params), ShY = Nth(params, 2)), sh)
+        Case Else
+            sh
+
+Rem A character lands at the cursor and the cursor moves on.
+Def SheetChar(sh As Sheet, c As Number) As Sheet
+    SheetMoved(With(sh, ShRows = RowPut(ShRows(sh), ShX(sh), ShY(sh), Chr(c))), ShX(sh) + 1, ShY(sh))
+
+Rem A rub-out: the cursor steps back and the character there goes.
+Def SheetDeleted(sh As Sheet) As Sheet
+    Let sh1 = SheetMoved(sh, ShX(sh) - 1, ShY(sh))
+    With(sh1, ShRows = RowPut(ShRows(sh1), ShX(sh1), ShY(sh1), " "))
+
+Rem Row y with the character at column x replaced by s.
+Def RowPut(rows As List Of String, x As Number, y As Number, s As String) As List Of String
+    Map(Range(1, Length(rows)), Fn(i) => Ifte(i = y + 1, Left(Nth(rows, i), x) & s & Mid(Nth(rows, i), x + 2, outCols - x - 1), Nth(rows, i)))
+
+Rem The cursor moved, as the output layer moves it: a wrap at either
+Rem edge, row 0 at the top, and a scroll at the bottom.
+Def SheetMoved(sh As Sheet, x As Number, y As Number) As Sheet
+    If x < 0 Then
+        SheetMoved(sh, outCols - 1, y - 1)
+    Else
+        If x >= outCols Then
+            SheetMoved(sh, 0, y + 1)
+        Else
+            If y < 0 Then
+                With(sh, ShX = x, ShY = 0)
+            Else
+                If y >= outRows Then
+                    SheetMoved(SheetScrolled(sh), x, y - 1)
+                Else
+                    With(sh, ShX = x, ShY = y)
+
+Rem The top row leaves the screen and is kept above it.
+Def SheetScrolled(sh As Sheet) As Sheet
+    With(sh, ShAbove = Prepend(First(ShRows(sh)), ShAbove(sh)), ShRows = Append(Rest(ShRows(sh)), Spaces(outCols)))
+
+Def TrimRight(s As String) As String
+    If Len(s) = 0 Then
+        s
+    Else
+        If Mid(s, Len(s), 1) = " " Then
+            TrimRight(Left(s, Len(s) - 1))
+        Else
+            s
+
+Def CutBlankTail(rows As List Of String) As List Of String
+    Reverse(CutBlankHead(Reverse(rows)))
+
+Def CutBlankHead(rows As List Of String) As List Of String
+    If IsEmpty(rows) Then
+        rows
+    Else
+        If First(rows) = "" Then
+            CutBlankHead(Rest(rows))
+        Else
+            rows
+
 Rem ---- S1.1 start-up and the prompt ------------------------------------
 
 Def TestS1_1() As Number
@@ -147,8 +307,7 @@ Def TestS1_1() As Number
     Rem The banner starts with a blank row, as files/startup-poweron.txt
     Rem in the planning folder shows.
     (Check("S1.1 banner", Join(banner, "/"), "/BBC Computer 32K//BASIC//>") +
-    Check("S1.1 banner on the screen", Join(Taken(Screen(st), 6), "/"), "/BBC Computer 32K//BASIC//>") +
-    Check("S1.1 mode 7", Str(Mode(st)), "7") +
+    Check("S1.1 the banner folded onto the screen", Join(Rows(Started()), "/"), "/BBC Computer 32K//BASIC//>") +
     Check("S1.1 REPORT names 1982", SaidAll(st, "REPORT"), "/(C)1982 Acorn") +
     Check("S1.1 PAGE HIMEM TOP", Said(st, "PRINT PAGE,~HIMEM,TOP-PAGE"), "      3584      7C00         2") +
     Check("S1.1 a line with no number runs at once", Said(st, "PRINT 7"), "         7") +
@@ -172,8 +331,8 @@ Def TestS1_2() As Number
     Check("S1.2 P. lists as PRINT and the typed space is kept", Said(Program({ "10 P.\"HI\"" }), "LIST"), "   10 PRINT\"HI\"") +
     Check("S1.2 REM and strings are not tokenised", SaidAll(Program({ "10 REM PRINT", "20 A$=\"PRINT\"" }), "LIST"), "   10 REM PRINT/   20 A$=\"PRINT\"") +
     Check("S1.2 OPENIN is &8E", HexRow(Mem(st3), defaultPage + 7, 1), "8E") +
-    Check("S1.2 OPENUP is &AD", HexRow(Mem(st3), NextLine(Mem(st3), defaultPage) + 7, 1), "AD") +
-    Check("S1.2 OSCLI is &FF", HexRow(Mem(st3), NextLine(Mem(st3), NextLine(Mem(st3), defaultPage)) + 5, 1), "FF") +
+    Check("S1.2 OPENUP is &AD", HexRow(Mem(st3), LineAfter(Mem(st3), defaultPage) + 7, 1), "AD") +
+    Check("S1.2 OSCLI is &FF", HexRow(Mem(st3), LineAfter(Mem(st3), LineAfter(Mem(st3), defaultPage)) + 5, 1), "FF") +
     Check("S1.2 LINE space", SaidAll(DSt(Typed(BootSophie(), "HIMEM=&E80")), "10 PRINT 1"), "/LINE space") +
     Check("S1.2 LINE space leaves the program as it was", SaidAll(Entered(BootSophie(), { "HIMEM=&E80", "10 PRINT 1" }), "LIST"), ""))
 
@@ -257,29 +416,10 @@ Def TestS1_7() As Number
     Check("S1.7 MODE 7 resets COUNT", Said(st, "PRINT \"ABC\";:MODE 7:PRINT COUNT"), "ABC         0"))
 
 Include "tests-stories.shoddy"
-Include "tests-paint.shoddy"
-Include "tests-dump.shoddy"
-Include "tests-captures.shoddy"
-Include "tests-screen.shoddy"
-Include "tests-panel.shoddy"
+Include "tests-output.shoddy"
+Include "tests-examples.shoddy"
 
-Rem ---- the golden dump and the speed lines -----------------------------
-
-Rem files/golden.bas typed into a fresh machine gives the state whose dump
-Rem is files/golden.dump.txt. When the golden is missing the test writes
-Rem it and says so, which is how it was first made; after that the two
-Rem texts must agree byte for byte.
-Def TestGolden() As Number
-    Select Case TryReadLines("files/golden.bas")
-        Case Ok(lines)
-            Let text = DumpText(FeedLines(BootSophie(), lines), "golden")
-            If FileExists("files/golden.dump.txt") Then
-                Check("S1.16 the golden dump", Ifte(ReadFile("files/golden.dump.txt") = text, "same", "different"), "same")
-            Else
-                Print("wrote files/golden.dump.txt: " & Ifte(TryWriteFile("files/golden.dump.txt", text), "ok", "failed"))
-                0
-        Case Err(why, at)
-            Check("S1.16 the golden dump", why, "files/golden.bas is there")
+Rem ---- the speed lines -------------------------------------------------
 
 Rem The one-second lines of the non-functional requirements, measured
 Rem here and held to a loose ceiling, since CI machines vary.
@@ -300,7 +440,7 @@ Def Main()
     Print("sophie: the headless suite")
     Let fails = (TestS1_1() + TestS1_2() + TestS1_3() + TestS1_4() + TestS1_4b() + TestS1_5() + TestS1_6() + TestS1_7() +
                  TestS1_8() + TestS1_9() + TestS1_10() + TestS1_11() + TestS1_12() + TestS1_13() + TestS1_14() + TestS1_15() +
-                 TestDump() + TestPaint() + TestCaptures() + TestScreen() + TestPanel() + TestGolden() + TestSpeed())
+                 TestOutput() + TestExamples() + TestSpeed())
     If fails > 0 Then
         Error(Str(fails) & " CHECKS FAILED")
     Else

@@ -1,0 +1,91 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-files.shoddy - the checks for SAVE, LOAD and CHAIN (S3.1).
+Rem Included by test.shoddy after its harness.
+Rem
+Rem The core asks for a file by name and waits. The test answers as the
+Rem shell would, with the bytes, an absence, or the result of a write,
+Rem and reads what the core did with the answer. No file on disc is read
+Rem or written anywhere here.
+Rem ==================================================================
+
+Rem The machine driven on from its wait with the shell's answer, no keys.
+Def Resumed(st As Sophie, reply As Reply) As Drove
+    Driven(st, StepIn({ }, ClockCs(st), reply), { }, 0)
+
+Rem The lines shown after an answer, joined with / between them.
+Def Replied(st As Sophie, reply As Reply) As String
+    Join(LinesOf(DOut(Resumed(st, reply))), "/")
+
+Rem What the machine asked for after a typed line, in words.
+Def Asked(st As Sophie, line As String) As String
+    NeedShown(DNeed(Typed(st, line)))
+
+Def NeedShown(n As Need) As String
+    Select Case n
+        Case NeedSave(name, b)
+            "save " & name & " " & HexOf(b)
+        Case NeedLoad(name)
+            "load " & name
+        Case NeedKey
+            "key"
+        Case NeedTime(t)
+            "time"
+        Case NeedEnd
+            "end"
+        Case Else
+            "none"
+
+Def HexOf(b As Bytes) As String
+    Join(Map(Range(1, BytesLen(b)), Fn(i) => Hex2(ByteAt(b, i))), " ")
+
+Rem The bytes SAVE writes for a program: PAGE to TOP, end marker included.
+Def SavedBytes(lines As List Of String) As Bytes
+    ProgramBytes(Mem(Program(lines)))
+
+Def TestS3_1() As Number
+    Let st = BootSophie()
+    Let one = Program({ "10 PRINT 1" })
+    Let two = SavedBytes({ "10 PRINT 1", "20 PRINT \"TWO\"" })
+    Let saving = DSt(Typed(one, "SAVE \"PROG\""))
+    Let loading = DSt(Typed(st, "LOAD \"PROG\""))
+    Let loaded = DSt(Resumed(loading, ReplyBytes(two)))
+    Let junk = DSt(Resumed(loading, ReplyBytes(BytesOf({ 65, 66, 67 }))))
+    Let full = DSt(Typed(Entered(one, { "HIMEM=&E80" }), "LOAD \"PROG\""))
+    Let chaining = DSt(Typed(Program({ "10 PRINT 5", "20 CHAIN \"NEXT\"" }), "RUN"))
+    Let savingIn = DSt(Typed(Program({ "10 SAVE \"P\"", "20 PRINT 2" }), "RUN"))
+    (Check("S3.1 SAVE asks for a write of PAGE to TOP", Asked(one, "SAVE \"PROG\""), "save PROG 0D 00 0A 08 20 F1 20 31 0D FF") +
+    Check("S3.1 a written file is the prompt again", Replied(saving, ReplyWritten()), ">") +
+    Check("S3.1 a failed write is Bad name", Replied(saving, ReplyFailed()), "/Bad name/>") +
+    Check("S3.1 the answer does not linger", Asked(DSt(Resumed(saving, ReplyWritten())), "SAVE \"Q\""), "save Q 0D 00 0A 08 20 F1 20 31 0D FF") +
+    Check("S3.1 LOAD asks for the file", Asked(st, "LOAD \"PROG\""), "load PROG") +
+    Check("S3.1 a loaded program lists as it was saved", SaidAll(loaded, "LIST"), "   10 PRINT 1/   20 PRINT \"TWO\"") +
+    Check("S3.1 LOAD sets TOP as the saved program had it", Said(loaded, "PRINT TOP-PAGE"), Said(Program({ "10 PRINT 1", "20 PRINT \"TWO\"" }), "PRINT TOP-PAGE")) +
+    Check("S3.1 LOAD clears the variables", Said(DSt(Resumed(DSt(Typed(DSt(Typed(st, "X=7")), "LOAD \"PROG\"")), ReplyBytes(two))), "PRINT X"), "No such variable") +
+    Check("S3.1 a missing file is File not found", Replied(loading, ReplyMissing()), "/File not found/>") +
+    Check("S3.1 a file that is not a program loads", Said(junk, "PRINT TOP-PAGE"), "         3") +
+    Check("S3.1 and LIST says Bad program", Said(junk, "LIST"), "Bad program") +
+    Check("S3.1 and RUN says Bad program", Said(junk, "RUN"), "Bad program") +
+    Check("S3.1 a file too big for the room is No room", Replied(full, ReplyBytes(two)), "/No room/>") +
+    Check("S3.1 and the program is as it was", Said(DSt(Resumed(full, ReplyBytes(two))), "LIST"), "   10 PRINT 1") +
+    Check("S3.1 CHAIN loads and runs", Replied(DSt(Typed(st, "CHAIN \"PROG\"")), ReplyBytes(SavedBytes({ "10 PRINT 1" }))), "         1/>") +
+    Check("S3.1 CHAIN inside a program asks", Asked(Program({ "10 PRINT 5", "20 CHAIN \"NEXT\"" }), "RUN"), "load NEXT") +
+    Check("S3.1 and runs the new program", Replied(chaining, ReplyBytes(SavedBytes({ "10 PRINT 6" }))), "         6/>") +
+    Check("S3.1 a missing CHAIN file in a program names the line", Replied(chaining, ReplyMissing()), "/File not found at line 20/>") +
+    Check("S3.1 SAVE inside a program asks", Asked(Program({ "10 SAVE \"P\"", "20 PRINT 2" }), "RUN"), "save P " & HexOf(SavedBytes({ "10 SAVE \"P\"", "20 PRINT 2" }))) +
+    Check("S3.1 and goes on when written", Replied(savingIn, ReplyWritten()), "         2/>") +
+    Check("S3.1 LOAD inside a program is a Syntax error", RanAll({ "10 LOAD \"P\"" }), "/Syntax error at line 10") +
+    Check("S3.1 an empty name is Bad name", Said(st, "SAVE \"\""), "Bad name") +
+    Check("S3.1 eleven characters is Bad name", Said(st, "SAVE \"ABCDEFGHIJK\""), "Bad name") +
+    Check("S3.1 ten characters is a name", Asked(st, "LOAD \"ABCDEFGHIJ\""), "load ABCDEFGHIJ") +
+    Check("S3.1 a space is Bad name", Said(st, "LOAD \"A B\""), "Bad name") +
+    Check("S3.1 a slash is Bad name", Said(st, "LOAD \"A/B\""), "Bad name") +
+    Check("S3.1 letters digits hyphen underscore dot", Asked(st, "LOAD \"a-b_c.9\""), "load a-b_c.9") +
+    Check("S3.1 $. is dropped", Asked(st, "LOAD \"$.PROG\""), "load PROG") +
+    Check("S3.1 :0. is dropped", Asked(st, "LOAD \":0.PROG\""), "load PROG") +
+    Check("S3.1 a number is Type mismatch", Said(st, "LOAD 1"), "Type mismatch") +
+    Check("S3.1 no name is a Syntax error", Said(st, "SAVE"), "Syntax error") +
+    Check("S3.1 text after the name is a Syntax error", Said(st, "LOAD \"P\" 1"), "Syntax error") +
+    Check("S3.1 the name is an expression", Asked(DSt(Typed(st, "N$=\"PR\"")), "LOAD N$+\"OG\""), "load PROG"))

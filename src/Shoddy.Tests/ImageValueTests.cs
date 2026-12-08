@@ -8,7 +8,8 @@ using Shoddy.Runtime;
 namespace Shoddy.Tests;
 
 /// <summary>
-/// Stories I2 and I3 of the sophie feature file: the image as a value,
+/// Stories I2 and I3 of the image epic, whose words were built for an
+/// emulated screen and are kept in the runtime: the image as a value,
 /// and an image made from bytes in the index format and turned back.
 /// Each test is named for its criterion. A stop is asserted by its exact
 /// text, and the same text is on docs/errors.html. No test needs a

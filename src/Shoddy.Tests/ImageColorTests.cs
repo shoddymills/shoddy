@@ -8,7 +8,8 @@ using Shoddy.Runtime;
 namespace Shoddy.Tests;
 
 /// <summary>
-/// Story I1 of the sophie feature file: a colour is one Number that packs
+/// Story I1 of the image epic, whose words were built for an emulated
+/// screen and are kept in the runtime: a colour is one Number that packs
 /// red, green, blue and alpha. Each test is named for its criterion. A
 /// stop is asserted by its exact text, as every Bytes stop is, and the
 /// same text is on docs/errors.html.

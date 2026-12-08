@@ -13,7 +13,8 @@ using Shoddy.Runtime;
 namespace Shoddy.Tests;
 
 /// <summary>
-/// Story I5 of the sophie feature file: an image behaves like every
+/// Story I5 of the image epic, whose words were built for an emulated
+/// screen and are kept in the runtime: an image behaves like every
 /// other value. A record, a list and an array that hold one; the plain
 /// weave against the debug weave; a machine that takes and gives one,
 /// spliced and woven; the debugger's view; the kind message; the

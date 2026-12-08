@@ -214,8 +214,10 @@ Def Keyword(st As Sophie, c As Number, a As Number) As Go
             Dropped(st, a, 14)
         Case 213
             Ifte(TokAt(st, a) = 35, ErrZero(st, "Not in Sophie"), GoErr(st, 45))
-        Case 205, 215
-            GoErr(st, 254)
+        Case 205
+            SaveStmt(st, a)
+        Case 215
+            ChainStmt(st, a)
         Case Else
             GoErr(st, 4)
 
@@ -246,7 +248,7 @@ Def PromptCommand(st As Sophie, c As Number, a As Number) As Go
         Case 198
             AutoStmt(st, a)
         Case Else
-            GoErr(st, 254)
+            LoadStmt(st, a)
 
 Rem n integer values with commas between, evaluated and dropped; fewer
 Rem is Missing comma, as ENVELOPE 1,2,3 shows in the capture of
@@ -1197,8 +1199,32 @@ Def ModeSet(st As Sophie, n As Number, at As Number) As Go
 Rem ---- RUN, NEW, OLD ---------------------------------------------------
 
 Def RunStmt(st As Sophie) As Go
-    Let m = ClearedMem(Mem(st))
-    GoOn(With(st, Mem = Put16(m, zpData, 0)), PageOf(m))
+    If ProgramOk(Mem(st)) Then
+        Let m = ClearedMem(Mem(st))
+        GoOn(With(st, Mem = Put16(m, zpData, 0)), PageOf(m))
+    Else
+        ErrZero(st, "Bad program")
+
+Rem Whether the text at PAGE is a program: every line starts with 13 and
+Rem is four bytes or longer, up to the end marker. A file that was never
+Rem a program loads but fails here, and LIST and RUN say Bad program.
+Def ProgramOk(m As Bytes) As Boolean
+    ProgramOkFrom(m, PageOf(m))
+
+Def ProgramOkFrom(m As Bytes, a As Number) As Boolean
+    If a >= romStart Then
+        False
+    Else
+        If MemAt(m, a) <> 13 Then
+            False
+        Else
+            If IsEndLine(m, a) Then
+                True
+            Else
+                If LineLengthAt(m, a) < 4 Then
+                    False
+                Else
+                    ProgramOkFrom(m, LineAfter(m, a))
 
 Rem NEW puts &FF where the first line's high byte was; OLD puts 0 back.
 Rem NEW writes the whole end marker, 0D FF, since after PAGE= the byte at
@@ -1219,3 +1245,93 @@ Def EndMarkerAfter(m As Bytes, a As Number) As Number
         a
     Else
         EndMarkerAfter(m, LineAfter(m, a))
+
+Rem ---- SAVE, LOAD, CHAIN -----------------------------------------------
+Rem The core never touches a file. The statement answers GoWait with
+Rem NeedSave or NeedLoad and the shell does the work; its answer arrives
+Rem in FileReply on the next step, when the statement runs again from
+Rem its first byte, finds the answer and finishes. LOAD is the prompt's
+Rem alone, as on the ROM; SAVE and CHAIN run inside a program too.
+
+Def SaveStmt(st As Sophie, a As Number) As Go
+    FileName(st, a, Fn(st1, name, at) => Saved(st1, name, at))
+
+Def LoadStmt(st As Sophie, a As Number) As Go
+    FileName(st, a, Fn(st1, name, at) => Loaded(st1, name, Fn(st2) => GoOn(st2, at)))
+
+Def ChainStmt(st As Sophie, a As Number) As Go
+    FileName(st, a, Fn(st1, name, at) => Loaded(st1, name, RunStmt))
+
+Rem The program, PAGE to TOP with the end marker, written under the name.
+Rem A write the shell could not make is Bad name, as the ROM's filing
+Rem systems said.
+Def Saved(st As Sophie, name As String, at As Number) As Go
+    Select Case FileReply(st)
+        Case ReplyWritten
+            GoOn(st, at)
+        Case ReplyFailed
+            GoErr(st, 204)
+        Case Else
+            GoWait(st, NeedSave(name, ProgramBytes(Mem(st))))
+
+Rem The file's bytes put at PAGE with TOP after them and the variables
+Rem cleared, then k. A missing file is File not found; one that would
+Rem not leave 256 bytes under HIMEM is No room and the program stays as
+Rem it was.
+Def Loaded(st As Sophie, name As String, k As [ Sophie -- Go ]) As Go
+    Select Case FileReply(st)
+        Case ReplyBytes(b)
+            Let m = Mem(st)
+            If PageOf(m) + BytesLen(b) + 256 > Mem16(m, zpHimem) Then
+                ErrZero(st, "No room")
+            Else
+                Call(k, Cleared(With(st, Mem = WithProgram(m, b))))
+        Case ReplyMissing
+            GoErr(st, 214)
+        Case Else
+            GoWait(st, NeedLoad(name))
+
+Rem The name: a string expression that ends the statement. No name is a
+Rem Syntax error, a number is Type mismatch, and a name the rules below
+Rem refuse is Bad name.
+Def FileName(st As Sophie, a As Number, k As [ Sophie String Number -- Go ]) As Go
+    If AtEnd(st, a) Then
+        GoErr(st, 16)
+    Else
+        WithValue(st, Eval(st, a), Fn(st1, v, at) => FileNamed(st1, v, at, k))
+
+Def FileNamed(st As Sophie, v As BV, at As Number, k As [ Sophie String Number -- Go ]) As Go
+    Select Case v
+        Case BStr(b)
+            If Not AtEnd(st, at) Then
+                GoErr(st, 16)
+            Else
+                Let name = PlainName(ByteList(b))
+                Ifte(NameOk(name), Call(k, st, NameText(name), at), GoErr(st, 204))
+        Case Else
+            GoErr(st, 6)
+
+Def ByteList(b As Bytes) As List Of Number
+    Ifte(BytesLen(b) = 0, { }, Map(Range(1, BytesLen(b)), Fn(i) => ByteAt(b, i)))
+
+Rem A leading $. or :0., which named the directory and the drive on the
+Rem disc filing system, is accepted and dropped.
+Def PlainName(cs As List Of Number) As List Of Number
+    If Length(cs) >= 2 Then
+        If First(cs) = 36 And Nth(cs, 2) = 46 Then
+            DropN(cs, 2)
+        Else
+            Ifte(Length(cs) >= 3 And First(cs) = 58 And Nth(cs, 2) = 48 And Nth(cs, 3) = 46, DropN(cs, 3), cs)
+    Else
+        cs
+
+Rem One to ten characters, each a letter, a digit, a hyphen, an
+Rem underscore or a dot. The shell gets a plain name it can use as it is.
+Def NameOk(cs As List Of Number) As Boolean
+    Length(cs) >= 1 And Length(cs) <= 10 And IsEmpty(Filter(cs, Fn(c) => Not NameCharOk(c)))
+
+Def NameCharOk(c As Number) As Boolean
+    (c >= 48 And c <= 57) Or (c >= 65 And c <= 90) Or (c >= 97 And c <= 122) Or c = 45 Or c = 95 Or c = 46
+
+Def NameText(cs As List Of Number) As String
+    Fold(cs, "", Fn(s, c) => s & Chr(c))

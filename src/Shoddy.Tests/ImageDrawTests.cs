@@ -9,7 +9,8 @@ using Shoddy.Runtime;
 namespace Shoddy.Tests;
 
 /// <summary>
-/// Story I4 of the sophie feature file: drawing an image at any size and
+/// Story I4 of the image epic, whose words were built for an emulated
+/// screen and are kept in the runtime: drawing an image at any size and
 /// through a palette, and the canvas, a scribbler with no window. Each
 /// test is named for its criterion and none needs a window: every draw
 /// lands on a ScribblerCanvas and is read back with ScribblerGetPixel.

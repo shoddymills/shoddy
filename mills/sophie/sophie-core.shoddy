@@ -28,12 +28,25 @@ Rem state is a value, nothing the statement did before it waited is
 Rem seen. INPUT is the one that keeps something across the wait, the
 Rem text typed so far and the items already stored, and it keeps them in
 Rem the record, not in memory, so that the restart finds them.
+Rem
+Rem A FILE IS THE SHELL'S TO READ OR WRITE. SAVE, LOAD and CHAIN answer
+Rem GoWait with the name, and the bytes for SAVE; the shell does the
+Rem work and gives its answer in the next step's input, which SophieStep
+Rem puts in FileReply for the statement to find when it runs again. The
+Rem answer lasts one step: SophieStep clears it on the way out, so a
+Rem later statement cannot take it for its own.
 Rem ==================================================================
 
-Include "../../machines/seq.shoddy"
+Include "seq.shoddy"
 
 Rem The types come before the files that match on them, which is why
 Rem the includes follow them.
+
+Rem What a step needs next.
+Type Need = NeedNone | NeedKey | NeedTime(NtUntil) | NeedLoad(NlName) | NeedSave(NsName, NsBytes) | NeedEnd
+
+Rem The shell's answer to a file need, given on the step that follows it.
+Type Reply = NoReply | ReplyBytes(RpBytes) | ReplyMissing | ReplyWritten | ReplyFailed
 
 Type Sophie
     Mem As Bytes
@@ -59,17 +72,12 @@ Type Sophie
     Fields As Number
     AutoLine As Number
     AutoStep As Number
+    FileReply As Reply
 
 Rem Phases.
 Let phPrompt = 0
 Let phRun = 1
 Let phDone = 3
-
-Rem What a step needs next.
-Type Need = NeedNone | NeedKey | NeedTime(NtUntil) | NeedLoad(NlName) | NeedSave(NsName, NsBytes) | NeedEnd
-
-Rem The shell's answer to a file need, given on the step that follows it.
-Type Reply = NoReply | ReplyBytes(RpBytes) | ReplyMissing | ReplyWritten | ReplyFailed
 
 Type StepIn
     InTyped As List Of Number
@@ -110,7 +118,7 @@ Def FreshSophie() As Sophie
     Rem The ROM's start-up message ends with a line feed and a return,
     Rem which REPORT prints with it; the capture startup-2.txt of
     Rem 1 December 2026 shows the prompt on the row after it.
-    Sophie(FreshMem(), phPrompt, { }, 0, 0, { }, BytesNew(0, 0), False, 0, 0, "(C)1982 Acorn" & Chr(10) & Chr(13), False, 0, 0, -1, { }, 0, 0, "", False, 0, 0, 0)
+    Sophie(FreshMem(), phPrompt, { }, 0, 0, { }, BytesNew(0, 0), False, 0, 0, "(C)1982 Acorn" & Chr(10) & Chr(13), False, 0, 0, -1, { }, 0, 0, "", False, 0, 0, 0, NoReply())
 
 Rem A fresh machine that has printed its banner and its prompt.
 Def BootSophie() As Sophie
@@ -297,9 +305,9 @@ Def ReadLine(st As Sophie) As Sophie
 Rem ---- the step --------------------------------------------------------
 
 Def SophieStep(st As Sophie, inp As StepIn) As StepOut
-    Let st0 = With(st, Vdu = { }, ClockCs = InCentis(inp))
+    Let st0 = With(st, Vdu = { }, ClockCs = InCentis(inp), FileReply = InReply(inp))
     Let r = Advance(WithKeys(st0, InTyped(inp)), stepBudget)
-    StepOut(With(OutSt(r), Vdu = { }), VduOut(OutSt(r)), OutNeed(r))
+    StepOut(With(OutSt(r), Vdu = { }, FileReply = NoReply()), VduOut(OutSt(r)), OutNeed(r))
 
 Rem One step's work, by phase.
 Def Advance(st As Sophie, budget As Number) As StepOut

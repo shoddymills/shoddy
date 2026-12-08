@@ -257,8 +257,8 @@ write-up on each one, or start at
       <b>emley-moor</b><br><sub>a web server, in Shoddy</sub>
     </td>
     <td align="left" valign="top">
-      <a href="https://shoddymills.github.io/shoddy/mills/sophie.html"><img src="docs/media/sophie.svg" alt="sophie: a MODE 7 screen with the BBC BASIC banner" width="150"></a><br>
-      <b>sophie</b><br><sub>BBC BASIC II on a real memory image</sub>
+      <a href="https://shoddymills.github.io/shoddy/mills/sophie.html"><img src="docs/media/sophie.svg" alt="sophie: the BBC BASIC start-up banner and a prompt" width="150"></a><br>
+      <b>sophie</b><br><sub>BBC BASIC II at a terminal prompt</sub>
     </td>
     <td align="left" valign="top">
       <a href="https://shoddymills.github.io/shoddy/mills/weather-glass.html"><img src="docs/media/weather-glass.svg" alt="weather-glass: a barometer dial beside forecast rows" width="150"></a><br>

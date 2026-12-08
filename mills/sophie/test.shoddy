@@ -23,6 +23,7 @@ Rem have shown.
 Rem ==================================================================
 
 Include "sophie-core.shoddy"
+Include "sophie-term.shoddy"
 
 Rem ---- the harness -----------------------------------------------------
 
@@ -30,12 +31,13 @@ Rem The key codes of a line and the Return that ends it.
 Def KeysOf(line As String) As List Of Number
     Append(ToList(Codes(line)), 13)
 
-Rem A machine driven until it waits for a key: the state and every byte
-Rem produced. A run that needs more than three hundred steps is a loop
-Rem the test did not mean.
+Rem A machine driven until it waits: the state, every byte produced and
+Rem what it waits for, a key or a file. A run that needs more than three
+Rem hundred steps is a loop the test did not mean.
 Type Drove
     DSt As Sophie
     DOut As List Of Number
+    DNeed As Need
 
 Def Drive(st As Sophie, typed As List Of Number, clock As Number) As Drove
     Driven(st, StepKeys(typed, clock), { }, 0)
@@ -48,9 +50,9 @@ Def Driven(st As Sophie, inp As StepIn, acc As List Of Number, steps As Number) 
             If steps > 300 Then
                 Error("THE PROGRAM DID NOT STOP")
             Else
-                Driven(OutSt(r), With(inp, InTyped = { }), out, steps + 1)
+                Driven(OutSt(r), With(inp, InTyped = { }, InReply = NoReply()), out, steps + 1)
         Case Else
-            Drove(OutSt(r), out)
+            Drove(OutSt(r), out, OutNeed(r))
 
 Rem One line typed at the prompt, with the clock as it was.
 Def Typed(st As Sophie, line As String) As Drove
@@ -417,6 +419,7 @@ Def TestS1_7() As Number
 
 Include "tests-stories.shoddy"
 Include "tests-output.shoddy"
+Include "tests-files.shoddy"
 Include "tests-examples.shoddy"
 
 Rem ---- the speed lines -------------------------------------------------
@@ -440,7 +443,7 @@ Def Main()
     Print("sophie: the headless suite")
     Let fails = (TestS1_1() + TestS1_2() + TestS1_3() + TestS1_4() + TestS1_4b() + TestS1_5() + TestS1_6() + TestS1_7() +
                  TestS1_8() + TestS1_9() + TestS1_10() + TestS1_11() + TestS1_12() + TestS1_13() + TestS1_14() + TestS1_15() +
-                 TestOutput() + TestExamples() + TestSpeed())
+                 TestOutput() + TestS3_1() + TestExamples() + TestSpeed())
     If fails > 0 Then
         Error(Str(fails) & " CHECKS FAILED")
     Else

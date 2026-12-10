@@ -281,6 +281,8 @@ aborts.</p>
 <tr><td>BytesJoin(a, b)</td><td>&rarr; the bytes of a, then of b.</td></tr>
 <tr><td>BytesOfText(s)</td><td>A String that carries one byte in each character &rarr; Bytes. A code above 255 aborts.</td></tr>
 <tr><td>BytesText(b)</td><td>Bytes &rarr; that String.</td></tr>
+<tr><td>BytesOfNum(x)</td><td>Number &rarr; its 8 bytes, the IEEE double, lowest byte first: what a Number field holds on disk.</td></tr>
+<tr><td>NumOfBytes(b)</td><td>Those 8 bytes &rarr; Number. Any other length aborts.</td></tr>
 <tr><td>BytesLookup(b, table)</td><td>&rarr; each byte v replaced by byte v + 1 of a 256-byte table.</td></tr>
 <tr><td>BytesSpread(b, table, n)</td><td>&rarr; each byte v replaced by the n bytes of the table from v * n + 1. The table is 256 * n long.</td></tr>
 <tr><td>BytesPick(b, order)</td><td>&rarr; byte i is the byte of b at position order(i).</td></tr>
@@ -298,7 +300,7 @@ through BytesText or BytesArray first. The whole page:
 <a href="machines/bytes.html">bytes.shoddy</a>.</p></section>
 
 <section><h2>Binary random-access files</h2>
-<p class="note">1-based byte positions; GET/PUT advance the position. Fixed field
+<p class="note">1-based byte positions; every transfer advances the position. Fixed field
 sizes make record offsets computable: Name(12) + Score(8) = 20-byte records,
 record k at <code>1 + (k-1)*20</code>.</p>
 <table>
@@ -308,8 +310,7 @@ record k at <code>1 + (k-1)*20</code>.</p>
 <tr><td>BClose(h)</td><td>Close.</td></tr>
 <tr><td>Seek(h, pos)</td><td>Move to byte pos (1-based).</td></tr>
 <tr><td>BPos(h) / BSize(h)</td><td>Current position / file size in bytes.</td></tr>
-<tr><td>PutNum(h, n) / GetNum(h)</td><td>8-byte IEEE double.</td></tr>
-<tr><td>PutBool(h, b) / GetBool(h)</td><td>1 byte.</td></tr>
+<tr><td>BRead(h, n) / BWrite(h, b)</td><td>Exactly n bytes &rarr; Bytes, and every byte of b written, each advancing by what it moved. A Number field is NumOfBytes(BRead(h, 8)) / BWrite(h, BytesOfNum(x)); a Boolean field is one byte, 0 or 1.</td></tr>
 <tr><td>PutStr(h, s, Len)</td><td>Fixed Len-byte field, zero-padded; over-length aborts.</td></tr>
 <tr><td>GetStr(h, Len)</td><td>Read Len bytes, padding stripped.</td></tr>
 </table>
@@ -337,6 +338,8 @@ Off unless the mill is run with <code>--allow-net</code>.</p>
 <tr><td>TCPAccept(h)</td><td>&rarr; connection handle, or 0 if none is waiting. Non-blocking.</td></tr>
 <tr><td>TCPSend(h, s)</td><td>Send all bytes of s.</td></tr>
 <tr><td>TCPRecv(h, max)</td><td>Up to max bytes &rarr; String; "" when nothing pending or the peer closed.</td></tr>
+<tr><td>TcpSendBytes(h, b)</td><td>TCPSend for a Bytes value: every byte of b, through no string.</td></tr>
+<tr><td>TcpRecvBytes(h, max)</td><td>TCPRecv giving Bytes &rarr; up to max bytes; an empty value where TCPRecv says "".</td></tr>
 <tr><td>TCPEof(h)</td><td>&rarr; Boolean. True once the peer has closed (tells "" apart from "no data yet").</td></tr>
 <tr><td>TCPPoll(h)</td><td>&rarr; Boolean. Would Recv/Accept find something now?</td></tr>
 <tr><td>TCPPeer(h)</td><td>&rarr; remote "ip:port", or "".</td></tr>
@@ -344,7 +347,8 @@ Off unless the mill is run with <code>--allow-net</code>.</p>
 <tr><td>TCPSecure(h, host)</td><td>Upgrade a connected socket to TLS in place; host drives SNI and certificate name validation. A secured handle then reads <em>blocking</em> and TCPPoll refuses it.</td></tr>
 </table>
 <p class="note">All effectful, like Print. Friendly client/server helpers
-(Connect, SendLine, RecvAll, Request, HttpGet, Listen, Serve1):
+(Connect, SendLine, RecvAll, Request, HttpGet, Listen, Serve1, and the Bytes
+twins SendBytes, RecvBytes, RecvAllBytes, RequestBytes):
 <a href="machines/net.html">net.shoddy</a>.</p></section>
 
 <section><h2>Scribbler: graphics window</h2>

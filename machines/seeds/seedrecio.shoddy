@@ -27,7 +27,7 @@ Rem recio.shoddy asks for a record SIZE and a reader/writer pair over
 Rem the caller's own Type:
 Rem
 Rem     Def rdstudent(f As Number) As Student
-Rem         Student(GetStr(f, 12), GetNum(f))
+Rem         Student(GetStr(f, 12), NumOfBytes(BRead(f, 8)))
 Rem
 Rem A host program writes those and compiles them in. A session cannot:
 Rem there is no Type at a prompt and no way to write a Def there that
@@ -52,7 +52,7 @@ Rem seeddict's own words to make one.
 Rem
 Rem ---- WHY EVERY READ IS PRE-FLIGHTED --------------------------------
 Rem
-Rem GetNum, GetBool and GetStr all ABORT past the end of the file, and
+Rem BRead and GetStr both ABORT past the end of the file, and
 Rem R3.5(a) does not allow a bridged word that can abort the session. So
 Rem no read happens until the record number has been checked against
 Rem RECCOUNT, which is BSize divided by the record size. A file whose
@@ -680,10 +680,10 @@ Def RcReadOn(f As Number, fs As List Of RecField, acc As List Of Cell, c As Cell
 
 Def RcReadOne(f As Number, x As RecField) As Cell
     If FldKind(x) = RcNumKind() Then
-        CutNum(GetNum(f))
+        CutNum(NumOfBytes(BRead(f, 8)))
     Else
         If FldKind(x) = RcBoolKind() Then
-            CutBool(GetBool(f))
+            CutBool(ByteAt(BRead(f, 1), 1) <> 0)
         Else
             CutStr(GetStr(f, FldWidth(x)))
 
@@ -706,9 +706,12 @@ Rem is the only answer that keeps the file readable.
 Def RcWriteOne(f As Number, x As RecField, c As Cell)
     Select Case c
         Case CutNum(v)
-            PutNum(f, v)
+            BWrite(f, BytesOfNum(v))
         Case CutBool(v)
-            PutBool(f, v)
+            If v Then
+                BWrite(f, BytesOf({ 1 }))
+            Else
+                BWrite(f, BytesOf({ 0 }))
         Case CutStr(v)
             PutStr(f, v, FldWidth(x))
         Case Else

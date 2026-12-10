@@ -38,8 +38,8 @@ functions that read and write one record. <code>recio</code> then handles
 seeking to record number <em>k</em>, reading it back, overwriting it in
 place, adding a new one on the end, or slurping the lot into a list.</p>
 <p>It sits directly on Shoddy&#39;s binary builtins: <code>Seek</code>,
-<code>BSize</code>, and the <code>GetStr</code> / <code>GetNum</code> /
-<code>PutStr</code> / <code>PutNum</code> family. That is the same foundation
+<code>BSize</code>, and the <code>GetStr</code> / <code>BRead</code> /
+<code>PutStr</code> / <code>BWrite</code> family. That is the same foundation
 <a href="isam.html">isam</a> builds its keyed files on, each machine
 standing on the builtins side by side. (Those builtins are not only
 for records, either. Used freehand they serialize whole values, a
@@ -95,11 +95,11 @@ Type Student
     Score As Number
 
 Def RdStudent(f As Number) As Student
-    Student(GetStr(f, 12), GetNum(f))       ' 12 bytes name + 8 bytes score
+    Student(GetStr(f, 12), NumOfBytes(BRead(f, 8)))   ' 12 bytes name + 8 bytes score
 
 Def WrStudent(f As Number, s As Student)
     PutStr(f, Name(s), 12)
-    PutNum(f, Score(s))
+    BWrite(f, BytesOfNum(Score(s)))
 
 Def Main()
     Let f = BOpen("class.dat")
@@ -203,13 +203,16 @@ from 1.</td></tr>
 <h3>Typed transfer</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>PutNum(h, x)</td><td>Write <code>x</code> as an 8-byte IEEE double
-(the standard binary spelling of a number) and advance
-8.</td></tr>
-<tr><td>GetNum(h)</td><td>Read an 8-byte double and advance 8.</td></tr>
-<tr><td>PutBool(h, b)</td><td>Write <code>b</code> as one byte and advance
-1.</td></tr>
-<tr><td>GetBool(h)</td><td>Read one byte as a Boolean and advance 1.</td></tr>
+<tr><td>BRead(h, n)</td><td>Read exactly <code>n</code> bytes as a
+<a href="bytes.html">Bytes</a> value and advance <code>n</code>. A Number
+field is <code>NumOfBytes(BRead(h, 8))</code>; a Boolean field is one byte,
+<code>ByteAt(BRead(h, 1), 1) &lt;&gt; 0</code>. Fewer than <code>n</code>
+bytes before the end of the file aborts.</td></tr>
+<tr><td>BWrite(h, b)</td><td>Write every byte of <code>b</code> and advance
+<code>BytesLen(b)</code>. A Number field is <code>BWrite(h,
+BytesOfNum(x))</code>: the 8-byte IEEE double, the standard binary spelling
+of a number. A Boolean field is <code>BWrite(h, BytesOf({ 1 }))</code> or
+<code>BytesOf({ 0 })</code>.</td></tr>
 <tr><td>PutStr(h, s, width)</td><td>Write <strong>exactly
 <code>width</code></strong> bytes: <code>s</code>, zero-padded out to the
 field. An over-length string <em>aborts</em> rather than being silently

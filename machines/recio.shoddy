@@ -9,20 +9,21 @@ Rem a layer over the binary builtins that does the offset arithmetic.
 Rem You supply the record size in bytes and a reader / writer function:
 Rem
 Rem     Def rdstudent(f As Number) As Student
-Rem         Student(GetStr(f, 12), GetNum(f))          ' 20-byte record
+Rem         Student(GetStr(f, 12), NumOfBytes(BRead(f, 8)))   ' 20-byte record
 Rem
 Rem     Def wrstudent(f As Number, s As Student)
 Rem         PutStr(f, Name(s), 12)
-Rem         PutNum(f, Score(s))
+Rem         BWrite(f, BytesOfNum(Score(s)))
 Rem
 Rem     PutRec(f, 2, 20, wrstudent, Student("GRACE", 91))
 Rem     GetRec(f, 2, 20, rdstudent)
 Rem
 Rem Records are numbered from 1. Effectful, like all file words.
 Rem
-Rem The twelve binary builtins it is a layer over are documented one by
-Rem one immediately below: BOpen TryBOpen BClose Seek BPos BSize PutNum
-Rem GetNum PutBool GetBool PutStr GetStr.
+Rem The ten binary builtins it is a layer over are documented one by
+Rem one immediately below: BOpen TryBOpen BClose Seek BPos BSize BRead
+Rem BWrite PutStr GetStr. A Number field is eight bytes through
+Rem BytesOfNum and NumOfBytes, a Boolean field one byte, 0 or 1.
 Rem ==================================================================
 
 Rem ---- the builtins this machine is built on -------------------------
@@ -75,17 +76,18 @@ Rem BSize(h As Number) As Number                      ( h -- bytes )
 Rem     How many bytes the file holds. RecCount below is this divided by
 Rem     the record size.
 
-Rem PutNum(h As Number, x As Number)                  ( h x -- )
-Rem     Write x as an 8-byte IEEE double and advance 8.
+Rem BRead(h As Number, n As Number) As Bytes          ( h n -- b )
+Rem     Read exactly n bytes as a Bytes value and advance n. Fewer than
+Rem     n bytes before the end of the file ABORTS, and so does a count
+Rem     below 1. A Number field is NumOfBytes(BRead(h, 8)); a Boolean
+Rem     field is one byte, ByteAt(BRead(h, 1), 1) <> 0. The Bytes words
+Rem     take the rest of a record apart: BytesPart, ByteAt, BytesText.
 
-Rem GetNum(h As Number) As Number                     ( h -- x )
-Rem     Read an 8-byte double and advance 8.
-
-Rem PutBool(h As Number, b As Boolean)                ( h b -- )
-Rem     Write b as one byte and advance 1.
-
-Rem GetBool(h As Number) As Boolean                   ( h -- b )
-Rem     Read one byte as a Boolean and advance 1.
+Rem BWrite(h As Number, b As Bytes)                   ( h b -- )
+Rem     Write every byte of b and advance BytesLen(b). A Number field is
+Rem     BWrite(h, BytesOfNum(x)), the 8-byte IEEE double a Number has
+Rem     always had on disk; a Boolean field is BWrite(h, BytesOf({ 1 }))
+Rem     or BytesOf({ 0 }).
 
 Rem PutStr(h As Number, s As String, width As Number) ( h s width -- )
 Rem     Write EXACTLY width bytes: s, zero-padded out to the field. An

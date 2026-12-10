@@ -1656,6 +1656,24 @@ non-Latin letter can.</p>
 </div>
 
 <div class="err">
+<p class="emsg"><code>NUMOFBYTES: a Number is 8 bytes, got {n}</code></p>
+<p>A Number on disk or on the wire is its IEEE double: eight bytes, the
+lowest first, the same eight bytes <code>BWrite(h, BytesOfNum(x))</code>
+writes and a Number field has always had in a record file.
+<code>NumOfBytes</code> takes exactly those eight back. A value of any other
+length is not a Number, so cut the eight bytes out with
+<code>BytesPart</code> first.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let rec = BytesJoin(BytesOfNum(96), BytesOf({ 1 }))
+    Print(NumOfBytes(rec))                    ' 9 bytes, not 8</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let rec = BytesJoin(BytesOfNum(96), BytesOf({ 1 }))
+    Print(NumOfBytes(BytesPart(rec, 1, 8)))   ' 96</code></pre></div>
+</div>
+</div>
+
+<div class="err">
 <p class="emsg"><code>{WORD}: position {k} is outside a value of {n} bytes</code>
 <code>{WORD}: position {k} is not a whole number</code>
 <code>{WORD}: {n} bytes from position {s} run past the end of a value of {len} bytes</code>
@@ -1820,9 +1838,11 @@ answer <code>Err</code>, and <code>FileExists</code> answers
 </div>
 
 <div class="err">
-<p class="emsg"><code>GETNUM: read past end of file</code>
-<code>GETBOOL: read past end of file</code>
+<p class="emsg"><code>BREAD: read past end of file</code>
 <code>GETSTR: read past end of file</code>
+<code>BREAD: byte count must be at least 1</code>
+<code>BREAD: byte count {n} is not a whole number</code>
+<code>BREAD: byte count {n} is outside 1 to 268435456</code>
 <code>SEEK: position must be at least 1</code>
 <code>GETSTR: field length must be at least 1</code>
 <code>PUTSTR: field length must be at least 1</code>
@@ -1833,11 +1853,11 @@ the offset arithmetic (<code>RecSeek</code>, <code>GetRec</code>,
 <code>RecCount</code>) instead of hand-written seeks.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def ReadAll(f As Number)
-    Print(GetNum(f))
+    Print(NumOfBytes(BRead(f, 8)))
     ReadAll(f)          ' reads past the end</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def ReadAll(f As Number, k As Number, n As Number)
     If k &lt;= n Then
-        Print(GetNum(f))
+        Print(NumOfBytes(BRead(f, 8)))
         ReadAll(f, k + 1, n)
 ' count records first: RecCount(f, size)</code></pre></div>
 </div>
@@ -1862,10 +1882,10 @@ open means the thing holding the binding lost track of it.</p>
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Let f = BOpen("data.bin")
     BClose(f)
-    Print(GetNum(f))     ' used after close</code></pre></div>
+    Print(BRead(f, 8))   ' used after close</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def Main()
     Let f = BOpen("data.bin")
-    Print(GetNum(f))
+    Print(BRead(f, 8))
     BClose(f)            ' close last</code></pre></div>
 </div>
 </div>
@@ -1911,11 +1931,16 @@ code.</p>
 <code>TCPSEND: send timed out</code>
 <code>TCPRECV: byte count must be at least 1</code>
 <code>TCPSEND / TCPRECV: {socket error}</code>
+<code>TCPSENDBYTES / TCPRECVBYTES: {the same, under the Bytes word's name}</code>
 <code>TCPACCEPT: too many open sockets</code></p>
 <p>Ordinary network trouble, reported with the peer (the machine at the
 other end) and the port: the far side is not listening, the port is taken,
 the hostname needed to be an address, or sockets leaked without
-<code>TcpClose</code>.</p>
+<code>TcpClose</code>. <code>TcpSendBytes</code> and <code>TcpRecvBytes</code>
+share the socket and the stops of <code>TcpSend</code> and
+<code>TcpRecv</code>, each under its own name; handed a value that is not
+Bytes, <code>TcpSendBytes</code> stops as every Bytes word does, with
+<code>TCPSENDBYTES expects BYTES, got STRING</code>.</p>
 </div>
 
 <div class="err">

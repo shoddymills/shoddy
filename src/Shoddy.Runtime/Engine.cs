@@ -1,6 +1,7 @@
 // Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
 // Licensed under the MIT License. See the LICENSE file in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
@@ -1279,37 +1280,6 @@ public sealed partial class Engine
             case "BSIZE":                       // ( h -- bytes )
                 PushNum(BinHandle(PopNum(line, w), line, w).Length);
                 return true;
-            case "PUTNUM":                      // ( h n -- ), 8 bytes
-            {
-                double d = PopNum(line, w);
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                f.Write(BitConverter.GetBytes(d));
-                return true;
-            }
-            case "GETNUM":                      // ( h -- n )
-            {
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                var buf = new byte[8];
-                if (f.ReadAtLeast(buf, 8, false) != 8)
-                    throw Die(line, "GETNUM: read past end of file");
-                PushNum(BitConverter.ToDouble(buf));
-                return true;
-            }
-            case "PUTBOOL":                     // ( h b -- ), 1 byte
-            {
-                byte c = PopBool(line, w) ? (byte)1 : (byte)0;
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                f.WriteByte(c);
-                return true;
-            }
-            case "GETBOOL":                     // ( h -- b )
-            {
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                int c = f.ReadByte();
-                if (c < 0) throw Die(line, "GETBOOL: read past end of file");
-                PushBool(c != 0);
-                return true;
-            }
             case "PUTSTR":                      // ( h s len -- ), fixed field
             {
                 int len = (int)PopNum(line, w);
@@ -1606,84 +1576,22 @@ public sealed partial class Engine
             }
             case "TCPSEND":                     // ( h s -- )
             {
+                // The string word. TCPSENDBYTES, in BytesBuiltin, is the
+                // same send for a Bytes value; SendAll is the shared half.
                 RequireNet(line, w);
                 string s = PopStr(line, w);
                 int sh = (int)PopNum(line, w);
-                Socket sk = SockHandle(sh, line, w);
-                if (tls[sh - 1] is SslStream sec)
-                {
-                    // Blocking, and naturally bounded by TCP itself.
-                    byte[] enc = Bytes.GetBytes(s);
-                    try { sec.Write(enc, 0, enc.Length); sec.Flush(); }
-                    catch (Exception e) when (e is not ShoddyError)
-                    {
-                        throw Die(line, $"TCPSEND: {e.Message}");
-                    }
-                    return true;
-                }
-                byte[] data = Bytes.GetBytes(s);
-                int sent = 0;
-                try
-                {
-                    while (sent < data.Length)
-                    {
-                        int n = sk.Send(data, sent, data.Length - sent,
-                                        SocketFlags.None, out SocketError err);
-                        if (n > 0) { sent += n; continue; }
-                        if (err == SocketError.WouldBlock)
-                        {
-                            // Send buffer full: wait (bounded) for it to drain
-                            // rather than spin or drop bytes.
-                            if (!sk.Poll(SendPollMicros, SelectMode.SelectWrite))
-                                throw Die(line, "TCPSEND: send timed out");
-                            continue;
-                        }
-                        throw Die(line, $"TCPSEND: {err}");
-                    }
-                }
-                catch (SocketException e)
-                {
-                    throw Die(line, $"TCPSEND: {e.SocketErrorCode}");
-                }
+                SendAll(sh, Bytes.GetBytes(s), line, w);
                 return true;
             }
             case "TCPRECV":                     // ( h max -- s ), "" when nothing pending
             {
+                // The string word. TCPRECVBYTES, in BytesBuiltin, is the
+                // same read giving Bytes; RecvSome is the shared half.
                 RequireNet(line, w);
                 int max = (int)PopNum(line, w);
                 int rh = (int)PopNum(line, w);
-                Socket sk = SockHandle(rh, line, w);
-                if (max < 1) throw Die(line, "TCPRECV: byte count must be at least 1");
-                if (tls[rh - 1] is SslStream sec)
-                {
-                    // Blocks until data, EOF or the read timeout. "" means
-                    // EOF here and ONLY EOF — there is no "nothing yet"
-                    // answer to give once records are in the way.
-                    var sbuf = new byte[max];
-                    int sn;
-                    try { sn = sec.Read(sbuf, 0, max); }
-                    catch (IOException) { throw Die(line, "TCPRECV: secure read timed out"); }
-                    catch (Exception e) when (e is not ShoddyError)
-                    {
-                        throw Die(line, $"TCPRECV: {e.Message}");
-                    }
-                    if (sn == 0) tlsEof[rh - 1] = true;
-                    PushStr(Bytes.GetString(sbuf, 0, sn));
-                    return true;
-                }
-                var buf = new byte[max];
-                int n;
-                try
-                {
-                    n = sk.Receive(buf, 0, max, SocketFlags.None, out SocketError err);
-                    if (err == SocketError.WouldBlock) { PushStr(""); return true; }
-                    if (err != SocketError.Success) throw Die(line, $"TCPRECV: {err}");
-                }
-                catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock)
-                {
-                    PushStr(""); return true;   // no data available right now
-                }
-                // n == 0 is a clean peer close: also "", disambiguated by TCPEOF
+                byte[] buf = RecvSome(rh, max, line, w, out int n);
                 PushStr(Bytes.GetString(buf, 0, n));
                 return true;
             }
@@ -2720,8 +2628,148 @@ public sealed partial class Engine
                 }
                 return true;
             }
+
+            // ---- the socket twins ----
+            // TCPSEND and TCPRECV for a Bytes value: the same socket, the
+            // same stops under the word's own name, and no byte passes
+            // through a string on its way to or from the wire.
+            case "TCPSENDBYTES":                // ( h b -- )
+            {
+                RequireNet(line, w);
+                Blob b = PopBytes(line, w);
+                int sh = (int)PopNum(line, w);
+                SendAll(sh, b.ToArray(), line, w);
+                return true;
+            }
+            case "TCPRECVBYTES":                // ( h max -- b ), empty when nothing pending
+            {
+                RequireNet(line, w);
+                int max = (int)PopNum(line, w);
+                int rh = (int)PopNum(line, w);
+                byte[] buf = RecvSome(rh, max, line, w, out int n);
+                Push(Value.OfBytes(n == 0 ? Blob.Empty : Blob.From(buf.AsSpan(0, n))));
+                return true;
+            }
+            // ---- the handle table: a run of bytes at the position ----
+            case "BREAD":                       // ( h n -- b ), exactly n bytes, advancing n
+            {
+                double n = PopNum(line, w);
+                FileStream f = BinHandle(PopNum(line, w), line, w);
+                if (!IsWhole(n)) throw Die(line, $"BREAD: byte count {Format.Num(n)} is not a whole number");
+                if (n < 1) throw Die(line, "BREAD: byte count must be at least 1");
+                if (n > Blob.MaxLength) throw Die(line, $"BREAD: byte count {Format.Num(n)} is outside 1 to {Blob.MaxLength}");
+                if (f.Length - f.Position < n) throw Die(line, "BREAD: read past end of file");
+                Push(Value.OfBytes(Blob.ReadFrom(f, (int)n)));
+                return true;
+            }
+            case "BWRITE":                      // ( h b -- ), every byte, advancing by the length
+            {
+                Blob b = PopBytes(line, w);
+                FileStream f = BinHandle(PopNum(line, w), line, w);
+                b.WriteTo(f);
+                return true;
+            }
+            // ---- a Number as eight bytes: the IEEE double, lowest byte first ----
+            case "BYTESOFNUM":                  // ( x -- b )
+            {
+                Span<byte> eight = stackalloc byte[8];
+                BinaryPrimitives.WriteDoubleLittleEndian(eight, PopNum(line, w));
+                Push(Value.OfBytes(Blob.From(eight)));
+                return true;
+            }
+            case "NUMOFBYTES":                  // ( b -- x )
+            {
+                Blob b = PopBytes(line, w);
+                if (b.Length != 8) throw Die(line, $"NUMOFBYTES: a Number is 8 bytes, got {b.Length}");
+                Span<byte> eight = stackalloc byte[8];
+                b.CopyTo(0, eight);
+                PushNum(BinaryPrimitives.ReadDoubleLittleEndian(eight));
+                return true;
+            }
         }
         return ImageBuiltin(w, line);
+    }
+
+    // ---- sockets: the halves the string words and the Bytes words share ----
+
+    /// <summary>The whole of a send: every byte of data to handle sh,
+    /// secured or plain. TCPSEND and TCPSENDBYTES differ only in where
+    /// the bytes came from, so the stops carry the calling word's name.</summary>
+    void SendAll(int sh, byte[] data, int line, string w)
+    {
+        Socket sk = SockHandle(sh, line, w);
+        if (tls[sh - 1] is SslStream sec)
+        {
+            // Blocking, and naturally bounded by TCP itself.
+            try { sec.Write(data, 0, data.Length); sec.Flush(); }
+            catch (Exception e) when (e is not ShoddyError)
+            {
+                throw Die(line, $"{w}: {e.Message}");
+            }
+            return;
+        }
+        int sent = 0;
+        try
+        {
+            while (sent < data.Length)
+            {
+                int n = sk.Send(data, sent, data.Length - sent,
+                                SocketFlags.None, out SocketError err);
+                if (n > 0) { sent += n; continue; }
+                if (err == SocketError.WouldBlock)
+                {
+                    // Send buffer full: wait (bounded) for it to drain
+                    // rather than spin or drop bytes.
+                    if (!sk.Poll(SendPollMicros, SelectMode.SelectWrite))
+                        throw Die(line, $"{w}: send timed out");
+                    continue;
+                }
+                throw Die(line, $"{w}: {err}");
+            }
+        }
+        catch (SocketException e)
+        {
+            throw Die(line, $"{w}: {e.SocketErrorCode}");
+        }
+    }
+
+    /// <summary>The whole of a read: up to max bytes from handle rh into
+    /// a fresh array, with n the count that arrived. n is 0 when nothing
+    /// is pending on a plain socket and at end of input on either kind;
+    /// TCPEOF tells those apart. TCPRECV and TCPRECVBYTES differ only in
+    /// what they make of the array, so the stops carry the calling
+    /// word's name.</summary>
+    byte[] RecvSome(int rh, int max, int line, string w, out int n)
+    {
+        Socket sk = SockHandle(rh, line, w);
+        if (max < 1) throw Die(line, $"{w}: byte count must be at least 1");
+        var buf = new byte[max];
+        if (tls[rh - 1] is SslStream sec)
+        {
+            // Blocks until data, EOF or the read timeout. 0 means EOF here
+            // and ONLY EOF: there is no "nothing yet" answer to give once
+            // records are in the way.
+            try { n = sec.Read(buf, 0, max); }
+            catch (IOException) { throw Die(line, $"{w}: secure read timed out"); }
+            catch (Exception e) when (e is not ShoddyError)
+            {
+                throw Die(line, $"{w}: {e.Message}");
+            }
+            if (n == 0) tlsEof[rh - 1] = true;
+            return buf;
+        }
+        try
+        {
+            n = sk.Receive(buf, 0, max, SocketFlags.None, out SocketError err);
+            if (err == SocketError.WouldBlock) { n = 0; return buf; }
+            if (err != SocketError.Success) throw Die(line, $"{w}: {err}");
+        }
+        catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock)
+        {
+            n = 0;                              // no data available right now
+        }
+        // n == 0 is a clean peer close too, disambiguated by TCPEOF
+        return buf;
     }
 
     // ---- images -------------------------------------------------------
@@ -3032,7 +3080,7 @@ public sealed partial class Engine
         "UPPER", "LOWER", "JOIN", "SPLIT",
         "BYTESNEW", "BYTESOF", "BYTESARRAY", "BYTESLEN", "BYTEAT",
         "BYTESSET", "BYTESFILL", "BYTESPUT", "BYTESPART", "BYTESJOIN",
-        "BYTESOFTEXT", "BYTESTEXT",
+        "BYTESOFTEXT", "BYTESTEXT", "BYTESOFNUM", "NUMOFBYTES",
         "BYTESLOOKUP", "BYTESSPREAD", "BYTESPICK", "BYTESTURN",
         "BYTESAND", "BYTESOR", "BYTESXOR",
         "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES",
@@ -3043,9 +3091,10 @@ public sealed partial class Engine
         "TRYWRITEFILE", "FILEEXISTS",
         "DELETEFILE", "TRYDELETEFILE",
         "BOPEN", "TRYBOPEN", "BCLOSE", "SEEK", "BPOS", "BSIZE",
-        "PUTNUM", "GETNUM", "PUTBOOL", "GETBOOL", "PUTSTR", "GETSTR",
+        "BREAD", "BWRITE", "PUTSTR", "GETSTR",
         "TCPCONNECT", "TRYTCPCONNECT", "TRYTCPREQUEST", "NETALLOWED",
         "TCPLISTEN", "TCPACCEPT", "TCPSEND", "TCPRECV",
+        "TCPSENDBYTES", "TCPRECVBYTES",
         "TCPEOF", "TCPPOLL", "TCPPEER", "TCPCLOSE", "TCPSECURE",
         "INPUT", "INPUTLINE", "INKEY", "ARGS",
         "CALL", "IFTE", "MAP", "FILTER", "FOLD", "EACH", "TIMES", "RANGE",

@@ -68,8 +68,7 @@ public static class Effects
         ["BOPEN"] = new(1, 1), ["TRYBOPEN"] = new(1, 1),
         ["BCLOSE"] = new(1, 0), ["SEEK"] = new(2, 0),
         ["BPOS"] = new(1, 1), ["BSIZE"] = new(1, 1),
-        ["PUTNUM"] = new(2, 0), ["GETNUM"] = new(1, 1),
-        ["PUTBOOL"] = new(2, 0), ["GETBOOL"] = new(1, 1),
+        ["BREAD"] = new(2, 1), ["BWRITE"] = new(2, 0),
         ["PUTSTR"] = new(3, 0), ["GETSTR"] = new(2, 1),
         // bytes
         ["BYTESNEW"] = new(2, 1), ["BYTESOF"] = new(1, 1),
@@ -78,6 +77,7 @@ public static class Effects
         ["BYTESFILL"] = new(4, 1), ["BYTESPUT"] = new(3, 1),
         ["BYTESPART"] = new(3, 1), ["BYTESJOIN"] = new(2, 1),
         ["BYTESOFTEXT"] = new(1, 1), ["BYTESTEXT"] = new(1, 1),
+        ["BYTESOFNUM"] = new(1, 1), ["NUMOFBYTES"] = new(1, 1),
         ["BYTESLOOKUP"] = new(2, 1), ["BYTESSPREAD"] = new(3, 1),
         ["BYTESPICK"] = new(2, 1), ["BYTESTURN"] = new(2, 1),
         ["BYTESAND"] = new(2, 1), ["BYTESOR"] = new(2, 1), ["BYTESXOR"] = new(2, 1),
@@ -99,6 +99,7 @@ public static class Effects
         ["TCPLISTEN"] = new(2, 1),
         ["TCPACCEPT"] = new(1, 1), ["TCPSEND"] = new(2, 0),
         ["TCPRECV"] = new(2, 1), ["TCPEOF"] = new(1, 1),
+        ["TCPSENDBYTES"] = new(2, 0), ["TCPRECVBYTES"] = new(2, 1),
         ["TCPPOLL"] = new(1, 1), ["TCPPEER"] = new(1, 1),
         ["TCPCLOSE"] = new(1, 0), ["TCPSECURE"] = new(2, 0),
         // input

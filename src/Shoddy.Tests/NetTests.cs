@@ -297,6 +297,112 @@ public class NetTests
         }
     }
 
+    // ---- the Bytes twins ------------------------------------------------
+    // TcpSendBytes and TcpRecvBytes carry a Bytes value over the same
+    // sockets as the string words. A 0 byte in the payload is the proof
+    // that matters: the point of the twins is that no byte passes through
+    // a string on its way to or from the wire.
+
+    [Fact]
+    public void TcpSendBytesAndTcpRecvBytesCarryEveryByteOnTheLoopback()
+    {
+        string src =
+            "Include \"net.shoddy\"\n" +
+            "\n" +
+            "Def Main()\n" +
+            "    Let port = Val(First(Args()))\n" +
+            "    Let srv = Listen(port)\n" +
+            "    Let cli = Connect(\"127.0.0.1\", port)\n" +
+            "    Let conn = WaitAccept(srv)\n" +
+            // Nothing has been sent yet: an empty value, where TCPRecv says "".
+            "    Print(BytesLen(RecvBytes(conn, 16)))\n" +
+            "    SendBytes(cli, BytesOf({ 80, 0, 255, 10 }))\n" +
+            "    Let got = WaitRecvBytes(conn)\n" +
+            "    Print(got = BytesOf({ 80, 0, 255, 10 }))\n" +
+            "    SendBytes(conn, BytesJoin(BytesOfText(\"PONG:\"), got))\n" +
+            "    Let reply = WaitRecvBytes(cli)\n" +
+            "    Print(BytesLen(reply))\n" +
+            "    Print(ByteAt(reply, 7))\n" +
+            "    Close(cli)\n" +
+            "    Close(conn)\n" +
+            "    Close(srv)\n";
+
+        string output = Run(src, allowNet: true, out int exit, port: FreePort());
+        Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
+        Assert.Equal("0\nTrue\n9\n0\n", output.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void TcpSendBytesHandedAStringStops()
+    {
+        // The twin takes Bytes and nothing else: a string is the kind stop
+        // every Bytes word gives, before anything reaches the socket.
+        string src =
+            "Include \"net.shoddy\"\n" +
+            "\n" +
+            "Def Main()\n" +
+            "    Let port = Val(First(Args()))\n" +
+            "    Let srv = Listen(port)\n" +
+            "    Let cli = Connect(\"127.0.0.1\", port)\n" +
+            "    TcpSendBytes(cli, \"PING\")\n" +
+            "    Print(\"unreachable\")\n";
+
+        string output = Run(src, allowNet: true, out int exit, port: FreePort());
+        Assert.True(exit == 1, $"expected exit 1 (a string is not Bytes), got {exit}");
+        Assert.Equal("", output);
+    }
+
+    [Fact]
+    public void TheBytesTwinsCrossATlsStreamUnchanged()
+    {
+        int port = FreePort();
+        using var server = TlsEchoServer(port);
+        string src =
+            "Include \"net.shoddy\"\n" +
+            "\n" +
+            "Def Main()\n" +
+            "    Let s = TCPConnect(\"127.0.0.1\", Val(First(Args())))\n" +
+            "    TCPSecure(s, \"localhost\")\n" +
+            "    TcpSendBytes(s, BytesOf({ 80, 73, 78, 71, 0, 200 }))\n" +
+            "    Let got = TcpRecvBytes(s, 4096)\n" +
+            "    Print(got = BytesJoin(BytesOfText(\"ECHO:PING\"), BytesOf({ 0, 200 })))\n" +
+            // The server closed after its echo: an empty value at EOF, and TCPEof says so.
+            "    Print(BytesLen(TcpRecvBytes(s, 4096)))\n" +
+            "    Print(TCPEof(s))\n" +
+            "    TCPClose(s)\n";
+
+        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
+        Assert.Equal("True\n0\nTrue\n", output.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void RequestTlsBytesGivesTheReplyAsBytesAndTheHttpWordsTakeItApart()
+    {
+        // https.shoddy's Bytes twins over the machine layer: the request
+        // goes out through BytesOfText, the reply comes back as Bytes, and
+        // HttpHeadOf hands the head to the pure words while HttpBodyBytes
+        // keeps the body as bytes.
+        int port = FreePort();
+        using var server = TlsHttpServer(port);
+        string src =
+            "Include \"https.shoddy\"\n" +
+            "\n" +
+            "Def Main()\n" +
+            "    Let req = BytesOfText(HttpRequestText(\"GET\", \"/hi\", \"localhost\", { Pair(\"User-Agent\", \"mill\") }))\n" +
+            "    Let reply = RequestTlsBytes(\"localhost\", Val(First(Args())), req)\n" +
+            "    Print(HttpStatus(HttpHeadOf(reply)))\n" +
+            "    Print(HttpHeader(HttpHeadOf(reply), \"Content-Type\", \"?\"))\n" +
+            "    Print(BytesText(HttpBodyBytes(reply)))\n";
+
+        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
+        string[] lines = output.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
+        Assert.Equal("200", lines[0]);
+        Assert.Equal("text/plain", lines[1]);
+        Assert.Equal("you asked for /hi", lines[2]);
+    }
+
     // ---- helpers -------------------------------------------------------
 
     static string Run(string src, bool allowNet, out int exit, int port,

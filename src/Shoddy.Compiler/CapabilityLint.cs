@@ -50,6 +50,7 @@ public static class CapabilityLint
         ["TCPLISTEN"] = "net", ["TCPACCEPT"] = "net", ["TCPSEND"] = "net",
         ["TCPRECV"] = "net", ["TCPEOF"] = "net", ["TCPPOLL"] = "net",
         ["TCPPEER"] = "net", ["TCPCLOSE"] = "net", ["TCPSECURE"] = "net",
+        ["TCPSENDBYTES"] = "net", ["TCPRECVBYTES"] = "net",
 
         ["READFILE"] = "file", ["TRYREADFILE"] = "file", ["TRYREADLINES"] = "file",
         ["WRITEFILE"] = "file",
@@ -57,8 +58,7 @@ public static class CapabilityLint
         ["DELETEFILE"] = "file", ["TRYDELETEFILE"] = "file",
         ["BOPEN"] = "file", ["TRYBOPEN"] = "file", ["BCLOSE"] = "file",
         ["SEEK"] = "file", ["BPOS"] = "file", ["BSIZE"] = "file",
-        ["PUTNUM"] = "file", ["GETNUM"] = "file", ["PUTBOOL"] = "file",
-        ["GETBOOL"] = "file", ["PUTSTR"] = "file", ["GETSTR"] = "file",
+        ["BREAD"] = "file", ["BWRITE"] = "file", ["PUTSTR"] = "file", ["GETSTR"] = "file",
         ["READBYTES"] = "file", ["TRYREADBYTES"] = "file", ["WRITEBYTES"] = "file",
         ["TRYWRITEBYTES"] = "file", ["APPENDBYTES"] = "file",
 

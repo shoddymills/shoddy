@@ -368,17 +368,20 @@ Rem ---- binary save / load (over recio; bit-exact) --------------------
 Rem A model file is a stream of 8-byte doubles: a 4-double header —
 Rem the magic (1986, backpropagation's year), then ni, nh, no — then
 Rem the weights in the canonical order above. Every double is read and
-Rem written through recio's PutRec/GetRec at an explicit 1-based slot,
-Rem so nothing leans on sequential file-position state.
+Rem written at an explicit 1-based slot through recio's RecSeek, then
+Rem BRead or BWrite with NumOfBytes and BytesOfNum, so nothing leans on
+Rem sequential file-position state and no byte passes through a string.
 
 Def NetBinMagic() As Number
     1986
 
 Def NetPutAt(f As Number, k As Number, v As Number)
-    PutRec(f, k, 8, PutNum, v)
+    RecSeek(f, k, 8)
+    BWrite(f, BytesOfNum(v))
 
 Def NetGetAt(f As Number, k As Number) As Number
-    GetRec(f, k, 8, GetNum)
+    RecSeek(f, k, 8)
+    NumOfBytes(BRead(f, 8))
 
 Def NetSaveBin(path As String, n As Net)
     If FileExists(path) Then

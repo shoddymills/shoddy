@@ -2,7 +2,7 @@ Rem ===================================================================
 Rem mungo-caverns-save.shoddy -- suspending and resuming.
 Rem 
 Rem WriteSaveAs enumerates every field with an explicit
-Rem PutNum or PutBool: it is a positional write sequence, not reflection
+Rem WrNum or WrFlag: it is a positional write sequence, not reflection
 Rem over the record. Renaming fields is therefore byte-safe. Reordering
 Rem or adding a Put call is not.
 Rem ===================================================================
@@ -119,34 +119,53 @@ Rem refusals the original words differently.
 Def SaveMagic() As Number
     193765
 
+Rem ---- the transfers --------------------------------------------------------
+Rem A Number is its eight bytes, the IEEE double BytesOfNum makes, and a
+Rem flag is one byte, 0 or 1. Each of these is a line over BRead or
+Rem BWrite so the save sequence below reads as fields, not bytes.
+Def WrNum(f As Number, x As Number)
+    BWrite(f, BytesOfNum(x))
+
+Def RdNum(f As Number) As Number
+    NumOfBytes(BRead(f, 8))
+
+Def WrFlag(f As Number, b As Boolean)
+    If b Then
+        BWrite(f, BytesOf({ 1 }))
+    Else
+        BWrite(f, BytesOf({ 0 }))
+
+Def RdFlag(f As Number) As Boolean
+    ByteAt(BRead(f, 1), 1) <> 0
+
 Def WriteSaveAs(g As Game, name As String, version As Number)
     Let f = BOpen(name)
-    PutNum(f, SaveMagic())
-    PutNum(f, version)
-    PutNum(f, Location(g))
-    PutNum(f, PreviousLocation(g))
-    PutNum(f, LocationBeforeLast(g))
-    PutNum(f, Turns(g))
-    PutNum(f, Deaths(g))
-    PutNum(f, Tally(g))
-    PutNum(f, CurmudgeonActivation(g))
-    PutNum(f, CurmudgeonsKilled(g))
-    PutNum(f, KnifeLocation(g))
-    PutNum(f, TurnPenalty(g))
-    PutNum(f, SavePenalty(g))
-    PutNum(f, ClockToClosing(g))
-    PutNum(f, ClockToBlinding(g))
-    PutNum(f, Detail(g))
-    PutNum(f, AbbrevInterval(g))
-    PutNum(f, LcgState(g))
-    PutNum(f, LampLife(g))
-    PutBool(f, LampWarned(g))
-    PutBool(f, Blooded(g))
-    PutBool(f, ClosingTime(g))
-    PutBool(f, Closed(g))
-    PutBool(f, Panic(g))
-    PutBool(f, Novice(g))
-    PutBool(f, LeftRoomWasDark(g))
+    WrNum(f, SaveMagic())
+    WrNum(f, version)
+    WrNum(f, Location(g))
+    WrNum(f, PreviousLocation(g))
+    WrNum(f, LocationBeforeLast(g))
+    WrNum(f, Turns(g))
+    WrNum(f, Deaths(g))
+    WrNum(f, Tally(g))
+    WrNum(f, CurmudgeonActivation(g))
+    WrNum(f, CurmudgeonsKilled(g))
+    WrNum(f, KnifeLocation(g))
+    WrNum(f, TurnPenalty(g))
+    WrNum(f, SavePenalty(g))
+    WrNum(f, ClockToClosing(g))
+    WrNum(f, ClockToBlinding(g))
+    WrNum(f, Detail(g))
+    WrNum(f, AbbrevInterval(g))
+    WrNum(f, LcgState(g))
+    WrNum(f, LampLife(g))
+    WrFlag(f, LampWarned(g))
+    WrFlag(f, Blooded(g))
+    WrFlag(f, ClosingTime(g))
+    WrFlag(f, Closed(g))
+    WrFlag(f, Panic(g))
+    WrFlag(f, Novice(g))
+    WrFlag(f, LeftRoomWasDark(g))
     PutStr(f, MagicWord(g), 8)
     PutArray(f, Props(g), 1, Length(Props(g)))
     PutArray(f, ObjectLocation(g), 1, Length(ObjectLocation(g)))
@@ -164,16 +183,16 @@ Rem back, so every array after the first came home shifted by one slot and a
 Rem resumed game quietly wore the wrong state.
 Def PutArray(f As Number, a As Array, i As Number, n As Number)
     If i <= n Then
-        PutNum(f, Nth(a, i))
+        WrNum(f, Nth(a, i))
         PutArray(f, a, i + 1, n)
 
 Def PutList(f As Number, xs As List, i As Number, n As Number)
-    PutNum(f, n)
+    WrNum(f, n)
     PutItems(f, xs, i, n)
 
 Def PutItems(f As Number, xs As List, i As Number, n As Number)
     If i <= n Then
-        PutNum(f, Nth(xs, i))
+        WrNum(f, Nth(xs, i))
         PutItems(f, xs, i + 1, n)
 
 Def PutRooms(f As Number, a As Array, i As Number, n As Number)
@@ -184,16 +203,16 @@ Def PutRooms(f As Number, a As Array, i As Number, n As Number)
 Def PutCurmudgeons(f As Number, ds As List, i As Number, n As Number)
     If i <= n Then
         Let d = Nth(ds, i)
-        PutNum(f, DLoc(d))
-        PutNum(f, DOld(d))
-        PutBool(f, DSeen(d))
+        WrNum(f, DLoc(d))
+        WrNum(f, DOld(d))
+        WrFlag(f, DSeen(d))
         PutCurmudgeons(f, ds, i + 1, n)
 
 Def PutHints(f As Number, hs As List, i As Number, n As Number)
     If i <= n Then
         Let h = Nth(hs, i)
-        PutBool(f, Used(h))
-        PutNum(f, Lc(h))
+        WrFlag(f, Used(h))
+        WrNum(f, Lc(h))
         PutHints(f, hs, i + 1, n)
 
 Rem Read back in exactly the order WriteSave laid it down. A file whose
@@ -205,8 +224,8 @@ Rem failing is_valid means somebody has been editing it -- which the game
 Rem treats as meddling with magic and throws you out for.
 Def ReadSave(g As Game, name As String) As Game
     Let f = BOpen(name)
-    Let magic = GetNum(f)
-    Let v = GetNum(f)
+    Let magic = RdNum(f)
+    Let v = RdNum(f)
     If magic <> SaveMagic() Then
         BClose(f)
         VoicedId(g, msgBadSave)
@@ -242,30 +261,30 @@ Def Rem10(n As Number) As Number
     n - (Div10(n) * 10)
 
 Def ReadScalars(g As Game, f As Number) As Game
-    Let loc = GetNum(f)
-    Let oldloc = GetNum(f)
-    Let oldlc2 = GetNum(f)
-    Let turnCt = GetNum(f)
-    Let deaths = GetNum(f)
-    Let tally = GetNum(f)
-    Let dflag = GetNum(f)
-    Let dkill = GetNum(f)
-    Let knfloc = GetNum(f)
-    Let trnluz = GetNum(f)
-    Let saved = GetNum(f)
-    Let c1 = GetNum(f)
-    Let c2 = GetNum(f)
-    Let detail = GetNum(f)
-    Let abbnum = GetNum(f)
-    Let lcg = GetNum(f)
-    Let limit = GetNum(f)
-    Let lmw = GetBool(f)
-    Let blood = GetBool(f)
-    Let closng = GetBool(f)
-    Let closed = GetBool(f)
-    Let pan = GetBool(f)
-    Let novice = GetBool(f)
-    Let wz = GetBool(f)
+    Let loc = RdNum(f)
+    Let oldloc = RdNum(f)
+    Let oldlc2 = RdNum(f)
+    Let turnCt = RdNum(f)
+    Let deaths = RdNum(f)
+    Let tally = RdNum(f)
+    Let dflag = RdNum(f)
+    Let dkill = RdNum(f)
+    Let knfloc = RdNum(f)
+    Let trnluz = RdNum(f)
+    Let saved = RdNum(f)
+    Let c1 = RdNum(f)
+    Let c2 = RdNum(f)
+    Let detail = RdNum(f)
+    Let abbnum = RdNum(f)
+    Let lcg = RdNum(f)
+    Let limit = RdNum(f)
+    Let lmw = RdFlag(f)
+    Let blood = RdFlag(f)
+    Let closng = RdFlag(f)
+    Let closed = RdFlag(f)
+    Let pan = RdFlag(f)
+    Let novice = RdFlag(f)
+    Let wz = RdFlag(f)
     Let magic = GetStr(f, 8)
     With(g, Location = loc, PreviousLocation = oldloc, LocationBeforeLast = oldlc2, Turns = turnCt,
             Deaths = deaths, Tally = tally, CurmudgeonActivation = dflag, CurmudgeonsKilled = dkill,
@@ -291,17 +310,17 @@ Def GetArray(f As Number, a As Array, i As Number, n As Number) As Array
     If i > n Then
         a
     Else
-        GetArray(f, SetNth(a, i, GetNum(f)), i + 1, n)
+        GetArray(f, SetNth(a, i, RdNum(f)), i + 1, n)
 
 Def GetList(f As Number) As List
-    Let n = GetNum(f)
+    Let n = RdNum(f)
     GetItems(f, 1, n, { })
 
 Def GetItems(f As Number, i As Number, n As Number, acc As List) As List
     If i > n Then
         acc
     Else
-        GetItems(f, i + 1, n, Append(acc, GetNum(f)))
+        GetItems(f, i + 1, n, Append(acc, RdNum(f)))
 
 Def GetRooms(f As Number, a As Array, i As Number, n As Number) As Array
     If i > n Then
@@ -313,16 +332,16 @@ Def GetCurmudgeons(f As Number, i As Number, n As Number, acc As List) As List
     If i > n Then
         acc
     Else
-        Let dl = GetNum(f)
-        Let dold = GetNum(f)
-        Let ds = GetBool(f)
+        Let dl = RdNum(f)
+        Let dold = RdNum(f)
+        Let ds = RdFlag(f)
         GetCurmudgeons(f, i + 1, n, Append(acc, Curmudgeon(dl, dold, ds)))
 
 Def GetHints(f As Number, i As Number, n As Number, acc As List) As List
     If i > n Then
         acc
     Else
-        Let u = GetBool(f)
-        Let l = GetNum(f)
+        Let u = RdFlag(f)
+        Let l = RdNum(f)
         GetHints(f, i + 1, n, Append(acc, HintRec(u, l)))
 

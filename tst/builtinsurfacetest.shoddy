@@ -72,9 +72,9 @@ Def BuiltinsA() As List Of String
     { "&", "*", "+", "-", "/", "<", "<=", "<>", "=", ">", ">=",
       "ABS", "ACOS", "ALPHAOF", "AND", "APPENDBYTES", "APPENDFILE", "ARGS", "ASC", "ASIN", "ASSERT",
       "ATN", "ATN2", "BCLOSE", "BETAI", "BITAND", "BITCOUNT", "BITOR", "BITXOR", "BLUEOF",
-      "BOPEN", "BPOS", "BSIZE",
+      "BOPEN", "BPOS", "BREAD", "BSIZE", "BWRITE",
       "BYTEAT", "BYTESAND", "BYTESARRAY", "BYTESFILL", "BYTESJOIN", "BYTESLEN",
-      "BYTESLOOKUP", "BYTESNEW", "BYTESOF", "BYTESOFTEXT", "BYTESOR", "BYTESPART",
+      "BYTESLOOKUP", "BYTESNEW", "BYTESOF", "BYTESOFNUM", "BYTESOFTEXT", "BYTESOR", "BYTESPART",
       "BYTESPICK", "BYTESPUT", "BYTESSET", "BYTESSPREAD", "BYTESTEXT", "BYTESTURN",
       "BYTESXOR",
       "CALL",
@@ -85,18 +85,18 @@ Def BuiltinsA() As List Of String
 Def BuiltinsB() As List Of String
     { "FALSE", "FILEEXISTS", "FILTER", "FIRST", "FIX", "FLOOR", "FOLD",
       "FROMCODES",
-      "GAMMAP", "GETBOOL", "GETNUM", "GETSTR", "GREENOF", "IFTE",
+      "GAMMAP", "GETSTR", "GREENOF", "IFTE",
       "IMAGEBYTES", "IMAGECOLOR", "IMAGECOLORED", "IMAGEFLIP", "IMAGEFROM",
       "IMAGEHEIGHT", "IMAGENEW", "IMAGEOF", "IMAGEOFBYTES", "IMAGEPART", "IMAGEWIDTH",
       "INKEY", "INPUT",
       "INPUTLINE", "INSTR", "INSTRFROM", "ISEMPTY", "ISNUMERIC", "JOIN", "LEFT",
       "LEN", "LENGTH",
       "LOG", "LOG10", "LOWER", "MAP", "MAX", "MID", "MIN", "MOD", "NEGATE",
-      "NETALLOWED", "NIP", "NOT", "NOTEOFF", "NOTEON", "NTH", "OR", "OVER",
+      "NETALLOWED", "NIP", "NOT", "NOTEOFF", "NOTEON", "NTH", "NUMOFBYTES", "OR", "OVER",
       "PI" }
 
 Def BuiltinsC() As List Of String
-    { "PREPEND", "PRINT", "PUTBOOL", "PUTNUM", "PUTSTR", "RANGE", "READBYTES", "READFILE",
+    { "PREPEND", "PRINT", "PUTSTR", "RANGE", "READBYTES", "READFILE",
       "REDOF", "REST", "REVERSE", "RIGHT", "RND", "ROT", "ROUND", "SAMPLE",
       "SCRIBBLERBLIT", "SCRIBBLERCANVAS", "SCRIBBLERCLOSE", "SCRIBBLERFILL", "SCRIBBLERGETPIXEL",
       "SCRIBBLERHEIGHT", "SCRIBBLERIMAGE", "SCRIBBLERINDEXED", "SCRIBBLEROF", "SCRIBBLEROPEN", "SCRIBBLERPIXEL",
@@ -109,8 +109,8 @@ Def BuiltinsD() As List Of String
     { "SOUND", "SOUNDGAIN", "SOUNDQUEUE", "SOUNDQUEUED", "SOUNDSTOP",
       "SOUNDWAVE", "SPLIT", "SQR",
       "STR", "SWAP", "TAKEN", "TAN", "TANH", "TCPACCEPT", "TCPCLOSE", "TCPCONNECT",
-      "TCPEOF", "TCPLISTEN", "TCPPEER", "TCPPOLL", "TCPRECV", "TCPSECURE",
-      "TCPSEND", "TICKS", "TIMES", "TOARRAY", "TOLIST", "TRUE", "TRYBOPEN",
+      "TCPEOF", "TCPLISTEN", "TCPPEER", "TCPPOLL", "TCPRECV", "TCPRECVBYTES", "TCPSECURE",
+      "TCPSEND", "TCPSENDBYTES", "TICKS", "TIMES", "TOARRAY", "TOLIST", "TRUE", "TRYBOPEN",
       "TRYDELETEFILE", "TRYREADBYTES", "TRYREADFILE", "TRYREADLINES", "TRYSCRIBBLEROPEN", "TRYTCPCONNECT",
       "TRYTCPREQUEST", "TRYWRITEBYTES", "TRYWRITEFILE", "TUCK", "UPPER", "VAL", "VALOR", "WRAP",
       "WRITE", "WRITEBYTES", "WRITEFILE", "ZIPWITH", "^" }
@@ -150,7 +150,7 @@ Rem THE RULE IS ABOUT THE STACK, and that is worth saying now that there
 Rem is somewhere else to put a resource. reckoner.shoddy holds open
 Rem resources by NAME, in a table UNDO does not touch, with CLOSE and
 Rem BOUND over it. That does not soften anything here: a name is not a
-Rem handle, these eleven still put a NUMBER on the stack, and every one
+Rem handle, these ten still put a NUMBER on the stack, and every one
 Rem of them stays out. What it changes is what a MACHINE may do behind
 Rem its own words — bind rather than push — which is how a seed reaches
 Rem a file at all.
@@ -163,10 +163,15 @@ Rem handle, and this is the rule that would still refuse it. What
 Rem TRYBOPEN is FOR is the seeds — a word that opens, checks, reads and
 Rem closes inside its own body, which is how seedneural.shoddy reaches
 Rem the binary model formats without a handle ever reaching a stack.
+Rem
+Rem BREAD AND BWRITE ARE THE TWO TRANSFER WORDS, and they are here for
+Rem the handle they take. A Bytes value has no cell at the calculator
+Rem either, so two rules would refuse them; the handle is the stronger
+Rem reason and so it is the stated one, as it is for TRYBOPEN.
 Def RuleHandle() As Rule
     Rule("a handle would reach the stack (R3.5(b))",
          { "BOPEN", "TRYBOPEN", "BCLOSE", "SEEK", "BPOS", "BSIZE",
-           "PUTNUM", "GETNUM", "PUTBOOL", "GETBOOL", "PUTSTR", "GETSTR" })
+           "BREAD", "BWRITE", "PUTSTR", "GETSTR" })
 
 Rem The same rule, plus a capability the mill has to be started with:
 Rem --allow-net is not something a session can obtain half way through.
@@ -191,11 +196,16 @@ Rem request/response half without touching anything here. What stays out
 Rem is what would put a SOCKET on the stack — including TRYTCPREQUEST
 Rem itself, which is excluded not for a handle it has but because its
 Rem four arguments are the raw shape a seed should be hiding.
+Rem
+Rem TCPSENDBYTES AND TCPRECVBYTES ARE HERE WITH THE WORDS THEY TWIN. They
+Rem take the same socket handle, and a Bytes value has no cell at the
+Rem calculator either, so two rules would refuse them; the handle is the
+Rem stronger reason and so it is the stated one, as it is for TRYBOPEN.
 Def RuleSocket() As Rule
     Rule("a socket handle, or the raw shape a seeded word is built over",
          { "TCPCONNECT", "TRYTCPCONNECT", "TRYTCPREQUEST", "TCPLISTEN",
            "TCPACCEPT", "TCPSECURE", "TCPSEND", "TCPRECV", "TCPEOF",
-           "TCPPOLL", "TCPPEER", "TCPCLOSE" })
+           "TCPPOLL", "TCPPEER", "TCPCLOSE", "TCPSENDBYTES", "TCPRECVBYTES" })
 
 Rem A live window or a sound device — and the reason has narrowed to
 Rem exactly the reason every other exclusion here has.
@@ -317,11 +327,15 @@ Rem the missing cell is the stronger reason, so it is the stated one.
 Rem
 Rem A calculator seed for bytes needs a cell for them first. That is
 Rem work of its own, and no part of the feature that added these words.
+Rem
+Rem BYTESOFNUM AND NUMOFBYTES ARE HERE TOO. One takes a Number and gives
+Rem its eight bytes, the other takes those eight bytes and gives the
+Rem Number back, and neither has anything to answer with at the keyboard.
 Def RuleBytes() As Rule
     Rule("a Bytes value has no cell at the calculator",
          { "BYTESNEW", "BYTESOF", "BYTESARRAY", "BYTESLEN", "BYTEAT",
            "BYTESSET", "BYTESFILL", "BYTESPUT", "BYTESPART", "BYTESJOIN",
-           "BYTESOFTEXT", "BYTESTEXT",
+           "BYTESOFTEXT", "BYTESTEXT", "BYTESOFNUM", "NUMOFBYTES",
            "BYTESLOOKUP", "BYTESSPREAD", "BYTESPICK", "BYTESTURN",
            "BYTESAND", "BYTESOR", "BYTESXOR",
            "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES" })

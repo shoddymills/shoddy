@@ -32,7 +32,7 @@ public class BytesDocsTests
     {
         "BytesNew", "BytesOf", "BytesArray", "BytesLen", "ByteAt",
         "BytesSet", "BytesFill", "BytesPut", "BytesPart", "BytesJoin",
-        "BytesOfText", "BytesText",
+        "BytesOfText", "BytesText", "BytesOfNum", "NumOfBytes",
         "ReadBytes", "TryReadBytes", "WriteBytes", "TryWriteBytes", "AppendBytes",
         "BytesLookup", "BytesSpread", "BytesPick", "BytesTurn",
         "BytesAnd", "BytesOr", "BytesXor",
@@ -183,13 +183,14 @@ public class BytesDocsTests
             "<div class=\"bad\"><b>Broken</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
         var mended = Regex.Matches(section,
             "<div class=\"good\"><b>Fixed</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
-        Assert.Equal(8, broken.Count);
+        Assert.Equal(9, broken.Count);
         Assert.Equal(broken.Count, mended.Count);
 
         string[] stops =
         {
             "BYTESLEN expects BYTES, got STRING",
             "BYTESOF: value 300 is outside 0 to 255",
+            "NUMOFBYTES: a Number is 8 bytes, got 9",
             "BYTEAT: position 0 is outside a value of 4 bytes",
             "BYTESNEW: length -1 is outside 0 to 268435456",
             "READBYTES: cannot open 'no-such-file.bin'",
@@ -208,6 +209,7 @@ public class BytesDocsTests
         {
             "5\n3\n",
             "Bytes(2)\n",
+            "96\n",
             "7\nBytes(2)\n",
             "Bytes(0)\n",
             "CANNOT READ 'no-such-file.bin' (NO SUCH FILE)\n",

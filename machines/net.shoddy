@@ -7,7 +7,11 @@ Rem net.shoddy — Shoddy standard library: TCP/IP client and server
 Rem
 Rem A friendly layer over the raw TCP* builtins. Handles are Numbers,
 Rem like file handles. Payloads are Strings carrying one byte per
-Rem character (the same binary-safe convention as ReadFile).
+Rem character (the same binary-safe convention as ReadFile), or Bytes
+Rem values through the Bytes twins: SendBytes, RecvBytes, WaitRecvBytes,
+Rem RecvAllBytes, RequestBytes and their TLS mirrors. A frame built with
+Rem the Bytes words goes out as it is, and a reply comes back as Bytes,
+Rem with no BytesText or BytesOfText in between.
 Rem
 Rem On a PLAIN socket the builtins never block: TCPRecv returns "" when
 Rem nothing has arrived yet, TCPAccept returns 0 when no client is
@@ -67,7 +71,9 @@ Rem compiler's own Effects.cs table declares.
 Rem
 Rem HANDLES ARE NUMBERS, drawn from the same table of sixteen that
 Rem binary files use. Payloads are Strings carrying ONE BYTE PER
-Rem CHARACTER — the Latin-1 convention, the same one ReadFile uses.
+Rem CHARACTER — the Latin-1 convention, the same one ReadFile uses — or
+Rem Bytes values through TcpSendBytes and TcpRecvBytes, the twins of
+Rem TCPSend and TCPRecv.
 Rem
 Rem THE WHOLE FAMILY IS GATED behind --allow-net, with two exceptions
 Rem that exist so it can be reached from guarded code at all:
@@ -128,6 +134,15 @@ Rem     Up to max bytes; "" when nothing is pending OR the peer has
 Rem     closed. TCPEof is what tells those two apart, and the pair is
 Rem     why a drain loop needs both.
 
+Rem TcpSendBytes(h As Number, b As Bytes)            ( h b -- )
+Rem     TCPSend for a Bytes value: every byte of b goes to the same
+Rem     socket with the same stops, and no byte passes through a string.
+
+Rem TcpRecvBytes(h As Number, max As Number) As Bytes ( h max -- b )
+Rem     TCPRecv giving Bytes: up to max bytes, and an EMPTY VALUE where
+Rem     TCPRecv answers "" — nothing pending, or the peer has closed,
+Rem     which TCPEof tells apart.
+
 Rem TCPEof(h As Number) As Boolean                    ( h -- flag )
 Rem     Whether the peer has closed. On a secured handle this reads a
 Rem     flag rather than polling.
@@ -170,6 +185,19 @@ Rem Raw non-blocking read: up to n bytes, "" if none have arrived.
 Def Recv(sock As Number, n As Number) As String
     TCPRecv(sock, n)
 
+Rem ---- the Bytes twins ---------------------------------------------
+Rem The same words for a Bytes payload. A frame built with the Bytes
+Rem words is sent as it is, and what arrives is a Bytes value, so a 0
+Rem byte or a byte above 127 never passes through a string.
+
+Def SendBytes(sock As Number, b As Bytes)
+    TcpSendBytes(sock, b)
+
+Rem Raw non-blocking read: up to n bytes, an empty value if none have
+Rem arrived.
+Def RecvBytes(sock As Number, n As Number) As Bytes
+    TcpRecvBytes(sock, n)
+
 Rem True once the peer has closed its end.
 Def Eof(sock As Number) As Boolean
     TCPEof(sock)
@@ -192,6 +220,14 @@ Def WaitRecv(sock As Number) As String
     Else
         Sleep(5)
         WaitRecv(sock)
+
+Rem WaitRecv giving Bytes: an empty value once the peer has closed.
+Def WaitRecvBytes(sock As Number) As Bytes
+    If TCPPoll(sock) Then
+        TcpRecvBytes(sock, 4096)
+    Else
+        Sleep(5)
+        WaitRecvBytes(sock)
 
 Rem Poll until a chunk is readable or the deadline passes, whichever
 Rem comes first; "" on expiry. WaitRecv waits forever, which is right for
@@ -228,6 +264,19 @@ Def RecvAllR(sock As Number, acc As List Of String) As List Of String
     Else
         RecvAllR(sock, Prepend(chunk, acc))
 
+Rem RecvAll giving Bytes. The chunks are joined as they come: a join
+Rem shares the whole blocks of its left side, so the reply is not copied
+Rem again at each step.
+Def RecvAllBytes(sock As Number) As Bytes
+    RecvAllBytesR(sock, BytesNew(0, 0))
+
+Def RecvAllBytesR(sock As Number, acc As Bytes) As Bytes
+    Let chunk = WaitRecvBytes(sock)
+    If BytesLen(chunk) = 0 Then
+        acc
+    Else
+        RecvAllBytesR(sock, BytesJoin(acc, chunk))
+
 Rem ---- TLS ---------------------------------------------------------
 Rem Read the header: securing a handle changes what Recv, Eof and Ready
 Rem mean on it, and Ready stops being answerable at all.
@@ -259,11 +308,30 @@ Def RecvAllTlsR(sock As Number, acc As List Of String) As List Of String
     Else
         RecvAllTlsR(sock, Prepend(chunk, acc))
 
+Rem RecvAllTls giving Bytes: the blocking drain, joined as it comes.
+Def RecvAllTlsBytes(sock As Number) As Bytes
+    RecvAllTlsBytesR(sock, BytesNew(0, 0))
+
+Def RecvAllTlsBytesR(sock As Number, acc As Bytes) As Bytes
+    Let chunk = RecvBytes(sock, 4096)
+    If BytesLen(chunk) = 0 Then
+        acc
+    Else
+        RecvAllTlsBytesR(sock, BytesJoin(acc, chunk))
+
 Rem The secured mirror of Request: connect, secure, send, drain, close.
 Def RequestTls(host As String, port As Number, msg As String) As String
     Let s = ConnectTls(host, port)
     Send(s, msg)
     Let reply = RecvAllTls(s)
+    Close(s)
+    reply
+
+Rem RequestTls for a Bytes message, answering the reply as Bytes.
+Def RequestTlsBytes(host As String, port As Number, msg As Bytes) As Bytes
+    Let s = ConnectTls(host, port)
+    SendBytes(s, msg)
+    Let reply = RecvAllTlsBytes(s)
     Close(s)
     reply
 
@@ -273,6 +341,14 @@ Def Request(host As String, port As Number, msg As String) As String
     Let s = Connect(host, port)
     Send(s, msg)
     Let reply = RecvAll(s)
+    Close(s)
+    reply
+
+Rem Request for a Bytes message, answering the reply as Bytes.
+Def RequestBytes(host As String, port As Number, msg As Bytes) As Bytes
+    Let s = Connect(host, port)
+    SendBytes(s, msg)
+    Let reply = RecvAllBytes(s)
     Close(s)
     reply
 

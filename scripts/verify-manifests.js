@@ -34,6 +34,20 @@ if (!fs.existsSync(mill)) {
     process.exit(1);
 }
 
+// WHAT THE TRUTH DEPENDS ON. Whether an Include counts as a machine or
+// as source to splice is decided by where the included file sits: inside
+// one of the library folders SHODDYLIB names (each with its seeds/
+// companion) it is a machine, anywhere else it is spliced. halifax and
+// sparky reach the seeds by relative path into the checkout's
+// machines/seeds/, so those are machines only when SHODDYLIB names the
+// checkout's machines/. build.sh and build.ps1 export exactly that, and
+// the xUnit manifest test sets it, so that is the truth the repository
+// means. Judged without it, the seeds are source, the truth drops them,
+// and a manifest regenerated that way fails ./build.sh test. Name it here
+// so a bare run of this script and a build.sh run judge the same way.
+const lib = path.join(root, "machines");
+const env = { ...process.env, SHODDYLIB: lib };
+
 const millsDir = path.join(root, "mills");
 let bad = 0, checked = 0, without = [];
 
@@ -46,13 +60,16 @@ for (const entry of fs.readdirSync(millsDir, { withFileTypes: true })) {
     // Judged on the exit code alone, and both streams are kept: the mill
     // writes its drift report to stderr, and under Windows PowerShell a
     // redirected native stderr is not evidence of anything by itself.
-    const r = spawnSync(mill, ["manifest", dir], { cwd: root, encoding: "utf8" });
+    const r = spawnSync(mill, ["manifest", dir], { cwd: root, env, encoding: "utf8" });
     if ((r.status ?? 1) !== 0) {
         console.log(`mills/${entry.name}/mill.manifest is stale:`);
         for (const line of `${r.stdout ?? ""}${r.stderr ?? ""}`.split(/\r?\n/)) {
             if (line.trim()) console.log(`    ${line.trim()}`);
         }
-        console.log(`    regenerate it: ${path.relative(root, mill)} manifest --write mills/${entry.name}`);
+        // Under the same library, or the regenerated file is stale again
+        // the moment build.sh judges it.
+        console.log(`    regenerate it, with the library named as build.sh names it: `
+            + `SHODDYLIB="${path.relative(root, lib)}" ${path.relative(root, mill)} manifest --write mills/${entry.name}`);
         bad++;
     }
 }

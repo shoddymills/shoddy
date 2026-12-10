@@ -157,4 +157,22 @@ Def Main()
     Assert(StartsWith(HttpHeader(redirect, "location", ""), "https://"),
            "AND THE LOCATION IS THERE TO FOLLOW BY HAND")
 
+    Print("--- a reply as bytes ---")
+    Rem The Bytes twins. The head is text by the protocol and the body is
+    Rem whatever arrived, so HttpHeadOf gives a String for the words above
+    Rem to take apart and HttpBodyBytes gives the body as it came, a 0
+    Rem byte and a second blank line among them.
+    Let braw = BytesJoin(BytesOfText(ReplyOf({ "HTTP/1.1 200 OK", "Content-Type: application/octet-stream" }, "")), BytesOf({ 0, 200, 255, 10, 10 }))
+    Assert(HttpStatus(HttpHeadOf(braw)) = 200, "THE STATUS READS FROM THE HEAD OF A BYTES REPLY")
+    Assert(HttpHeader(HttpHeadOf(braw), "Content-Type", "?") = "application/octet-stream", "AND SO DO THE HEADERS")
+    Assert(HttpHeadOf(braw) = HttpHead(BytesText(braw)), "AND HTTPHEADOF AGREES WITH HTTPHEAD ON THE SAME BYTES")
+    Assert(HttpBodyBytes(braw) = BytesOf({ 0, 200, 255, 10, 10 }), "THE BODY IS THE BYTES AFTER THE FIRST BLANK LINE, A 0 AND A SECOND GAP AMONG THEM")
+    Assert(BytesLen(HttpBodyBytes(BytesOfText(ReplyOf({ "HTTP/1.0 204 No Content" }, "")))) = 0, "AN EMPTY BODY IS AN EMPTY VALUE")
+    Let blax = BytesOfText("HTTP/1.0 200 OK" & LF() & "Server: careless" & LF() & LF() & "still a body")
+    Assert(HttpStatus(HttpHeadOf(blax)) = 200, "A BARE LF GAP IS TOLERATED IN BYTES TOO")
+    Assert(BytesText(HttpBodyBytes(blax)) = "still a body", "AND THE BODY FOLLOWS IT")
+    Let bcut = BytesOfText("HTTP/1.0 200 OK" & CRLF() & "Server: cut off")
+    Assert(HttpHeadOf(bcut) = "HTTP/1.0 200 OK" & CRLF() & "Server: cut off", "NO BLANK LINE MEANS THE WHOLE REPLY IS HEAD")
+    Assert(BytesLen(HttpBodyBytes(bcut)) = 0, "AND NO BODY")
+
     Print("ALL ASSERTIONS PASSED")

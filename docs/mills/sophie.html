@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="BBC BASIC II, the 1982 ROM, at a terminal prompt, written in Shoddy with a real memory image: mills/sophie">
+<title>sophie: BBC BASIC II in Shoddy | Shoddy Mills</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="../favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+</head>
+<body>
+<div class="topbar"><div class="inner">
+  <div class="row">
+    <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Mills</a>
+    <span class="spacer"></span>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+  </div>
+  <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><a href="../machines/index.html">Machines</a><span class="here">Mills</span><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
+</div></div>
+<div class="wrap">
+
+<header class="mast has-icon"><div><p class="eyebrow"><a href="index.html#demos">The Mills &middot; Demos</a></p><h1>sophie</h1><p class="kicker">BBC BASIC II, the 1982 ROM, at a terminal prompt, written in Shoddy with a real memory image: mills/sophie</p></div><img class="micon" src="../media/sophie.svg" alt="The BBC BASIC start-up banner and a prompt"></header>
+<nav class="pagenav pagenav-top" aria-label="Mills, in catalog order"><a href="emley-moor.html" class="prev"><span class="pnwrap"><span class="dir">&larr; Previous mill</span><span class="ttl">emley-moor</span></span></a><a href="index.html" class="all">All mills</a><a href="weather-glass.html" class="next"><span class="pnwrap"><span class="dir">Next mill &rarr;</span><span class="ttl">weather-glass</span></span></a></nav>
+
+<h2 id="summary">Summary</h2>
+<p><code>sophie</code> is BBC BASIC at your terminal. You type a line, the
+machine runs it, and the answer appears under it, as it did on a BBC Micro
+in 1982. The language is BASIC II, the edition Sophie Wilson wrote for
+Acorn: the same keywords, the same error messages, the same layout of
+memory.</p>
+<p>An interpreter is a program that reads another program and carries it
+out, one statement at a time. This one is written in Shoddy alone, with
+nothing borrowed. It is here as an example of writing an interpreter in a
+language that has no mutation and no exceptions, and it is small enough to
+read in an afternoon.</p>
+<pre><code>./build.sh run</code></pre>
+<p>Everything BASIC knows lives in one 65,536-byte memory image, laid out as
+the ROM laid it out. So <code>PAGE</code>, <code>TOP</code>,
+<code>LOMEM</code> and <code>HIMEM</code> mean what they meant, and
+<code>?</code>, <code>!</code> and <code>$</code> read and write real
+memory. A program is kept with <code>SAVE</code> and brought back with
+<code>LOAD</code> or <code>CHAIN</code>. There is no screen, no sound, no
+window and no 6502; the section below says what that leaves out.</p>
+
+<h2 id="session">A Session at the Terminal</h2>
+<p>This is what the terminal shows. The machine prints a banner and a
+prompt, <code>&gt;</code>. A line without a number runs at once. A line
+with a number is stored, and <code>RUN</code> runs the stored lines in
+order. A number prints right-aligned in ten columns, as the ROM printed it.
+An error prints a blank line and then its message.</p>
+<pre><code>
+BBC Computer 32K
+
+BASIC
+
+&gt;PRINT 2+2
+         4
+&gt;10 PRINT "HELLO"
+&gt;20 FOR I%=1 TO 3:PRINT I%*I%:NEXT
+&gt;RUN
+HELLO
+         1
+         4
+         9
+&gt;SAVE "SQUARES"
+&gt;PRINT 1/0
+
+Division by zero
+&gt;LIST
+   10 PRINT "HELLO"
+   20 FOR I%=1 TO 3:PRINT I%*I%:NEXT
+&gt;</code></pre>
+<p>Escape stops a running program with <code>Escape at line n</code>.
+Delete takes back the last character typed. Ctrl-D ends the session, since
+a terminal has no other way to say that the typing is over.</p>
+
+<h2 id="how">How It Is Built</h2>
+<p><strong>The step function.</strong> The core of the mill is one pure
+function, <code>SophieStep</code>. A pure function answers a value and
+changes nothing, so it cannot read a key or print a character. Instead it
+takes the whole state of the machine and everything that has arrived since
+the last call: the keys typed, the clock, and the answer to any file it
+asked for. It runs until it needs something or has done a thousand
+statements, and answers three things: the new state, the bytes to show, and
+what it needs next. The need is one of a key, a wait until a time, a file
+read, a file written, or the end of the session.</p>
+<p><strong>The memory image.</strong> The state is mostly one
+<code>Bytes</code> value of 65,536 bytes. The program sits at
+<code>PAGE</code> in the ROM's tokenised form, where each keyword is one
+byte. The variables hang in linked blocks from <code>LOMEM</code>, and the
+<code>FOR</code>, <code>REPEAT</code> and <code>GOSUB</code> stacks sit
+where the ROM kept them. Every pointer the ROM held in zero page is at the
+ROM's address, so a poke to <code>&amp;18</code> moves <code>PAGE</code>,
+as it did on the machine. A poke is one <code>BytesSet</code>, which copies
+a 4,096-byte block, and a peek is one <code>ByteAt</code>.</p>
+<p><strong>The shell.</strong> One file, <code>sophie.shoddy</code>, does
+everything that touches the outside world. Its loop is one Def that calls
+only itself: read the keys with <code>InKey</code>, read the clock with
+<code>Ticks</code>, call <code>SophieStep</code>, write the bytes with
+<code>Write</code>, then serve the need. A key or a time means a short
+sleep. A file means <code>TryReadBytes</code> or
+<code>TryWriteBytes</code>, and the answer goes into the next call. The
+output bytes become terminal text in <code>sophie-term.shoddy</code>, which
+is pure too: byte 12 becomes a clear through
+<a href="../machines/vt100.html">vt100</a>, and byte 31 with two more
+becomes a cursor move.</p>
+<p><strong>The suite.</strong> <code>./build.sh test</code> runs about four
+hundred checks with no terminal and no file on disc. Each check types a
+line into the core and reads the bytes that came out, or folds them onto a
+40-column screen to see what a screen would have shown. The file checks
+answer the core's request as the shell would, with bytes or an absence.
+Fourteen example programs under <code>files/examples/</code> carry the
+output sophie itself gave them the first time, so a change that alters a
+listing or a run is caught.</p>
+
+<h2 id="files">Files</h2>
+<p><code>SAVE "NAME"</code> writes the program, <code>PAGE</code> to
+<code>TOP</code> with its end marker, to the file <code>NAME</code> in the
+directory you started the mill from. <code>LOAD "NAME"</code> reads it back
+and clears the variables; <code>CHAIN "NAME"</code> loads and runs. The
+file holds the memory image's own bytes, with no header and no
+extension.</p>
+<p>A name is one to ten characters, each a letter, a digit, a hyphen, an
+underscore or a dot. Anything else is <code>Bad name</code>. A leading
+<code>$.</code> or <code>:0.</code>, which named the directory and the
+drive on the disc filing system, is accepted and dropped. A file that is
+not there is <code>File not found</code>. A file that was never a program
+loads, and the next <code>LIST</code> or <code>RUN</code> says
+<code>Bad program</code>.</p>
+
+<h2 id="notin">What Is Not in sophie</h2>
+<p>The BBC Micro had a screen, a sound chip, an operating system and a 6502
+processor. A terminal has none of them, and this mill is about the
+language, so those parts are left out on purpose.</p>
+<ul>
+<li><code>MODE</code>, <code>COLOUR</code>, <code>GCOL</code>,
+<code>CLG</code>, <code>SOUND</code> and <code>ENVELOPE</code> are accepted
+and do nothing, so a listing that sets a colour still runs.
+<code>MODE</code> still moves <code>HIMEM</code>.</li>
+<li><code>PLOT</code>, <code>MOVE</code>, <code>DRAW</code>,
+<code>POINT</code>, <code>ADVAL</code>, <code>CALL</code>,
+<code>USR</code>, <code>OSCLI</code>, the star commands and the data
+channels stop with one message of the mill's own: <code>Not in
+Sophie</code>.</li>
+<li><code>[</code>, which started the assembler, is a <code>Syntax
+error</code>.</li>
+<li><code>POS</code>, <code>VPOS</code> and <code>COUNT</code> are counted
+by the mill on a 40 by 25 screen it never shows, since a terminal does not
+say where its cursor is.</li>
+<li>Characters above 127, which were teletext codes, show as spaces. The
+function keys and the cursor keys do nothing.</li>
+</ul>
+
+<h2 id="wilson">Sophie Wilson</h2>
+<p>Sophie Wilson wrote BBC BASIC at Acorn Computers in Cambridge in 1981,
+for the machine that became the BBC Micro. She and Steve Furber built the
+prototype in under a week, and that machine won Acorn the BBC's contract.
+BASIC II, the 1982 edition this mill follows, is her corrected version of
+that interpreter. It is widely held to be one of the best BASICs ever
+written: structured, fast, and with an assembler built in.</p>
+<p>In 1983 she began to design the instruction set of a new processor for
+Acorn, while Furber designed its hardware. An instruction set is the list of
+operations a processor can carry out and the way each is written in bits.
+The chip was the Acorn RISC Machine, and the first ARM1 came back from the
+factory on 26 April 1985 and worked first time. Wilson tested it from a BBC
+Micro by typing <code>PRINT PI</code> at the BASIC prompt, and it gave the
+right answer.</p>
+<p>RISC stands for reduced instruction set computer. The idea came from
+John Cocke's IBM 801 project in the late 1970s and from David Patterson's
+Berkeley RISC project of 1980, which coined the name. The processors of the
+day, now called CISC for complex instruction set computer, had hundreds of
+instructions, many of them slow and rarely used by compilers. A RISC
+processor has a small set of simple instructions, each done in one step,
+which makes the chip smaller, cheaper and easier to make fast. The ARM1 had
+24,800 transistors, a tiny number for its time, and ran cool.</p>
+<p>That small, cool design is why ARM processors are in nearly every phone
+and most other battery-powered devices. Arm reported in 2021 that its
+partners had shipped more than 200 billion chips. Wilson is a Fellow of the
+Royal Society and of the Royal Academy of Engineering, holds a CBE, and
+shared the 2022 Charles Stark Draper Prize for Engineering with Furber.</p>
+<p>Sources:</p>
+<ul>
+<li><a href="https://en.wikipedia.org/wiki/Sophie_Wilson">Sophie Wilson</a>, Wikipedia.</li>
+<li><a href="https://www.computerhistory.org/fellowawards/hall/sophie-wilson/">Sophie Wilson</a>, Computer History Museum fellow page.</li>
+<li><a href="https://royalsociety.org/people/sophie-wilson-12544/">Dr Sophie Wilson CBE FREng FRS</a>, the Royal Society.</li>
+<li><a href="https://www.computinghistory.org.uk/det/5440/First-ARM-processor-powered-up/">First ARM processor powered up</a>, the Centre for Computing History.</li>
+<li><a href="https://www.theregister.com/2020/04/27/arm_35_year_anniversary/">Arm at 35</a>, The Register.</li>
+<li><a href="https://newsroom.arm.com/blog/200bn-arm-chips">Arm partners have shipped 200 billion chips</a>, Arm newsroom.</li>
+<li><a href="https://en.wikipedia.org/wiki/Reduced_instruction_set_computer">Reduced instruction set computer</a>, Wikipedia.</li>
+<li><a href="https://www.ibm.com/history/risc">RISC architecture</a>, IBM history.</li>
+<li><a href="https://engineering.berkeley.edu/news/2015/05/simplify-the-risc-story/">Simplify: the RISC story</a>, Berkeley Engineering.</li>
+</ul>
+
+<h2 id="run">Running It</h2>
+<p><strong>From the mill folder.</strong> Use the wrapper,
+<code>./build.sh</code>, or <code>./build.ps1</code> on Windows. It finds
+the mill itself, so it needs no setup first:</p>
+<pre><code>./build.sh run       # BBC BASIC at your terminal, from this directory
+./build.sh test      # the headless suite, about nine seconds
+./build.sh build     # build the mill without running anything</code></pre>
+<p><code>run</code> starts from the directory you are in, so a file name
+given to <code>SAVE</code> or <code>LOAD</code> lands beside you. The suite
+runs from the mill folder, where the example programs are.</p>
+<p><strong>In VS Code.</strong> Open <code>sophie.shoddy</code> and press
+<code>F5</code>. The machine starts in a terminal window of its own. The
+<a href="../vscode.html#launch">VS Code page</a> lists every launch
+setting.</p>
+
+<h2 id="uses">The Machines It Uses</h2>
+<p>The memory image is built from the <code>Bytes</code> builtins, and the
+shell talks to the terminal through the terminal builtins. Neither needs an
+<code>Include</code>. Two machines are included:</p>
+<table>
+<tr><th></th><th>Machine</th><th>Why</th></tr>
+<tr><td class="uicon"><a href="../machines/seq.html"><img src="../media/icons/seq.svg" alt=""></a></td><td><a href="../machines/seq.html">seq</a></td><td><code>Pair</code> carries a changed memory image and an address out of one word, and <code>Append</code> and <code>Last</code> build the keyboard buffer and the argument lists.</td></tr>
+<tr><td class="uicon"><a href="../machines/vt100.html"><img src="../media/icons/vt100.svg" alt=""></a></td><td><a href="../machines/vt100.html">vt100</a></td><td>The two things BBC BASIC asks of a terminal that plain text cannot do: <code>CLS</code> is <code>ClearScreen</code> and <code>CursorHome</code>, and <code>TAB(x,y)</code> is <code>CursorPos</code>.</td></tr>
+</table>
+
+<nav class="pagenav pagenav-bottom" aria-label="Mills, in catalog order">
+  <a href="emley-moor.html" class="prev"><span class="pnwrap"><span class="dir">&larr; Previous mill</span><span class="ttl">emley-moor</span></span></a>
+  <a href="index.html" class="all">All mills</a>
+  <a href="weather-glass.html" class="next"><span class="pnwrap"><span class="dir">Next mill &rarr;</span><span class="ttl">weather-glass</span></span></a>
+</nav>
+
+<footer>Named for the shoddy mills of the West Riding: <a href="../heritage.html">Useless Things Made
+Useful Through Skill</a>.<br>
+&copy; 2026 Stephen Vincent Foster &middot; <a href="https://github.com/shoddymills/shoddy/blob/main/LICENSE">MIT License</a> &middot; <a href="https://github.com/shoddymills/shoddy">Source on GitHub</a></footer>
+</div>
+</body>
+</html>

@@ -257,6 +257,10 @@ write-up on each one, or start at
       <b>emley-moor</b><br><sub>a web server, in Shoddy</sub>
     </td>
     <td align="left" valign="top">
+      <a href="https://shoddymills.github.io/shoddy/mills/sophie.html"><img src="docs/media/sophie.svg" alt="sophie: the BBC BASIC start-up banner and a prompt" width="150"></a><br>
+      <b>sophie</b><br><sub>BBC BASIC II at a terminal prompt</sub>
+    </td>
+    <td align="left" valign="top">
       <a href="https://shoddymills.github.io/shoddy/mills/weather-glass.html"><img src="docs/media/weather-glass.svg" alt="weather-glass: a barometer dial beside forecast rows" width="150"></a><br>
       <b>weather-glass</b><br><sub>a forecast, in VT100</sub>
     </td>
@@ -403,6 +407,7 @@ batteries included. Full word references in
 
 <table>
   <tr>
+    <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/bytes.html"><img src="docs/media/icons/bytes.svg" alt="bytes" width="120"></a><br><b>bytes</b><br><sub>raw bytes as one value</sub></td>
     <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/dict.html"><img src="docs/media/icons/dict.svg" alt="dict" width="120"></a><br><b>dict</b><br><sub>key/value over Pair lists</sub></td>
     <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/file.html"><img src="docs/media/icons/file.svg" alt="file" width="120"></a><br><b>file</b><br><sub>line-oriented text I/O</sub></td>
     <td align="left" valign="top"><a href="https://shoddymills.github.io/shoddy/machines/isam.html"><img src="docs/media/icons/isam.svg" alt="isam" width="120"></a><br><b>isam</b><br><sub>keyed files, B+tree index</sub></td>

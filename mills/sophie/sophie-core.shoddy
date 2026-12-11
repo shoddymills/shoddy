@@ -1,0 +1,428 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-core.shoddy - the state record and SophieStep, the one pure
+Rem function the shell and the test call.
+Rem
+Rem A step takes the state and what arrived since the last step: the
+Rem keys typed, the clock in centiseconds, and the answer to a file the
+Rem core asked for. It runs until the interpreter needs something or has
+Rem done its budget of statements, and answers the new state, the bytes
+Rem it put out and what it needs next: nothing, because it is still
+Rem running; a key; a wait until a time; a file read or written; or the
+Rem end of the session.
+Rem
+Rem EVERYTHING BASIC KNOWS IS IN THE MEMORY IMAGE: the program, the
+Rem variables, the stacks and the pointers at their ROM addresses, as
+Rem sophie-mem.shoddy maps them. The record below holds what the ROM
+Rem kept in hardware or in the MOS: the keyboard buffer, the clock, the
+Rem text cursor the output layer counts, the escape flag and the last
+Rem error's text.
+Rem
+Rem A STATEMENT THAT HAS TO WAIT IS RUN AGAIN. GET, INKEY and INPUT can
+Rem need a key that has not been typed. The statement then answers
+Rem GoWait with the state it STARTED from, the shell gathers more keys,
+Rem and the next step runs the statement from its first byte. Because the
+Rem state is a value, nothing the statement did before it waited is
+Rem seen. INPUT is the one that keeps something across the wait, the
+Rem text typed so far and the items already stored, and it keeps them in
+Rem the record, not in memory, so that the restart finds them.
+Rem
+Rem A FILE IS THE SHELL'S TO READ OR WRITE. SAVE, LOAD and CHAIN answer
+Rem GoWait with the name, and the bytes for SAVE; the shell does the
+Rem work and gives its answer in the next step's input, which SophieStep
+Rem puts in FileReply for the statement to find when it runs again. The
+Rem answer lasts one step: SophieStep clears it on the way out, so a
+Rem later statement cannot take it for its own.
+Rem ==================================================================
+
+Include "seq.shoddy"
+
+Rem The types come before the files that match on them, which is why
+Rem the includes follow them.
+
+Rem What a step needs next.
+Type Need = NeedNone | NeedKey | NeedTime(NtUntil) | NeedLoad(NlName) | NeedSave(NsName, NsBytes) | NeedEnd
+
+Rem The shell's answer to a file need, given on the step that follows it.
+Type Reply = NoReply | ReplyBytes(RpBytes) | ReplyMissing | ReplyWritten | ReplyFailed
+
+Type Sophie
+    Mem As Bytes
+    Phase As Number
+    Keys As List Of Number
+    ClockCs As Number
+    TimeBase As Number
+    Vdu As List Of Number
+    Buf As Bytes
+    Reading As Boolean
+    InputDone As Number
+    ErrNum As Number
+    ErrText As String
+    EscPending As Boolean
+    TextX As Number
+    TextY As Number
+    WaitFrom As Number
+    VduQ As List Of Number
+    VduNeed As Number
+    Steps As Number
+    Why As String
+    Ready As Boolean
+    Fields As Number
+    AutoLine As Number
+    AutoStep As Number
+    FileReply As Reply
+
+Rem Phases.
+Let phPrompt = 0
+Let phRun = 1
+Let phDone = 3
+
+Type StepIn
+    InTyped As List Of Number
+    InCentis As Number
+    InReply As Reply
+
+Type StepOut
+    OutSt As Sophie
+    OutVdu As List Of Number
+    OutNeed As Need
+
+Rem What running one statement leads to.
+Type Go = GoOn(GSt, GAt) | GoErr(GSt, GCode) | GoWait(GSt, GNeed) | GoPrompt(GSt) | GoEnd(GSt) | GoValue(GSt, GV)
+
+Rem What evaluating an expression leads to: the value and where it ended,
+Rem an error, or a wait. The state travels because RND, GET and FN change
+Rem it.
+Type Ev = EvOk(ESt, EV, EAt) | EvErr(ESt, ECode) | EvWait(EvNeed)
+
+Let stepBudget = 1000
+
+Include "sophie-num.shoddy"
+Include "sophie-mem.shoddy"
+Include "sophie-token.shoddy"
+Include "sophie-var.shoddy"
+Include "sophie-expr.shoddy"
+Include "sophie-out.shoddy"
+Include "sophie-stmt.shoddy"
+Include "sophie-edit.shoddy"
+
+Rem ---- the fresh machine -----------------------------------------------
+
+Rem The inputs a step gets when only keys and the clock matter.
+Def StepKeys(typed As List Of Number, clock As Number) As StepIn
+    StepIn(typed, clock, NoReply())
+
+Def FreshSophie() As Sophie
+    Rem The ROM's start-up message ends with a line feed and a return,
+    Rem which REPORT prints with it; the capture startup-2.txt of
+    Rem 1 December 2026 shows the prompt on the row after it.
+    Sophie(FreshMem(), phPrompt, { }, 0, 0, { }, BytesNew(0, 0), False, 0, 0, "(C)1982 Acorn" & Chr(10) & Chr(13), False, 0, 0, -1, { }, 0, 0, "", False, 0, 0, 0, NoReply())
+
+Rem A fresh machine that has printed its banner and its prompt.
+Def BootSophie() As Sophie
+    Prompted(Banner(FreshSophie()))
+
+Rem Power-on says 32K, as startup.txt shows.
+Def Banner(st As Sophie) As Sophie
+    OutNewline(OutNewline(OutText(OutNewline(OutNewline(OutText(OutNewline(st), "BBC Computer 32K"))), "BASIC")))
+
+Rem The prompt is printed and the line reader started. Under AUTO the
+Rem prompt is the next line number.
+Def Prompted(st As Sophie) As Sophie
+    Let st1 = Ifte(AutoLine(st) > 0, OutText(st, PadNumber(AutoLine(st), 5) & " "), OutText(st, ">"))
+    With(st1, Phase = phPrompt, Buf = BytesNew(0, 0), Reading = True, InputDone = 0, Ready = False, Fields = 0)
+
+Rem ---- errors ----------------------------------------------------------
+
+Def ErrorText(code As Number) As String
+    Select Case code
+        Case 1
+            "Out of range"
+        Case 2
+            "Byte"
+        Case 3
+            "Index"
+        Case 4
+            "Mistake"
+        Case 5
+            "Missing ,"
+        Case 6
+            "Type mismatch"
+        Case 7
+            "No FN"
+        Case 8
+            "$ range"
+        Case 9
+            "Missing " & Chr(34)
+        Case 10
+            "Bad DIM"
+        Case 11
+            "DIM space"
+        Case 12
+            "Not LOCAL"
+        Case 13
+            "No PROC"
+        Case 14
+            "Array"
+        Case 15
+            "Subscript"
+        Case 16
+            "Syntax error"
+        Case 17
+            "Escape"
+        Case 18
+            "Division by zero"
+        Case 19
+            "String too long"
+        Case 20
+            "Too big"
+        Case 21
+            "-ve root"
+        Case 22
+            "Log range"
+        Case 23
+            "Accuracy lost"
+        Case 24
+            "Exp range"
+        Case 25
+            "Bad MODE"
+        Case 26
+            "No such variable"
+        Case 27
+            "Missing )"
+        Case 28
+            "Bad HEX"
+        Case 29
+            "No such FN/PROC"
+        Case 30
+            "Bad call"
+        Case 31
+            "Arguments"
+        Case 32
+            "No FOR"
+        Case 33
+            "Can't Match FOR"
+        Case 34
+            "FOR variable"
+        Case 35
+            "Too many FORs"
+        Case 36
+            "No TO"
+        Case 37
+            "Too many GOSUBs"
+        Case 38
+            "No GOSUB"
+        Case 39
+            "ON syntax"
+        Case 40
+            "ON range"
+        Case 41
+            "No such line"
+        Case 42
+            "Out of DATA"
+        Case 43
+            "No REPEAT"
+        Case 44
+            "Too many REPEATs"
+        Case 45
+            "Missing #"
+        Case 192
+            "Too many open files"
+        Case 204
+            "Bad name"
+        Case 214
+            "File not found"
+        Case 222
+            "Channel"
+        Case 223
+            "EOF"
+        Case 254
+            "Bad command"
+        Case Else
+            "Error"
+
+Rem The errors with number 0 carry their own text: No room, Silly, LINE
+Rem space, Bad program, STOP and Not in Sophie. They are raised with
+Rem GoErr(st, 0), or EvErr(st, 0) from an expression, after Why is set
+Rem on the state. Like the ROM's own errors 0 they are not trapped.
+Def ErrZero(st As Sophie, why As String) As Go
+    GoErr(With(st, Why = why), 0)
+
+Def EvZero(st As Sophie, why As String) As Ev
+    EvErr(With(st, Why = why), 0)
+
+Def ErrorMessage(st As Sophie, code As Number) As String
+    Ifte(code = 0, Why(st), ErrorText(code))
+
+Rem ---- keys ------------------------------------------------------------
+
+Rem The keys that arrived, added to the buffer. Escape is not buffered:
+Rem it sets the escape condition, as the key did on the machine.
+Def WithKeys(st As Sophie, typed As List Of Number) As Sophie
+    Fold(typed, st, Fn(s, k) => Ifte(k = 27, With(s, EscPending = True), With(s, Keys = Append(Keys(s), k))))
+
+Def HasKey(st As Sophie) As Boolean
+    Not IsEmpty(Keys(st))
+
+Def NextKey(st As Sophie) As Number
+    First(Keys(st))
+
+Def KeyTaken(st As Sophie) As Sophie
+    With(st, Keys = Rest(Keys(st)), WaitFrom = -1)
+
+Rem TIME, in centiseconds since the last TIME= or the start.
+Def TimeNow(st As Sophie) As Number
+    ClockCs(st) - TimeBase(st)
+
+Rem ---- the line reader -------------------------------------------------
+Rem Keys become a line in Buf, echoed as they go. Delete takes the last
+Rem character back; Return ends the line. ReadLine answers the state with
+Rem the line complete and Reading False, or still reading when the keys
+Rem ran out.
+
+Def ReadLine(st As Sophie) As Sophie
+    If Not Reading(st) Or Not HasKey(st) Then
+        st
+    Else
+        Let k = NextKey(st)
+        Let st1 = KeyTaken(st)
+        If k = 13 Then
+            With(OutNewline(st1), Reading = False)
+        Else
+            If k = 127 Or k = 8 Then
+                If BytesLen(Buf(st1)) = 0 Then
+                    ReadLine(st1)
+                Else
+                    ReadLine(With(OutByte(st1, 127), Buf = BytesPart(Buf(st1), 1, BytesLen(Buf(st1)) - 1)))
+            Else
+                If k >= 32 And k < 256 And BytesLen(Buf(st1)) < 238 Then
+                    ReadLine(With(OutByte(st1, k), Buf = BytesJoin(Buf(st1), BytesOf({ k }))))
+                Else
+                    ReadLine(st1)
+
+Rem ---- the step --------------------------------------------------------
+
+Def SophieStep(st As Sophie, inp As StepIn) As StepOut
+    Let st0 = With(st, Vdu = { }, ClockCs = InCentis(inp), FileReply = InReply(inp))
+    Let r = Advance(WithKeys(st0, InTyped(inp)), stepBudget)
+    StepOut(With(OutSt(r), Vdu = { }, FileReply = NoReply()), VduOut(OutSt(r)), OutNeed(r))
+
+Rem One step's work, by phase.
+Def Advance(st As Sophie, budget As Number) As StepOut
+    If EscPending(st) And Phase(st) = phPrompt Then
+        Advance(Prompted(Escaped(With(st, EscPending = False))), budget)
+    Else
+        Select Case Phase(st)
+            Case phPrompt
+                AdvancePrompt(st, budget)
+            Case phRun
+                RunSteps(st, budget)
+            Case Else
+                StepOut(st, { }, NeedEnd())
+
+Rem Escape at the prompt: the line typed so far is dropped and the message
+Rem shown.
+Def Escaped(st As Sophie) As Sophie
+    OutNewline(OutText(OutNewline(With(st, ErrNum = 17, ErrText = ErrorText(17), AutoLine = 0)), "Escape"))
+
+Rem At the prompt: read keys into the line; a finished line is dealt with.
+Def AdvancePrompt(st As Sophie, budget As Number) As StepOut
+    Let st1 = ReadLine(st)
+    If Reading(st1) Then
+        StepOut(st1, { }, NeedKey())
+    Else
+        LineEntered(st1, budget)
+
+Rem A typed line: empty, a program line to store, or a statement to run.
+Def LineEntered(st As Sophie, budget As Number) As StepOut
+    Let line = Buf(st)
+    Let ls = SplitLineNumber(line)
+    If AutoLine(st) > 0 Then
+        Let st1 = With(st, AutoLine = AutoLine(st) + AutoStep(st))
+        Advance(Ifte(BytesLen(line) = 0, Prompted(st1), StoreTyped(st1, AutoLine(st), line)), budget)
+    Else
+        LineEntered2(st, line, ls, budget)
+
+Def LineEntered2(st As Sophie, line As Bytes, ls As LineStart, budget As Number) As StepOut
+    If LsHasNumber(ls) Then
+        Advance(StoreTyped(st, LsNumber(ls), BytesPart(line, LsAt(ls), BytesLen(line) - LsAt(ls) + 1)), budget)
+    Else
+        If LsAt(ls) > BytesLen(line) Then
+            Advance(Prompted(st), budget)
+        Else
+            RunSteps(Immediate(st, BytesPart(line, LsAt(ls), BytesLen(line) - LsAt(ls) + 1)), budget)
+
+Rem A numbered line goes into the program and the variables are cleared,
+Rem as the ROM clears them. Above 32767 the ROM says Silly; a line that
+Rem will not fit says LINE space and leaves the program as it was.
+Def StoreTyped(st As Sophie, n As Number, rest As Bytes) As Sophie
+    If n > 32767 Then
+        Prompted(Reported(With(st, Why = "Silly"), 0))
+    Else
+        Let body = Tokenise(rest)
+        Let prog = ProgramWithLine(Mem(st), n, body)
+        If PageOf(Mem(st)) + BytesLen(prog) + 256 > Mem16(Mem(st), zpHimem) Or BytesLen(body) > 251 Then
+            Prompted(Reported(With(st, Why = "LINE space"), 0))
+        Else
+            Prompted(Cleared(With(st, Mem = WithProgram(Mem(st), prog))))
+
+Rem An immediate line is laid out at &0700 as a line numbered 0 and run
+Rem from its first statement.
+Def Immediate(st As Sophie, rest As Bytes) As Sophie
+    Let body = Tokenise(rest)
+    Let m = PutPart(Mem(st), lineBuffer, BytesJoin(LineRecord(0, body), EmptyProgram()))
+    With(st, Mem = Put16(Put16(m, zpCurLine, 0), zpPtrA, lineBuffer + 4), Phase = phRun, Reading = False)
+
+Rem A message as the ROM reports it: a new line, the text, and the line
+Rem number when a program was running.
+Def Reported(st As Sophie, code As Number) As Sophie
+    Let line = Mem16(Mem(st), zpCurLine)
+    Let st1 = With(st, ErrNum = code, ErrText = ErrorMessage(st, code))
+    Let st2 = OutText(OutNewline(st1), ErrText(st1))
+    OutNewline(Ifte(line = 0, st2, OutText(st2, " at line " & Str(line))))
+
+Rem ---- running statements ----------------------------------------------
+Rem The loop runs one statement at a time from the pointer at &000A. It
+Rem stops when the budget is spent, when a statement waits, or when the
+Rem program ends or fails and the prompt comes back.
+
+Def RunSteps(st As Sophie, budget As Number) As StepOut
+    If budget = 0 Then
+        StepOut(st, { }, NeedNone())
+    Else
+        RunOne(st, budget)
+
+Def RunOne(st As Sophie, budget As Number) As StepOut
+    If EscPending(st) Then
+        Failed(With(st, EscPending = False), 17, budget)
+    Else
+        Let pos = Mem16(Mem(st), zpPtrA)
+        Select Case Statement(With(st, Steps = Steps(st) + 1), pos)
+            Case GoOn(st2, at)
+                RunSteps(With(st2, Mem = Put16(Mem(st2), zpPtrA, at)), budget - 1)
+            Case GoErr(st2, code)
+                Failed(st2, code, budget)
+            Case GoWait(st2, need)
+                StepOut(st2, { }, need)
+            Case GoPrompt(st2)
+                Advance(Prompted(st2), budget - 1)
+            Case GoValue(st2, v)
+                Failed(st2, 7, budget)
+            Case GoEnd(st2)
+                StepOut(st2, { }, NeedEnd())
+
+Rem An error: the stacks are emptied, the error recorded, and the ON ERROR
+Rem statement runs if one is set and the error has a number; else the
+Rem message prints and the prompt comes back. TRACE goes off either way.
+Def Failed(st As Sophie, code As Number, budget As Number) As StepOut
+    Let m0 = Mem(st)
+    Let m1 = Put16(Put16(Put16(m0, zpErl, Mem16(m0, zpCurLine)), zpStack, Mem16(m0, zpHimem)), zpTrace, 0)
+    Let m2 = MemPut(MemPut(MemPut(m1, zpForDepth, 0), zpRepeatDepth, 0), zpGosubDepth, 0)
+    Let handler = Mem16(m2, zpOnError)
+    Let st1 = With(st, Mem = m2, ErrNum = code, ErrText = ErrorMessage(st, code), InputDone = 0, WaitFrom = -1)
+    If handler <> 0 And code <> 0 Then
+        RunSteps(With(st1, Mem = Put16(Put16(Mem(st1), zpPtrA, handler), zpCurLine, Mem16(Mem(st1), zpOnErrorLine))), budget - 1)
+    Else
+        Advance(Prompted(Reported(With(st1, Mem = Put16(Mem(st1), zpOnError, 0)), code)), budget - 1)

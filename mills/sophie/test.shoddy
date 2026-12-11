@@ -1,0 +1,450 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem test.shoddy - the headless suite for the sophie mill.
+Rem
+Rem     ./build.sh test                         (from this directory)
+Rem     ./build.sh run mills/sophie/test.shoddy (from the repo root)
+Rem
+Rem Check-driven: every check prints its verdict, one run shows every
+Rem failure, and the suite ends with ALL CHECKS PASSED or stops with the
+Rem count that failed. No window, no terminal input, no network, no file
+Rem it did not write itself: the goldens under files/examples/ are
+Rem sophie's own output, written when missing and compared when present.
+Rem Each check carries the id of the criterion it checks, as S1.15 asks.
+Rem
+Rem THE HARNESS types lines into the core exactly as the shell would:
+Rem the characters and a Return go in as keys, the core runs until it
+Rem asks for a key again, and the test reads what came out, either as
+Rem lines of text split at the new lines, or folded onto a screen of 40
+Rem columns and 25 rows, which is how a test says what a screen would
+Rem have shown.
+Rem ==================================================================
+
+Include "sophie-core.shoddy"
+Include "sophie-term.shoddy"
+
+Rem ---- the harness -----------------------------------------------------
+
+Rem The key codes of a line and the Return that ends it.
+Def KeysOf(line As String) As List Of Number
+    Append(ToList(Codes(line)), 13)
+
+Rem A machine driven until it waits: the state, every byte produced and
+Rem what it waits for, a key or a file. A run that needs more than three
+Rem hundred steps is a loop the test did not mean.
+Type Drove
+    DSt As Sophie
+    DOut As List Of Number
+    DNeed As Need
+
+Def Drive(st As Sophie, typed As List Of Number, clock As Number) As Drove
+    Driven(st, StepKeys(typed, clock), { }, 0)
+
+Def Driven(st As Sophie, inp As StepIn, acc As List Of Number, steps As Number) As Drove
+    Let r = SophieStep(st, inp)
+    Let out = Concat(acc, OutVdu(r))
+    Select Case OutNeed(r)
+        Case NeedNone
+            If steps > 300 Then
+                Error("THE PROGRAM DID NOT STOP")
+            Else
+                Driven(OutSt(r), With(inp, InTyped = { }, InReply = NoReply()), out, steps + 1)
+        Case Else
+            Drove(OutSt(r), out, OutNeed(r))
+
+Rem One line typed at the prompt, with the clock as it was.
+Def Typed(st As Sophie, line As String) As Drove
+    Drive(st, KeysOf(line), ClockCs(st))
+
+Rem The same with a clock.
+Def TypedAt(st As Sophie, line As String, clock As Number) As Drove
+    Drive(st, KeysOf(line), clock)
+
+Rem Several lines typed in turn; the state after the last.
+Def Entered(st As Sophie, lines As List Of String) As Sophie
+    Fold(lines, st, Fn(s, l) => DSt(Typed(s, l)))
+
+Rem Output bytes as lines of text, split at the line feed a new line
+Rem starts with. Control bytes other than that are dropped, with the
+Rem parameter bytes that follow them, so a TAB(x,y)'s coordinates are not
+Rem read as text.
+Def LinesOf(out As List Of Number) As List Of String
+    Reverse(SplitLines(out, "", { }))
+
+Def SplitLines(out As List Of Number, cur As String, acc As List Of String) As List Of String
+    If IsEmpty(out) Then
+        Prepend(cur, acc)
+    Else
+        Let c = First(out)
+        If c = 10 Then
+            SplitLines(Rest(out), "", Prepend(cur, acc))
+        Else
+            If c < 32 Or c = 127 Then
+                SplitLines(AfterN(Rest(out), VduParams(c)), cur, acc)
+            Else
+                SplitLines(Rest(out), cur & Chr(c), acc)
+
+Def AfterN(l As List Of String, n As Number) As List Of String
+    If n <= 0 Or IsEmpty(l) Then
+        l
+    Else
+        AfterN(Rest(l), n - 1)
+
+Rem What a typed line showed: the lines after the echo of the line itself
+Rem and before the prompt that followed.
+Def Shown(st As Sophie, line As String) As List Of String
+    Let all = LinesOf(DOut(Typed(st, line)))
+    Taken(Rest(all), Length(all) - 2)
+
+Rem The first line shown that holds any text. An error message comes
+Rem after a blank line, and so does REPORT's text.
+Def Said(st As Sophie, line As String) As String
+    Let s = Filter(Shown(st, line), Fn(l) => l <> "")
+    Ifte(IsEmpty(s), "", First(s))
+
+Rem All the lines shown, joined with / between them.
+Def SaidAll(st As Sophie, line As String) As String
+    Join(Shown(st, line), "/")
+
+Rem A fresh machine with a program typed in.
+Def Program(lines As List Of String) As Sophie
+    Entered(BootSophie(), lines)
+
+Rem What RUN shows for a program.
+Def Ran(lines As List Of String) As List Of String
+    Shown(Program(lines), "RUN")
+
+Def RanAll(lines As List Of String) As String
+    Join(Ran(lines), "/")
+
+Rem A check prints its verdict and counts 1 when it fails, so that one
+Rem run shows every failure; Main stops at the end if any did.
+Def Check(id As String, got As String, want As String) As Number
+    If got = want Then
+        Print("ok   " & id)
+        0
+    Else
+        Print("FAIL " & id)
+        Print("  want: " & want)
+        Print("  got:  " & got)
+        1
+
+Def CheckTrue(id As String, b As Boolean) As Number
+    Check(id, Ifte(b, "true", "false"), "true")
+
+Def HexRow(m As Bytes, a As Number, n As Number) As String
+    Join(Map(Range(0, n - 1), Fn(k) => Hex2(MemAt(m, a + k))), " ")
+
+Def Hex2(n As Number) As String
+    Mid("0123456789ABCDEF", Floor(n / 16) + 1, 1) & Mid("0123456789ABCDEF", (n Mod 16) + 1, 1)
+
+Rem ---- the fold --------------------------------------------------------
+Rem A session is the state and every byte it has put out since the
+Rem session began, so that the fold can show what a screen would have
+Rem shown after several lines. The fold itself is a pure function from
+Rem the bytes to rows: the rows that scrolled off the top, oldest first,
+Rem then the 25 rows of the screen, each trimmed on the right, with the
+Rem blank tail cut. It counts as the output layer counts (S2.2) and
+Rem shows what the shell shows: a printable byte as itself, a byte above
+Rem 127 as a space, 127 as a rub-out, 12 as a clear.
+
+Type Session
+    SsSt As Sophie
+    SsOut As List Of Number
+
+Rem A fresh machine with its banner and prompt in the output.
+Def Started() As Session
+    Let st = BootSophie()
+    Session(st, VduOut(st))
+
+Rem One line typed; its output kept.
+Def Play(ss As Session, line As String) As Session
+    Let d = Typed(SsSt(ss), line)
+    Session(DSt(d), Concat(SsOut(ss), DOut(d)))
+
+Rem Keys pressed at a clock; the output kept.
+Def PlayKeys(ss As Session, keys As List Of Number, clock As Number) As Session
+    Let d = Drive(SsSt(ss), keys, clock)
+    Session(DSt(d), Concat(SsOut(ss), DOut(d)))
+
+Rem Several lines typed in turn, the output of each kept.
+Def Replayed(ss As Session, lines As List Of String) As Session
+    Fold(lines, ss, Play)
+
+Rem CLS typed, and the record started again from the prompt after it, so
+Rem that the fold begins at the top of an empty screen.
+Def Wiped(ss As Session) As Session
+    Let d = Typed(SsSt(ss), "CLS")
+    Session(DSt(d), AfterClear(DOut(d)))
+
+Def AfterClear(out As List Of Number) As List Of Number
+    If IsEmpty(out) Then
+        out
+    Else
+        Ifte(First(out) = 12, Rest(out), AfterClear(Rest(out)))
+
+Rem The session's output folded.
+Def Rows(ss As Session) As List Of String
+    Folded(SsOut(ss))
+
+Type Sheet
+    ShAbove As List Of String
+    ShRows As List Of String
+    ShX As Number
+    ShY As Number
+    ShNeed As Number
+    ShQ As List Of Number
+
+Def BlankRows() As List Of String
+    Map(Range(1, outRows), Fn(i) => Spaces(outCols))
+
+Def FreshSheet() As Sheet
+    Sheet({ }, BlankRows(), 0, 0, 0, { })
+
+Def Folded(out As List Of Number) As List Of String
+    SheetRows(Fold(out, FreshSheet(), SheetByte))
+
+Def SheetRows(sh As Sheet) As List Of String
+    CutBlankTail(Map(Concat(Reverse(ShAbove(sh)), ShRows(sh)), TrimRight))
+
+Def SheetByte(sh As Sheet, c As Number) As Sheet
+    If ShNeed(sh) > 0 Then
+        SheetParam(sh, c)
+    Else
+        If c < 32 Then
+            Ifte(VduParams(c) > 0, With(sh, ShQ = { c }, ShNeed = VduParams(c)), SheetControl(sh, c, { }))
+        Else
+            Ifte(c = 127, SheetDeleted(sh), SheetChar(sh, Ifte(c > 126, 32, c)))
+
+Def SheetParam(sh As Sheet, c As Number) As Sheet
+    Let q = Append(ShQ(sh), c)
+    If ShNeed(sh) = 1 Then
+        SheetControl(With(sh, ShQ = { }, ShNeed = 0), First(q), Rest(q))
+    Else
+        With(sh, ShQ = q, ShNeed = ShNeed(sh) - 1)
+
+Def SheetControl(sh As Sheet, c As Number, params As List Of Number) As Sheet
+    Select Case c
+        Case 8
+            SheetMoved(sh, ShX(sh) - 1, ShY(sh))
+        Case 9
+            SheetMoved(sh, ShX(sh) + 1, ShY(sh))
+        Case 10
+            SheetMoved(sh, ShX(sh), ShY(sh) + 1)
+        Case 12
+            With(sh, ShRows = BlankRows(), ShX = 0, ShY = 0)
+        Case 13
+            With(sh, ShX = 0)
+        Case 30
+            With(sh, ShX = 0, ShY = 0)
+        Case 31
+            Ifte(First(params) < outCols And Nth(params, 2) < outRows, With(sh, ShX = First(params), ShY = Nth(params, 2)), sh)
+        Case Else
+            sh
+
+Rem A character lands at the cursor and the cursor moves on.
+Def SheetChar(sh As Sheet, c As Number) As Sheet
+    SheetMoved(With(sh, ShRows = RowPut(ShRows(sh), ShX(sh), ShY(sh), Chr(c))), ShX(sh) + 1, ShY(sh))
+
+Rem A rub-out: the cursor steps back and the character there goes.
+Def SheetDeleted(sh As Sheet) As Sheet
+    Let sh1 = SheetMoved(sh, ShX(sh) - 1, ShY(sh))
+    With(sh1, ShRows = RowPut(ShRows(sh1), ShX(sh1), ShY(sh1), " "))
+
+Rem Row y with the character at column x replaced by s.
+Def RowPut(rows As List Of String, x As Number, y As Number, s As String) As List Of String
+    Map(Range(1, Length(rows)), Fn(i) => Ifte(i = y + 1, Left(Nth(rows, i), x) & s & Mid(Nth(rows, i), x + 2, outCols - x - 1), Nth(rows, i)))
+
+Rem The cursor moved, as the output layer moves it: a wrap at either
+Rem edge, row 0 at the top, and a scroll at the bottom.
+Def SheetMoved(sh As Sheet, x As Number, y As Number) As Sheet
+    If x < 0 Then
+        SheetMoved(sh, outCols - 1, y - 1)
+    Else
+        If x >= outCols Then
+            SheetMoved(sh, 0, y + 1)
+        Else
+            If y < 0 Then
+                With(sh, ShX = x, ShY = 0)
+            Else
+                If y >= outRows Then
+                    SheetMoved(SheetScrolled(sh), x, y - 1)
+                Else
+                    With(sh, ShX = x, ShY = y)
+
+Rem The top row leaves the screen and is kept above it.
+Def SheetScrolled(sh As Sheet) As Sheet
+    With(sh, ShAbove = Prepend(First(ShRows(sh)), ShAbove(sh)), ShRows = Append(Rest(ShRows(sh)), Spaces(outCols)))
+
+Def TrimRight(s As String) As String
+    If Len(s) = 0 Then
+        s
+    Else
+        If Mid(s, Len(s), 1) = " " Then
+            TrimRight(Left(s, Len(s) - 1))
+        Else
+            s
+
+Def CutBlankTail(rows As List Of String) As List Of String
+    Reverse(CutBlankHead(Reverse(rows)))
+
+Def CutBlankHead(rows As List Of String) As List Of String
+    If IsEmpty(rows) Then
+        rows
+    Else
+        If First(rows) = "" Then
+            CutBlankHead(Rest(rows))
+        Else
+            rows
+
+Rem ---- S1.1 start-up and the prompt ------------------------------------
+
+Def TestS1_1() As Number
+    Let st = BootSophie()
+    Let banner = LinesOf(VduOut(st))
+    Let st2 = DSt(Typed(st, "10 PRINT 8"))
+    Let st3 = DSt(Typed(st2, "10"))
+    Rem The banner starts with a blank row, as files/startup-poweron.txt
+    Rem in the planning folder shows.
+    (Check("S1.1 banner", Join(banner, "/"), "/BBC Computer 32K//BASIC//>") +
+    Check("S1.1 the banner folded onto the screen", Join(Rows(Started()), "/"), "/BBC Computer 32K//BASIC//>") +
+    Check("S1.1 REPORT names 1982", SaidAll(st, "REPORT"), "/(C)1982 Acorn") +
+    Check("S1.1 PAGE HIMEM TOP", Said(st, "PRINT PAGE,~HIMEM,TOP-PAGE"), "      3584      7C00         2") +
+    Check("S1.1 a line with no number runs at once", Said(st, "PRINT 7"), "         7") +
+    Check("S1.1 a numbered line is stored, nothing runs", Join(Shown(st, "10 PRINT 8"), "/"), "") +
+    Check("S1.1 the stored line runs", Said(st2, "RUN"), "         8") +
+    Check("S1.1 the line number alone deletes the line", Join(Shown(st3, "LIST"), "/"), "") +
+    Check("S1.1 the version byte", Said(st, "PRINT ?&8008"), "         1"))
+
+Rem ---- S1.2 the stored program -----------------------------------------
+
+Def TestS1_2() As Number
+    Let st = DSt(Typed(BootSophie(), "10 PRINT A"))
+    Let m = Mem(st)
+    Let st2 = DSt(Typed(BootSophie(), "10 GOTO 1000"))
+    Let st3 = Program({ "10 X=OPENIN(\"F\")", "20 Y=OPENUP(\"F\")", "30 OSCLI \"CAT\"" })
+    Rem The typed space after the line number is stored in the line, as
+    Rem the 1 December 2026 capture showed: 10 PRINT A is 20 F1 20 41.
+    (Check("S1.2 the ten bytes from PAGE", HexRow(m, PageOf(m), 10), "0D 00 0A 08 20 F1 20 41 0D FF") +
+    Check("S1.2 an empty program", HexRow(Mem(BootSophie()), defaultPage, 2), "0D FF") +
+    Check("S1.2 GOTO and the coded line number", HexRow(Mem(st2), defaultPage + 5, 5), "E5 20 8D 64 68") +
+    Check("S1.2 P. lists as PRINT and the typed space is kept", Said(Program({ "10 P.\"HI\"" }), "LIST"), "   10 PRINT\"HI\"") +
+    Check("S1.2 REM and strings are not tokenised", SaidAll(Program({ "10 REM PRINT", "20 A$=\"PRINT\"" }), "LIST"), "   10 REM PRINT/   20 A$=\"PRINT\"") +
+    Check("S1.2 OPENIN is &8E", HexRow(Mem(st3), defaultPage + 7, 1), "8E") +
+    Check("S1.2 OPENUP is &AD", HexRow(Mem(st3), LineAfter(Mem(st3), defaultPage) + 7, 1), "AD") +
+    Check("S1.2 OSCLI is &FF", HexRow(Mem(st3), LineAfter(Mem(st3), LineAfter(Mem(st3), defaultPage)) + 5, 1), "FF") +
+    Check("S1.2 LINE space", SaidAll(DSt(Typed(BootSophie(), "HIMEM=&E80")), "10 PRINT 1"), "/LINE space") +
+    Check("S1.2 LINE space leaves the program as it was", SaidAll(Entered(BootSophie(), { "HIMEM=&E80", "10 PRINT 1" }), "LIST"), ""))
+
+Rem ---- S1.4 numbers ----------------------------------------------------
+
+Def TestS1_4() As Number
+    Let st = BootSophie()
+    (Check("S1.4 integer addition wraps", Said(st, "PRINT ~(2147483647+1)"), "  80000000") +
+    Check("S1.4 DIV and MOD", Said(st, "PRINT ;7 DIV 2;\" \";-7 DIV 2;\" \";-7 MOD 3"), "3 -3 -1") +
+    Check("S1.4 AND OR EOR NOT", Said(st, "PRINT ;6 AND 3;\" \";6 OR 3;\" \";6 EOR 3;\" \";NOT 0"), "2 7 5 -1") +
+    Check("S1.4 comparisons", Said(st, "PRINT ;3=3;\" \";3<2"), "-1 0") +
+    Check("S1.4 precedence and unary minus", Said(st, "PRINT ;2+3*4^2;\" \";-2^2"), "50 4") +
+    Check("S1.4 a third", Said(st, "PRINT 1/3"), "0.333333333") +
+    Check("S1.4 Too big on a product", Said(st, "A%=100000*100000"), "Too big") +
+    Check("S1.4 Too big on AND", Said(st, "PRINT 1E10 AND 1"), "Too big") +
+    Check("S1.4 Division by zero, after a blank line", SaidAll(st, "PRINT 1/0"), "/Division by zero") +
+    Check("S1.4 DIV by zero", Said(st, "PRINT 1 DIV 0"), "Division by zero") +
+    Check("S1.4 -ve root", Said(st, "PRINT SQR(-1)"), "-ve root") +
+    Check("S1.4 Log range", Said(st, "PRINT LN(0)"), "Log range") +
+    Check("S1.4 Exp range", Said(st, "PRINT EXP(100)"), "Exp range") +
+    Check("S1.4 hex", Said(st, "PRINT ;&FF;\" \";&FFFFFFFF"), "255 -1") +
+    Check("S1.4 Bad HEX", Said(st, "PRINT &"), "Bad HEX") +
+    Check("S1.4 -ABS", Said(st, "PRINT -ABS(1)"), "        -1") +
+    Check("S1.4 SIN2+5", Said(st, "PRINT SIN2+5"), Said(st, "PRINT SIN(2)+5")) +
+    Check("S1.4 INT(-1.5)", Said(st, "PRINT INT(-1.5)"), "        -2") +
+    Check("S1.4 PI", Said(st, "PRINT PI"), "3.14159265") +
+    Check("S1.4 SQR(2)", Said(st, "PRINT SQR(2)"), "1.41421356") +
+    Check("S1.4 the functions", Said(st, "PRINT ;ABS(-2);\" \";SGN(-3);\" \";DEG(PI);\" \";RAD(180)=PI"), "2 -1 180 -1"))
+
+Rem ---- S1.5 strings ----------------------------------------------------
+
+Def TestS1_5() As Number
+    Let st = DSt(Typed(BootSophie(), "A$=\"SHODDY\""))
+    (Check("S1.5 LEFT RIGHT MID", Said(st, "PRINT LEFT$(A$,2);RIGHT$(A$,2);MID$(A$,2,3);MID$(A$,5)"), "SHDYHODDY") +
+    Check("S1.5 LEN ASC CHR STRING", Said(st, "PRINT ;LEN(A$);ASC(A$);CHR$(65);STRING$(3,\"AB\")"), "683AABABAB") +
+    Check("S1.5 INSTR", Said(st, "PRINT ;INSTR(\"HELLO\",\"L\");INSTR(\"HELLO\",\"L\",4);INSTR(\"AB\",\"ABC\")"), "340") +
+    Check("S1.5 STR$", Said(st, "PRINT STR$(1.5)+\"|\"+STR$~(255)"), "1.5|FF") +
+    Check("S1.5 VAL EVAL", Said(st, "PRINT ;VAL(\"12AB\");VAL(\"X\");EVAL(\"2+3\")"), "1205") +
+    Check("S1.5 EVAL TIME", Said(st, "PRINT EVAL(\"TIME\")=TIME"), "        -1") +
+    Check("S1.5 String too long", Said(st, "B$=STRING$(255,\"A\")+\"A\""), "String too long") +
+    Check("S1.5 string comparison", Said(st, "PRINT ;\"A\"<\"AB\";\"B\">\"AB\""), "-1-1") +
+    Check("S1.5 Missing quote", Said(st, "PRINT \"AB"), "Missing " & Chr(34)))
+
+Rem ---- S1.6 variables and arrays ---------------------------------------
+
+Def TestS1_6() As Number
+    Let st = BootSophie()
+    Let st2 = DSt(Typed(Program({ "10 PRINT A%", "20 PRINT X" }), "A%=5:X=6"))
+    (Check("S1.6 names are case-sensitive", Said(st, "total=1:Total=2:PRINT ;total;Total"), "12") +
+    Check("S1.6 A%=1.9", Said(st, "A%=1.9:PRINT A%"), "         1") +
+    Check("S1.6 A%=string", Said(st, "A%=\"X\""), "Type mismatch") +
+    Check("S1.6 No such variable", Said(st, "PRINT X"), "No such variable") +
+    Check("S1.6 RUN keeps A% and clears X", SaidAll(st2, "RUN"), "         5//No such variable at line 20") +
+    Check("S1.6 DIM", Said(st, "DIM A(2,3):PRINT ;A(0,0);A(2,3)"), "00") +
+    Check("S1.6 Subscript", Said(st, "DIM A(2,3):A(3,0)=1"), "Subscript") +
+    Check("S1.6 Bad DIM", Said(st, "DIM A(2):DIM A(2)"), "Bad DIM") +
+    Check("S1.6 Array", Said(st, "PRINT B(1)"), "Array") +
+    Check("S1.6 string array", Said(st, "DIM N$(2):N$(1)=\"X\":PRINT N$(1)"), "X") +
+    Check("S1.6 DIM space", Said(st, "DIM Z(10000)"), "DIM space") +
+    Check("S1.6 Bad DIM past sixteen bits", Said(st, "DIM Z(100000)"), "Bad DIM") +
+    Check("S1.6 CLEAR", SaidAll(st, "A%=1:X=2:CLEAR:PRINT A%:PRINT X"), "         1//No such variable"))
+
+Rem ---- S1.7 PRINT ------------------------------------------------------
+
+Def TestS1_7() As Number
+    Let st = BootSophie()
+    (Check("S1.7 @% at start", Said(st, "PRINT ~@%"), "       90A") +
+    Check("S1.7 @%=&A0A", Said(st, "@%=&A0A:PRINT 2147483647"), "2147483647") +
+    Check("S1.7 PRINT 1,2", Said(st, "PRINT 1,2"), "         1         2") +
+    Check("S1.7 PRINT A,1", Said(st, "PRINT \"A\",1"), "A                  1") +
+    Check("S1.7 PRINT ;1;2", Said(st, "PRINT ;1;2"), "12") +
+    Check("S1.7 a trailing semicolon", RanAll({ "10 PRINT \"A\";", "20 PRINT \"B\"" }), "AB") +
+    Check("S1.7 the apostrophe", SaidAll(st, "PRINT \"A\"'\"B\""), "A/B") +
+    Check("S1.7 hex", Said(st, "PRINT ~255"), "        FF") +
+    Check("S1.7 fixed format", Said(st, "@%=&20209:PRINT 3.14159"), "     3.14") +
+    Check("S1.7 TAB", SaidAll(st, "PRINT TAB(5);\"A\";TAB(2);\"B\""), "     A/  B") +
+    Check("S1.7 SPC", Said(st, "PRINT SPC(3);\"A\""), "   A") +
+    Check("S1.7 COUNT", SaidAll(st, "PRINT \"ABC\";:PRINT COUNT"), "ABC         3") +
+    Check("S1.7 VDU does not count", Said(st, "VDU 65:PRINT COUNT"), "A         0") +
+    Check("S1.7 WIDTH", SaidAll(st, "WIDTH 5:PRINT \"ABCDEFG\""), "ABCDE/FG") +
+    Check("S1.7 MODE 7 resets COUNT", Said(st, "PRINT \"ABC\";:MODE 7:PRINT COUNT"), "ABC         0"))
+
+Include "tests-stories.shoddy"
+Include "tests-output.shoddy"
+Include "tests-files.shoddy"
+Include "tests-examples.shoddy"
+
+Rem ---- the speed lines -------------------------------------------------
+
+Rem The one-second lines of the non-functional requirements, measured
+Rem here and held to a loose ceiling, since CI machines vary.
+Def TestSpeed() As Number
+    Let st = BootSophie()
+    Let f0 = Ticks()
+    Let forLoop = Typed(st, "FOR I%=1 TO 10000:NEXT")
+    Let f1 = Ticks()
+    Let pokes = Typed(st, "FOR I%=1 TO 10000:?&2000=I%:NEXT")
+    Let f2 = Ticks()
+    Print("  FOR I%=1 TO 10000:NEXT in " & Str(Round(f1 - f0)) & " ms; 10,000 pokes in " & Str(Round(f2 - f1)) & " ms (the line is one second on the build machine)")
+    (Check("NFR 10,000 FOR turns under the ceiling", Ifte(f1 - f0 < 5000, "yes", "no"), "yes") +
+    Check("NFR 10,000 pokes under the ceiling", Ifte(f2 - f1 < 5000, "yes", "no"), "yes"))
+
+Rem ---- the run ---------------------------------------------------------
+
+Def Main()
+    Print("sophie: the headless suite")
+    Let fails = (TestS1_1() + TestS1_2() + TestS1_3() + TestS1_4() + TestS1_4b() + TestS1_5() + TestS1_6() + TestS1_7() +
+                 TestS1_8() + TestS1_9() + TestS1_10() + TestS1_11() + TestS1_12() + TestS1_13() + TestS1_14() + TestS1_15() +
+                 TestOutput() + TestS3_1() + TestExamples() + TestSpeed())
+    If fails > 0 Then
+        Error(Str(fails) & " CHECKS FAILED")
+    Else
+        Print("ALL CHECKS PASSED")

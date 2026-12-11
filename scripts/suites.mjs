@@ -64,7 +64,7 @@ export const CORE_SUITES = [
 // One suite per machine that has one, by name rather than by glob: a suite
 // that stops being listed is a suite that stops running.
 export const MACHINE_SUITES = [
-    'csvtest', 'cuttletest', 'htmltest', 'jsontest', 'nettest', 'neuraltest',
+    'bytestest', 'csvtest', 'cuttletest', 'htmltest', 'jsontest', 'nettest', 'neuraltest',
     'randomtest', 'reckonertest', 'regextest', 'seedtest', 'seedbooltest',
     'seedbuiltintest',
     'seedengtest', 'seedbuzzertest', 'seedfintest', 'seedhttpstest',
@@ -92,6 +92,8 @@ export const TST_EXCLUSIONS = {
     'seedturtletest': 'needs a real display: GLFW has no platform on hosted runners; run scripts/shoddy-display.ps1',
     'seedplottertest': 'needs a real display: GLFW has no platform on hosted runners; run scripts/shoddy-display.ps1',
     'buzzer-demo': 'interactive demo, not a suite',
+    'bytes-bench': 'a timing program: it prints figures and asserts nothing, and no build fails on a time',
+    'scribbler-bench': 'a timing program: it prints figures and asserts nothing, and no build fails on a time',
     'html-demo': 'interactive demo, not a suite',
     'https-demo': 'interactive demo, not a suite',
     'plotter-demo': 'interactive demo, not a suite',

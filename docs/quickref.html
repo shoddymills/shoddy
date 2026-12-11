@@ -219,11 +219,14 @@ is always the same and <code>Result</code> when it is not.</p></section>
 <tr><td>BetaI(a, b, x)</td><td>Regularized incomplete beta: the curve behind the t and F tests' probabilities (their CDFs).</td></tr>
 <tr><td>Rnd</td><td>Uniform [0,1): evenly spread from 0 up to, not including, 1. Impure.</td></tr>
 <tr><td>Seed(n)</td><td>Make Rnd reproducible.</td></tr>
+<tr><td>BitAnd(a, b) / BitOr(a, b) / BitXor(a, b)</td><td>AND, OR and XOR on the bits of two whole numbers from 0 to 2 ^ 53 - 1. <code>BitAnd(12, 10)</code> is 8. Anything else aborts.</td></tr>
+<tr><td>BitCount(a)</td><td>How many bits of a are 1. <code>BitCount(255)</code> is 8.</td></tr>
 </table>
 <p class="note">There are <strong>no bitwise operators</strong> and no integer
-type. Number bases, bit operations, masks and fields, two's complement, the
-codes and truth tables are all words in
-<a href="machines/bool.html">bool.shoddy</a>.</p></section>
+type, but there are four bit builtins: BitAnd, BitOr, BitXor and BitCount.
+Number bases, shifts, masks and fields, two's complement, the codes and
+truth tables are words in <a href="machines/bool.html">bool.shoddy</a>,
+which documents the four.</p></section>
 
 <section><h2>Time</h2>
 <table>
@@ -239,6 +242,7 @@ FormatDuration: <a href="machines/clock.html">clock.shoddy</a>.</p></section>
 <table>
 <tr><th>Word</th><th>Meaning</th></tr>
 <tr><td>Print(v)</td><td>Any value + newline. Effectful: it acts on the world outside the program. Keep it in Main.</td></tr>
+<tr><td>Write(v)</td><td>Any value, no newline, flushed at once. For a prompt whose answer follows on the same line, an echo, or a line built in pieces. Effectful, like Print.</td></tr>
 <tr><td>Input(prompt)</td><td>Print prompt, read a line &rarr; String.</td></tr>
 <tr><td>InputLine(prompt)</td><td>As Input, but &rarr; a 2-element Array [atEof, text]: <code>Nth(r, 1)</code> is True only at genuine end of stream, <code>Nth(r, 2)</code> is the line. Tells EOF apart from a blank line, which Input cannot.</td></tr>
 <tr><td>InKey()</td><td>One pending keystroke &rarr; String, "" if none. Non-blocking, no echo. Arrows and PF1 to PF4 arrive as VT100 application-mode sequences for <code>EvalKey</code>.</td></tr>
@@ -258,8 +262,45 @@ FormatDuration: <a href="machines/clock.html">clock.shoddy</a>.</p></section>
 <p class="note">Line-oriented I/O (ReadLines, WriteLines, AppendLine):
 <a href="machines/file.html">file.shoddy</a>.</p></section>
 
+<section><h2>Bytes</h2>
+<p class="note">A Bytes value is a row of bytes, each a whole number from 0 to
+255. A change gives a new value. Positions count from 1, so add 1 to a memory
+address. A number that is not a byte, or a position outside the value,
+aborts.</p>
+<table>
+<tr><th>Word</th><th>Meaning</th></tr>
+<tr><td>BytesNew(n, v)</td><td>&rarr; Bytes: n bytes, each v.</td></tr>
+<tr><td>BytesOf(xs)</td><td>List or Array of numbers &rarr; Bytes.</td></tr>
+<tr><td>BytesArray(b)</td><td>Bytes &rarr; Array Of Number.</td></tr>
+<tr><td>BytesLen(b)</td><td>&rarr; how many bytes.</td></tr>
+<tr><td>ByteAt(b, k)</td><td>&rarr; the byte at position k.</td></tr>
+<tr><td>BytesSet(b, k, v)</td><td>&rarr; a new value with v at position k. Copies about 4,000 bytes, however long b is.</td></tr>
+<tr><td>BytesFill(b, start, len, v)</td><td>&rarr; a new value with v in len bytes from start.</td></tr>
+<tr><td>BytesPut(b, start, src)</td><td>&rarr; a new value with src laid over b from start. Same length as b.</td></tr>
+<tr><td>BytesPart(b, start, len)</td><td>&rarr; the len bytes from start.</td></tr>
+<tr><td>BytesJoin(a, b)</td><td>&rarr; the bytes of a, then of b.</td></tr>
+<tr><td>BytesOfText(s)</td><td>A String that carries one byte in each character &rarr; Bytes. A code above 255 aborts.</td></tr>
+<tr><td>BytesText(b)</td><td>Bytes &rarr; that String.</td></tr>
+<tr><td>BytesOfNum(x)</td><td>Number &rarr; its 8 bytes, the IEEE double, lowest byte first: what a Number field holds on disk.</td></tr>
+<tr><td>NumOfBytes(b)</td><td>Those 8 bytes &rarr; Number. Any other length aborts.</td></tr>
+<tr><td>BytesLookup(b, table)</td><td>&rarr; each byte v replaced by byte v + 1 of a 256-byte table.</td></tr>
+<tr><td>BytesSpread(b, table, n)</td><td>&rarr; each byte v replaced by the n bytes of the table from v * n + 1. The table is 256 * n long.</td></tr>
+<tr><td>BytesPick(b, order)</td><td>&rarr; byte i is the byte of b at position order(i).</td></tr>
+<tr><td>BytesTurn(b, k)</td><td>&rarr; b from byte k + 1, wrapping round. k is taken modulo the length, so -1 moves the last byte first.</td></tr>
+<tr><td>BytesAnd(a, b) / BytesOr(a, b) / BytesXor(a, b)</td><td>&rarr; BitAnd, BitOr or BitXor of each pair of bytes. Same length, or abort.</td></tr>
+<tr><td>ReadBytes(path)</td><td>Whole file &rarr; Bytes (missing file aborts).</td></tr>
+<tr><td>TryReadBytes(path)</td><td>ReadBytes that reports failure instead of aborting &rarr; <code>Result</code>: <code>Ok(bytes)</code>, or the <code>Err(why, 0)</code> that TryReadFile gives. A file past 268,435,456 bytes ends TOO LONG.</td></tr>
+<tr><td>WriteBytes(path, b)</td><td>Write, overwriting.</td></tr>
+<tr><td>TryWriteBytes(path, b)</td><td>WriteBytes that reports failure instead of aborting &rarr; Boolean.</td></tr>
+<tr><td>AppendBytes(path, b)</td><td>Append. Makes a missing file.</td></tr>
+</table>
+<p class="note"><code>=</code> compares two Bytes values byte by byte, and Print
+shows <code>Bytes(4)</code>. Every other word aborts on a Bytes value, so go
+through BytesText or BytesArray first. The whole page:
+<a href="machines/bytes.html">bytes.shoddy</a>.</p></section>
+
 <section><h2>Binary random-access files</h2>
-<p class="note">1-based byte positions; GET/PUT advance the position. Fixed field
+<p class="note">1-based byte positions; every transfer advances the position. Fixed field
 sizes make record offsets computable: Name(12) + Score(8) = 20-byte records,
 record k at <code>1 + (k-1)*20</code>.</p>
 <table>
@@ -269,8 +310,7 @@ record k at <code>1 + (k-1)*20</code>.</p>
 <tr><td>BClose(h)</td><td>Close.</td></tr>
 <tr><td>Seek(h, pos)</td><td>Move to byte pos (1-based).</td></tr>
 <tr><td>BPos(h) / BSize(h)</td><td>Current position / file size in bytes.</td></tr>
-<tr><td>PutNum(h, n) / GetNum(h)</td><td>8-byte IEEE double.</td></tr>
-<tr><td>PutBool(h, b) / GetBool(h)</td><td>1 byte.</td></tr>
+<tr><td>BRead(h, n) / BWrite(h, b)</td><td>Exactly n bytes &rarr; Bytes, and every byte of b written, each advancing by what it moved. A Number field is NumOfBytes(BRead(h, 8)) / BWrite(h, BytesOfNum(x)); a Boolean field is one byte, 0 or 1.</td></tr>
 <tr><td>PutStr(h, s, Len)</td><td>Fixed Len-byte field, zero-padded; over-length aborts.</td></tr>
 <tr><td>GetStr(h, Len)</td><td>Read Len bytes, padding stripped.</td></tr>
 </table>
@@ -298,6 +338,8 @@ Off unless the mill is run with <code>--allow-net</code>.</p>
 <tr><td>TCPAccept(h)</td><td>&rarr; connection handle, or 0 if none is waiting. Non-blocking.</td></tr>
 <tr><td>TCPSend(h, s)</td><td>Send all bytes of s.</td></tr>
 <tr><td>TCPRecv(h, max)</td><td>Up to max bytes &rarr; String; "" when nothing pending or the peer closed.</td></tr>
+<tr><td>TcpSendBytes(h, b)</td><td>TCPSend for a Bytes value: every byte of b, through no string.</td></tr>
+<tr><td>TcpRecvBytes(h, max)</td><td>TCPRecv giving Bytes &rarr; up to max bytes; an empty value where TCPRecv says "".</td></tr>
 <tr><td>TCPEof(h)</td><td>&rarr; Boolean. True once the peer has closed (tells "" apart from "no data yet").</td></tr>
 <tr><td>TCPPoll(h)</td><td>&rarr; Boolean. Would Recv/Accept find something now?</td></tr>
 <tr><td>TCPPeer(h)</td><td>&rarr; remote "ip:port", or "".</td></tr>
@@ -305,7 +347,8 @@ Off unless the mill is run with <code>--allow-net</code>.</p>
 <tr><td>TCPSecure(h, host)</td><td>Upgrade a connected socket to TLS in place; host drives SNI and certificate name validation. A secured handle then reads <em>blocking</em> and TCPPoll refuses it.</td></tr>
 </table>
 <p class="note">All effectful, like Print. Friendly client/server helpers
-(Connect, SendLine, RecvAll, Request, HttpGet, Listen, Serve1):
+(Connect, SendLine, RecvAll, Request, HttpGet, Listen, Serve1, and the Bytes
+twins SendBytes, RecvBytes, RecvAllBytes, RequestBytes):
 <a href="machines/net.html">net.shoddy</a>.</p></section>
 
 <section><h2>Scribbler: graphics window</h2>
@@ -335,6 +378,36 @@ under bare <code>dotnet</code>.</p>
 </table>
 <p class="note">Typed events (ScribblerEvent, NextEvent, PeekEvent, SetFps) and
 drawing words (DrawLine, FillRect, FillCircle, DrawPolygon, FloodFill):
+<a href="machines/scribbler.html">scribbler.shoddy</a>.</p></section>
+
+<section><h2>Colours and images</h2>
+<p class="note">A colour is one Number: red, green, blue and alpha packed as
+<code>((r * 256 + g) * 256 + b) * 256 + a</code>. An image is a value, full colour
+or indexed, and never changes once made. Positions count from 0. Each side is 1 to
+16,384, and an image holds at most 67,108,864 pixels. A colour that is not a whole
+number from 0 to 4,294,967,295, a side outside its range, or a position outside the
+image aborts.</p>
+<table>
+<tr><th>Word</th><th>Meaning</th></tr>
+<tr><td>Color(r, g, b)</td><td>&rarr; a colour with alpha 255. Each part is cut toward zero and held at 0 to 255.</td></tr>
+<tr><td>ColorA(r, g, b, a)</td><td>&rarr; a colour with its own alpha. <code>ColorA(0, 0, 0, 0)</code> is 0, the see-through colour.</td></tr>
+<tr><td>RedOf(c) / GreenOf(c) / BlueOf(c) / AlphaOf(c)</td><td>&rarr; one part of a colour.</td></tr>
+<tr><td>ImageNew(w, h, c)</td><td>&rarr; a full-colour image, every pixel c.</td></tr>
+<tr><td>ImageOf(sc)</td><td>&rarr; the scribbler's buffer as a full-colour image, alpha 255. Later drawing does not change it.</td></tr>
+<tr><td>ImageFrom(w, h, f)</td><td>&rarr; a full-colour image; pixel (x, y) is f(x, y), called once a pixel, row by row.</td></tr>
+<tr><td>ImageOfBytes(b, w, h, &quot;index&quot;)</td><td>Bytes &rarr; an indexed image, one byte one index, row by row from the top. b is w times h long. &quot;index&quot; is the one format.</td></tr>
+<tr><td>ImageBytes(img, &quot;index&quot;)</td><td>An indexed image &rarr; its bytes. A full-colour image aborts.</td></tr>
+<tr><td>ImagePart(img, x, y, w, h)</td><td>&rarr; the w by h pixels from (x, y), the same kind. Past the edge aborts.</td></tr>
+<tr><td>ImageFlip(img, across, down)</td><td>&rarr; mirrored left to right, top to bottom, or both.</td></tr>
+<tr><td>ImageColored(img, palette)</td><td>An indexed image &rarr; full colour: index i takes entry i + 1 of the palette; past the end is 0. Nothing turns one back.</td></tr>
+<tr><td>ImageWidth(img) / ImageHeight(img)</td><td>&rarr; the size in pixels.</td></tr>
+<tr><td>ImageColor(img, x, y)</td><td>&rarr; the colour at (x, y), or the index of an indexed image. Outside the image aborts.</td></tr>
+<tr><td>ScribblerImage(sc, img, x, y, w, h)</td><td>Draw a full-colour image at (x, y) scaled to w by h, each pixel blended by its alpha. A box of any size costs at most the buffer's pixels.</td></tr>
+<tr><td>ScribblerIndexed(sc, img, x, y, w, h, palette)</td><td>The same draw for an indexed image: index i shows as entry i + 1 of the palette. Alpha 0 and an index past the end draw nothing.</td></tr>
+<tr><td>ScribblerCanvas(w, h)</td><td>&rarr; a scribbler with no window, on every host. Draw and save on it; the window words return it and do nothing; it is not counted as an open window.</td></tr>
+</table>
+<p class="note"><code>=</code> compares two images by kind, size and pixels, and Print
+shows <code>Image(8, 4)</code> or <code>Image(8, 4, &quot;index&quot;)</code>. The whole page:
 <a href="machines/scribbler.html">scribbler.shoddy</a>.</p></section>
 
 <section><h2>Sound</h2>
@@ -368,7 +441,7 @@ full word reference, a user&rsquo;s guide, and examples. Start at the
 <tr><td class="uicon"><a href="machines/buzzer.html"><img src="media/icons/buzzer.svg" alt="" loading="lazy"></a></td><td><a href="machines/buzzer.html">buzzer</a></td><td>Sound: note names, MIDI numbers, and a GW-BASIC-subset MML player over the Sound/NoteOn/SoundQueue builtins.</td></tr>
 <tr><td class="uicon"><a href="machines/keys.html"><img src="media/icons/keys.svg" alt="" loading="lazy"></a></td><td><a href="machines/keys.html">keys</a></td><td>Physical-key classification: raw key codes folded into friendly GameKeys for hotkeys and game controls.</td></tr>
 <tr><td class="uicon"><a href="machines/scribbler.html"><img src="media/icons/scribbler.svg" alt="" loading="lazy"></a></td><td><a href="machines/scribbler.html">scribbler</a></td><td>A pixel-buffer drawing surface in a window, over the Scribbler* builtins: the event decoder and shape-drawing layer.</td></tr>
-<tr><td class="uicon"><a href="machines/terminal.html"><img src="media/icons/terminal.svg" alt="" loading="lazy"></a></td><td><a href="machines/terminal.html">terminal</a></td><td>The raw console words: Print, Input, InputLine, InKey and Args. Documentation only: it declares nothing, because all five are builtins.</td></tr>
+<tr><td class="uicon"><a href="machines/terminal.html"><img src="media/icons/terminal.svg" alt="" loading="lazy"></a></td><td><a href="machines/terminal.html">terminal</a></td><td>The raw console words: Print, Write, Input, InputLine, InKey and Args. Documentation only: it declares nothing, because all six are builtins.</td></tr>
 <tr><td class="uicon"><a href="machines/turtle.html"><img src="media/icons/turtle.svg" alt="" loading="lazy"></a></td><td><a href="machines/turtle.html">turtle</a></td><td>Purely functional turtle graphics: a Turtle value threaded through the program, drawing into a scribbler.</td></tr>
 <tr><td class="uicon"><a href="machines/vt100.html"><img src="media/icons/vt100.svg" alt="" loading="lazy"></a></td><td><a href="machines/vt100.html">vt100</a></td><td>VT100 terminal escape codes: cursor movement, colour, and clearing.</td></tr>
 </table>
@@ -376,7 +449,7 @@ full word reference, a user&rsquo;s guide, and examples. Start at the
 <h3>Core numerics</h3>
 <table>
 <tr><th></th><th>Machine</th><th>What it gives you</th></tr>
-<tr><td class="uicon"><a href="machines/bool.html"><img src="media/icons/bool.svg" alt="" loading="lazy"></a></td><td><a href="machines/bool.html">bool</a></td><td>The binary layer: number bases, bit operations, masks and fields, two's complement, the codes, the logic gates, truth tables and Quine&ndash;McCluskey minimisation. Shoddy has no bitwise builtins. This is why you need none.</td></tr>
+<tr><td class="uicon"><a href="machines/bool.html"><img src="media/icons/bool.svg" alt="" loading="lazy"></a></td><td><a href="machines/bool.html">bool</a></td><td>The binary layer: number bases, bit operations, masks and fields, two's complement, the codes, the logic gates, truth tables and Quine&ndash;McCluskey minimisation, over the four bit builtins it documents. This is why you need no bitwise operators.</td></tr>
 <tr><td class="uicon"><a href="machines/clock.html"><img src="media/icons/clock.svg" alt="" loading="lazy"></a></td><td><a href="machines/clock.html">clock</a></td><td>Timing over the Ticks/Sleep/Clock builtins: monotonic measuring and wall-clock stamping.</td></tr>
 <tr><td class="uicon"><a href="machines/eng.html"><img src="media/icons/eng.svg" alt="" loading="lazy"></a></td><td><a href="machines/eng.html">eng</a></td><td>Engineering mathematics: trigonometry and hyperbolics, complex numbers, numeric calculus and root-finding, polynomials, number theory, the discrete distributions, units and physical constants.</td></tr>
 <tr><td class="uicon"><a href="machines/ephemeris.html"><img src="media/icons/ephemeris.svg" alt="" loading="lazy"></a></td><td><a href="machines/ephemeris.html">ephemeris</a></td><td>The sky as arithmetic: sidereal time, altitude and azimuth for any observer, the sun and moon as sky positions, moonrise and phase, and the five naked-eye planets.</td></tr>
@@ -431,6 +504,7 @@ full word reference, a user&rsquo;s guide, and examples. Start at the
 <h3>Data &amp; storage</h3>
 <table>
 <tr><th></th><th>Machine</th><th>What it gives you</th></tr>
+<tr><td class="uicon"><a href="machines/bytes.html"><img src="media/icons/bytes.svg" alt="" loading="lazy"></a></td><td><a href="machines/bytes.html">bytes</a></td><td>A value for raw bytes: make, read, change, cut and join, and read or write a file byte for byte. Words that change a whole value in one pass. Builtins, so no Include.</td></tr>
 <tr><td class="uicon"><a href="machines/dict.html"><img src="media/icons/dict.svg" alt="" loading="lazy"></a></td><td><a href="machines/dict.html">dict</a></td><td>Dictionaries as association lists of Pair: simple key/value lookup.</td></tr>
 <tr><td class="uicon"><a href="machines/file.html"><img src="media/icons/file.svg" alt="" loading="lazy"></a></td><td><a href="machines/file.html">file</a></td><td>Line-oriented text file I/O, built on the whole-file builtins.</td></tr>
 <tr><td class="uicon"><a href="machines/isam.html"><img src="media/icons/isam.svg" alt="" loading="lazy"></a></td><td><a href="machines/isam.html">isam</a></td><td>Indexed-sequential files: a keyed database over a fixed-record binary file, with the index kept on disk as a B+tree in a companion .idx file.</td></tr>

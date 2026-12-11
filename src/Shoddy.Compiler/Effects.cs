@@ -40,6 +40,9 @@ public static class Effects
         ["LOG"] = new(1, 1), ["LOG10"] = new(1, 1), ["PI"] = new(0, 1),
         ["RND"] = new(0, 1), ["SEED"] = new(1, 0),
         ["ERF"] = new(1, 1), ["GAMMAP"] = new(2, 1), ["BETAI"] = new(3, 1),
+        // bits
+        ["BITAND"] = new(2, 1), ["BITOR"] = new(2, 1), ["BITXOR"] = new(2, 1),
+        ["BITCOUNT"] = new(1, 1),
         // errors and testing
         ["ERROR"] = new(1, 0), ["ASSERT"] = new(2, 0), ["INSTR"] = new(2, 1),
         // comparison and logic
@@ -57,7 +60,7 @@ public static class Effects
         ["UPPER"] = new(1, 1), ["LOWER"] = new(1, 1), ["JOIN"] = new(2, 1),
         ["SPLIT"] = new(2, 1),
         // console and files
-        ["PRINT"] = new(1, 0), ["READFILE"] = new(1, 1),
+        ["PRINT"] = new(1, 0), ["WRITE"] = new(1, 0), ["READFILE"] = new(1, 1),
         ["TRYREADFILE"] = new(1, 1), ["TRYREADLINES"] = new(1, 1),
         ["WRITEFILE"] = new(2, 0), ["APPENDFILE"] = new(2, 0),
         ["TRYWRITEFILE"] = new(2, 1), ["FILEEXISTS"] = new(1, 1),
@@ -65,9 +68,30 @@ public static class Effects
         ["BOPEN"] = new(1, 1), ["TRYBOPEN"] = new(1, 1),
         ["BCLOSE"] = new(1, 0), ["SEEK"] = new(2, 0),
         ["BPOS"] = new(1, 1), ["BSIZE"] = new(1, 1),
-        ["PUTNUM"] = new(2, 0), ["GETNUM"] = new(1, 1),
-        ["PUTBOOL"] = new(2, 0), ["GETBOOL"] = new(1, 1),
+        ["BREAD"] = new(2, 1), ["BWRITE"] = new(2, 0),
         ["PUTSTR"] = new(3, 0), ["GETSTR"] = new(2, 1),
+        // bytes
+        ["BYTESNEW"] = new(2, 1), ["BYTESOF"] = new(1, 1),
+        ["BYTESARRAY"] = new(1, 1), ["BYTESLEN"] = new(1, 1),
+        ["BYTEAT"] = new(2, 1), ["BYTESSET"] = new(3, 1),
+        ["BYTESFILL"] = new(4, 1), ["BYTESPUT"] = new(3, 1),
+        ["BYTESPART"] = new(3, 1), ["BYTESJOIN"] = new(2, 1),
+        ["BYTESOFTEXT"] = new(1, 1), ["BYTESTEXT"] = new(1, 1),
+        ["BYTESOFNUM"] = new(1, 1), ["NUMOFBYTES"] = new(1, 1),
+        ["BYTESLOOKUP"] = new(2, 1), ["BYTESSPREAD"] = new(3, 1),
+        ["BYTESPICK"] = new(2, 1), ["BYTESTURN"] = new(2, 1),
+        ["BYTESAND"] = new(2, 1), ["BYTESOR"] = new(2, 1), ["BYTESXOR"] = new(2, 1),
+        ["READBYTES"] = new(1, 1), ["TRYREADBYTES"] = new(1, 1),
+        ["WRITEBYTES"] = new(2, 0), ["TRYWRITEBYTES"] = new(2, 1),
+        ["APPENDBYTES"] = new(2, 0),
+        // colours and images
+        ["COLOR"] = new(3, 1), ["COLORA"] = new(4, 1),
+        ["REDOF"] = new(1, 1), ["GREENOF"] = new(1, 1),
+        ["BLUEOF"] = new(1, 1), ["ALPHAOF"] = new(1, 1),
+        ["IMAGENEW"] = new(3, 1), ["IMAGEOF"] = new(1, 1), ["IMAGEFROM"] = new(3, 1),
+        ["IMAGEPART"] = new(5, 1), ["IMAGEFLIP"] = new(3, 1), ["IMAGECOLORED"] = new(2, 1),
+        ["IMAGEWIDTH"] = new(1, 1), ["IMAGEHEIGHT"] = new(1, 1), ["IMAGECOLOR"] = new(3, 1),
+        ["IMAGEOFBYTES"] = new(4, 1), ["IMAGEBYTES"] = new(2, 1),
         // network (gated)
         ["TCPCONNECT"] = new(2, 1), ["TRYTCPCONNECT"] = new(2, 1),
         ["TRYTCPREQUEST"] = new(4, 1),
@@ -75,6 +99,7 @@ public static class Effects
         ["TCPLISTEN"] = new(2, 1),
         ["TCPACCEPT"] = new(1, 1), ["TCPSEND"] = new(2, 0),
         ["TCPRECV"] = new(2, 1), ["TCPEOF"] = new(1, 1),
+        ["TCPSENDBYTES"] = new(2, 0), ["TCPRECVBYTES"] = new(2, 1),
         ["TCPPOLL"] = new(1, 1), ["TCPPEER"] = new(1, 1),
         ["TCPCLOSE"] = new(1, 0), ["TCPSECURE"] = new(2, 0),
         // input
@@ -106,6 +131,8 @@ public static class Effects
         ["SCRIBBLERPOLL"] = new(1, 1), ["SCRIBBLERWAIT"] = new(1, 1),
         ["SCRIBBLERSETINTERVAL"] = new(2, 1),
         ["SCRIBBLERSAVE"] = new(2, 1), ["SCRIBBLERPLACE"] = new(3, 1),
+        ["SCRIBBLERIMAGE"] = new(6, 1), ["SCRIBBLERINDEXED"] = new(7, 1),
+        ["SCRIBBLERCANVAS"] = new(2, 1),
         // sound
         ["SOUND"] = new(2, 0), ["NOTEON"] = new(2, 0), ["NOTEOFF"] = new(1, 0),
         ["SOUNDQUEUE"] = new(3, 0), ["SOUNDQUEUED"] = new(1, 1), ["SOUNDSTOP"] = new(1, 0),

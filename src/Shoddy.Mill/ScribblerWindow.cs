@@ -323,15 +323,38 @@ public sealed class ScribblerWindow
 
     /// <summary>Silk.NET's Key enum mapped onto Shoddy's own stable
     /// ScribblerKeys codes — the library enum never crosses the seam.
-    /// Anything unmapped reports 0.</summary>
-    static int MapKey(Key k)
+    /// Silk's Key is GLFW's, and GLFW chooses it from the scancode, so
+    /// each value is a physical key: the keypad reports the keypad
+    /// whatever NumLock says, and a UK board's #~ key arrives as
+    /// BackSlash and its \| key as World2. Anything unmapped reports 0.
+    /// Public so the test suite can pin the table.</summary>
+    public static int MapKey(Key k)
     {
         if (k >= Key.A && k <= Key.Z) return 'A' + (k - Key.A);
         if (k >= Key.Number0 && k <= Key.Number9) return '0' + (k - Key.Number0);
         if (k >= Key.F1 && k <= Key.F12) return ScribblerKeys.F1 + (k - Key.F1);
+        if (k >= Key.Keypad0 && k <= Key.Keypad9) return ScribblerKeys.Keypad0 + (k - Key.Keypad0);
         return k switch
         {
-            Key.Enter or Key.KeypadEnter => ScribblerKeys.Enter,
+            Key.Enter => ScribblerKeys.Enter,
+            Key.KeypadEnter => ScribblerKeys.KeypadEnter,
+            Key.KeypadDecimal => ScribblerKeys.KeypadDecimal,
+            Key.KeypadAdd => ScribblerKeys.KeypadAdd,
+            Key.KeypadSubtract => ScribblerKeys.KeypadSubtract,
+            Key.KeypadMultiply => ScribblerKeys.KeypadMultiply,
+            Key.KeypadDivide => ScribblerKeys.KeypadDivide,
+            Key.Apostrophe => ScribblerKeys.Apostrophe,
+            Key.Comma => ScribblerKeys.Comma,
+            Key.Minus => ScribblerKeys.Minus,
+            Key.Period => ScribblerKeys.Period,
+            Key.Slash => ScribblerKeys.Slash,
+            Key.Semicolon => ScribblerKeys.Semicolon,
+            Key.Equal => ScribblerKeys.Equal,
+            Key.LeftBracket => ScribblerKeys.LeftBracket,
+            Key.BackSlash => ScribblerKeys.Backslash,
+            Key.RightBracket => ScribblerKeys.RightBracket,
+            Key.GraveAccent => ScribblerKeys.Grave,
+            Key.World2 => ScribblerKeys.IsoBackslash,
             Key.Escape => ScribblerKeys.Escape,
             Key.Backspace => ScribblerKeys.Backspace,
             Key.Tab => ScribblerKeys.Tab,

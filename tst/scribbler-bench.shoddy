@@ -1,0 +1,149 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem scribbler-bench.shoddy - the timing program for the image words
+Rem
+Rem It prints how long the work takes on this machine. It asserts
+Rem nothing, and no build fails on a time: the figures bind the build
+Rem machine only, and they are copied by hand into the feature file.
+Rem
+Rem WHAT IT TIMES. Each line is the best of three runs after a short
+Rem warm-up, so the first compile of a Def is not in the figure:
+Rem
+Rem   * A 640 by 256 screen painted into a 640 by 512 scribbler pixel
+Rem     by pixel, each screen pixel at two window rows, with
+Rem     ScribblerPixel. That is 327,680 calls. It is the figure the
+Rem     image words are measured against: spike I0.1 of the image epic
+Rem     records it beside the 2 ms target of story I4. The image words
+Rem     were built for an emulated screen and are kept in the runtime.
+Rem   * The same 640 by 256 screen as an indexed image, drawn into the
+Rem     640 by 512 scribbler in one call of ScribblerIndexed through a
+Rem     sixteen-colour palette. That is the draw story I4 holds to under
+Rem     2 ms on the build machine; the C# test ImageDrawTests runs it
+Rem     once under a ceiling of 500 ms.
+Rem   * The cost of one builtin call: a million turns of a loop that
+Rem     calls Abs, less a million turns of the same loop without it.
+Rem
+Rem EACH LINE ALSO PRINTS A CHECK VALUE worked out by the loop. A later
+Rem run that prints a different check value is giving different answers,
+Rem and its time means nothing. The paint's check reads the pixel at
+Rem (i, 2 i + 1) for i from 0 to 255 and adds the three channels: red is
+Rem i Mod 256 and green is i, so the sum is 65,280. The draw's check
+Rem reads the same diagonal: the index there is (i + 1) Mod 16 and the
+Rem three channels of palette entry k add up to 255 + k, so the sum is
+Rem 67,200.
+Rem
+Rem Run: ./build.sh run --no-window tst/scribbler-bench.shoddy
+Rem (from the repo root). The scribbler opens hidden and is closed at
+Rem the end, so nothing shows and nothing lingers.
+Rem ==================================================================
+
+Let screenWidth = 640
+Let screenHeight = 256
+Let spinCalls = 1000000
+
+Rem The screen as bytes, byte n being n Mod 16, as an indexed image, and
+Rem the palette it is drawn through: entry k is Color(17 k, 255 - 17 k, k).
+Let screenBytes = BytesOf(Map(Range(1, screenWidth * screenHeight), Fn(n) => n Mod 16))
+Let screenImage = ImageOfBytes(screenBytes, screenWidth, screenHeight, "index")
+Let palette = Map(Range(0, 15), Fn(i) => Color(i * 17, 255 - i * 17, i))
+
+Rem ---- the loops -------------------------------------------------------
+
+Rem One screen pixel at (x, y), painted at window rows 2 y and 2 y + 1.
+Def PaintTwo(sc As Scribbler, x As Number, y As Number) As Scribbler
+    ScribblerPixel(ScribblerPixel(sc, x, 2 * y, x Mod 256, y, 0), x, 2 * y + 1, x Mod 256, y, 0)
+
+Rem Row y of the screen, from column x to the right edge.
+Def PaintRow(sc As Scribbler, x As Number, y As Number) As Scribbler
+    If x = screenWidth Then
+        sc
+    Else
+        PaintRow(PaintTwo(sc, x, y), x + 1, y)
+
+Rem The screen from row y to the bottom.
+Def PaintScreen(sc As Scribbler, y As Number) As Scribbler
+    If y = screenHeight Then
+        sc
+    Else
+        PaintScreen(PaintRow(sc, 0, y), y + 1)
+
+Rem The three channels of the pixel at (i, 2 i + 1), added up over the
+Rem diagonal.
+Def ChannelSum(sc As Scribbler, i As Number) As Number
+    Fold(ScribblerGetPixel(sc, i, 2 * i + 1), 0, +)
+
+Def Check(sc As Scribbler) As Number
+    Fold(Map(Range(0, 255), Fn(i) => ChannelSum(sc, i)), 0, +)
+
+Rem The empty loop, and the same loop with one builtin call in it.
+Def Spin(n As Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        Spin(n - 1, acc)
+
+Def SpinAbs(n As Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        SpinAbs(n - 1, Abs(acc))
+
+Rem ---- reporting -------------------------------------------------------
+
+Def Best(a As Number, b As Number, c As Number) As Number
+    Min(Min(a, b), c)
+
+Def Fixed2(x As Number) As String
+    Str(Round(x * 100) / 100)
+
+Def Report(what As String, ms As Number, calls As Number, check As Number)
+    Print("  " & what & ": " & Fixed2(ms) & " ms, " &
+          Fixed2(ms * 1000000 / calls) & " ns each, check " & Str(check))
+
+Def Main()
+    Print("scribbler-bench")
+    Let sc = ScribblerOpen(screenWidth, 2 * screenHeight)
+    Let warmPaint = PaintRow(PaintRow(sc, 0, 0), 0, 1)
+    Let warmSpin = Spin(20000, 1) + SpinAbs(20000, 1)
+    Let pixelCalls = 2 * screenWidth * screenHeight
+
+    Let p0 = Ticks()
+    Let painted1 = PaintScreen(sc, 0)
+    Let p1 = Ticks()
+    Let painted2 = PaintScreen(sc, 0)
+    Let p2 = Ticks()
+    Let painted3 = PaintScreen(sc, 0)
+    Let p3 = Ticks()
+    Report("640x256 painted at two rows each with ScribblerPixel", Best(p1 - p0, p2 - p1, p3 - p2), pixelCalls, Check(painted3))
+
+    Let warmDraw = ScribblerIndexed(sc, screenImage, 0, 0, screenWidth, 2 * screenHeight, palette)
+    Let d0 = Ticks()
+    Let drawn1 = ScribblerIndexed(sc, screenImage, 0, 0, screenWidth, 2 * screenHeight, palette)
+    Let d1 = Ticks()
+    Let drawn2 = ScribblerIndexed(sc, screenImage, 0, 0, screenWidth, 2 * screenHeight, palette)
+    Let d2 = Ticks()
+    Let drawn3 = ScribblerIndexed(sc, screenImage, 0, 0, screenWidth, 2 * screenHeight, palette)
+    Let d3 = Ticks()
+    Report("640x256 indexed image drawn at 640x512 with ScribblerIndexed", Best(d1 - d0, d2 - d1, d3 - d2), pixelCalls, Check(drawn3))
+
+    Let s0 = Ticks()
+    Let e1 = Spin(spinCalls, 1)
+    Let s1 = Ticks()
+    Let e2 = Spin(spinCalls, 1)
+    Let s2 = Ticks()
+    Let e3 = Spin(spinCalls, 1)
+    Let s3 = Ticks()
+    Let b1 = SpinAbs(spinCalls, 1)
+    Let s4 = Ticks()
+    Let b2 = SpinAbs(spinCalls, 1)
+    Let s5 = Ticks()
+    Let b3 = SpinAbs(spinCalls, 1)
+    Let s6 = Ticks()
+    Let bare = Best(s1 - s0, s2 - s1, s3 - s2)
+    Let withAbs = Best(s4 - s3, s5 - s4, s6 - s5)
+    Report("1,000,000 turns of an empty loop", bare, spinCalls, e3)
+    Report("1,000,000 turns with one Abs", withAbs, spinCalls, b3)
+    Report("one builtin call, by difference", withAbs - bare, spinCalls, b3 - e3)
+    Let closed = ScribblerClose(painted3)

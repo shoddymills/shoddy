@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A Value for Raw Bytes: machines/bytes.shoddy">
+<title>bytes: A Value for Raw Bytes | Shoddy Machines</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="../favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+</head>
+<body>
+<div class="topbar"><div class="inner">
+  <div class="row">
+    <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
+    <span class="spacer"></span>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+  </div>
+  <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
+</div></div>
+<div class="wrap">
+
+
+<header class="mast has-icon"><div><p class="eyebrow"><a href="index.html#data-storage">The Machines &middot; Data &amp; storage</a></p><h1>bytes</h1><p class="kicker">A Value for Raw Bytes: machines/bytes.shoddy</p></div><img class="micon" src="../media/icons/bytes.svg" alt="the bytes machine&#39;s icon"></header>
+<nav class="pagenav pagenav-top" aria-label="Machines, in catalog order"><a href="xml.html" class="prev"><span class="pnwrap"><span class="dir">&larr; Previous machine</span><span class="ttl">xml</span></span></a><a href="index.html" class="all">All machines</a><a class="next" href="dict.html"><span class="pnwrap"><span class="ttl">dict</span><span class="dir">Next machine &rarr;</span></span></a></nav>
+
+<h2 id="summary">Summary</h2>
+<p>A <strong>byte</strong> is a whole number from 0 to 255. Files, networks
+and devices all store and send their data as bytes. A <strong>Bytes
+value</strong> is a row of bytes held as one value, with words to make it,
+read it, change it, cut it, join it and file it. Other words change a
+whole value in one pass.</p>
+<p><strong>This machine declares no words of its own.</strong> A machine is
+a library file, and this one is documentation only. Every word on this page
+is a <strong>builtin</strong>: a word the runtime carries out itself. So you
+can call them from any program with no <code>Include</code>, and including
+this file gives you nothing you did not already have.</p>
+
+<h2 id="why">Why It's Useful</h2>
+<p>Before Bytes, a program carried bytes in a string, one character for each
+byte, or in an array of numbers. Both still work. Neither is a good home for
+a memory image, a file format or a network message.</p>
+<ul>
+<li><strong>A change is cheap.</strong> Nothing in Shoddy changes once it is
+made, so <code>SetNth</code> on an array copies the whole array.
+<code>BytesSet</code> copies about four thousand bytes, however long the
+value is, and shares the rest with the old value.</li>
+<li><strong>Every byte is exact.</strong> A byte of 0 or 255 is held as that
+number. A file written with <code>WriteBytes</code> holds exactly the bytes
+you gave it.</li>
+<li><strong>A value is packed.</strong> A Bytes value uses one byte of
+memory for each byte it holds. An array of numbers uses far more.</li>
+<li><strong>Nothing is cut to fit.</strong> A number that is not a byte, or
+a position outside the value, stops the program with a message. No word
+keeps part of a number and drops the rest.</li>
+</ul>
+
+<h2 id="guide">User's Guide</h2>
+<p>You need no <code>Include</code>. This program makes a small memory,
+changes one byte, builds a message from two parts and writes it to a
+file:</p>
+<pre id="bytes-example"><code>Def Main()
+    Let memory = BytesNew(16, 0)
+    Let poked = BytesSet(memory, 3, 255)
+    Print(poked)
+    Print(ByteAt(poked, 3))
+    Print(ByteAt(memory, 3))
+    Let header = BytesOf({ 137, 80, 78, 71 })
+    Let message = BytesJoin(header, BytesOfText("OK"))
+    Print(BytesArray(message))
+    Print(BytesText(BytesPart(message, 5, 2)))
+    WriteBytes("image.bin", message)
+    Print(ReadBytes("image.bin") = message)</code></pre>
+<p>You should see:</p>
+<pre id="bytes-example-out"><code>Bytes(16)
+255
+0
+Array(137, 80, 78, 71, 79, 75)
+OK
+True</code></pre>
+<p>Notice the third line. <code>BytesSet</code> gave a new value, and
+<code>memory</code> still holds 0 at position 3.</p>
+
+<h3>Positions count from 1</h3>
+<p>The first byte is at position 1, as the first item of every list, array
+and string in Shoddy is. A data sheet and a memory address count from 0
+instead. <strong>Add 1 to a memory address, or to an offset in a data
+sheet, to get the position.</strong> The byte at address 0 is
+<code>ByteAt(b, 1)</code>, and the byte at address 65535 is
+<code>ByteAt(b, 65536)</code>.</p>
+
+<h3>A range is a start and a length</h3>
+<p><code>BytesFill</code>, <code>BytesPut</code> and <code>BytesPart</code>
+work on a run of bytes. You give the position of the first byte and how
+many bytes there are. If the run goes past the end of the value, the
+program stops. A run of length 0 is allowed at any start from 1 to the
+length plus 1. It reads nothing and changes nothing.</p>
+
+<h3>Bytes and the strings that carry bytes</h3>
+<p><code>ReadFile</code> and the socket words give a string that carries one
+byte in each character. They still do, so programs written before Bytes keep
+working. <code>BytesOfText</code> turns that string into a Bytes value, and
+<code>BytesText</code> turns a Bytes value back into the string.</p>
+<p>Use a Bytes value when you read or change single bytes, or when a byte
+may be 0. Use the string when the bytes are text that you will print or
+search.</p>
+
+<h2 id="builtins">Builtins</h2>
+<p class="tag">The Bytes words the runtime dispatches</p>
+<p>None of these is a <code>Def</code>. The engine dispatches them, and a
+<code>Def</code> whose name is a builtin is refused. The same words are
+documented in <code>machines/bytes.shoddy</code>'s own header block. In the
+tables, <code>b</code> is a Bytes value and a position counts from 1.</p>
+
+<h3>Make and read</h3>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesNew(n, v)</td><td>A value of <code>n</code> bytes, each of them
+<code>v</code>. <code>BytesNew(0, 0)</code> is the empty value.</td></tr>
+<tr><td>BytesOf(xs)</td><td>The numbers of a list or an array, as bytes, in
+order. Each must be a whole number from 0 to 255.</td></tr>
+<tr><td>BytesArray(b)</td><td>The bytes as an array of numbers. Use it to
+hand the bytes to <code>Map</code>, <code>Fold</code> and the other sequence
+words.</td></tr>
+<tr><td>BytesLen(b)</td><td>How many bytes the value holds.</td></tr>
+<tr><td>ByteAt(b, k)</td><td>The byte at position <code>k</code>. A position
+outside the value stops the program, and the message gives the
+length.</td></tr>
+</table>
+
+<h3>Change</h3>
+<p>Each of these gives a new value and leaves <code>b</code> as it was.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesSet(b, k, v)</td><td>A value like <code>b</code> with
+<code>v</code> at position <code>k</code>.</td></tr>
+<tr><td>BytesFill(b, start, len, v)</td><td>A value like <code>b</code> with
+<code>v</code> in each of the <code>len</code> bytes from
+<code>start</code>.</td></tr>
+<tr><td>BytesPut(b, start, src)</td><td>A value like <code>b</code> with the
+bytes of <code>src</code> laid over it from <code>start</code>. The length
+does not change, so <code>src</code> must fit before the end.</td></tr>
+</table>
+
+<h3>Cut and join</h3>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesPart(b, start, len)</td><td>The <code>len</code> bytes of
+<code>b</code> from <code>start</code>, as a value of their own.</td></tr>
+<tr><td>BytesJoin(a, b)</td><td>The bytes of <code>a</code> and then the
+bytes of <code>b</code>. Either may be empty. To build a value from many
+pieces, join them one at a time.</td></tr>
+</table>
+
+<h3>Text, one character for each byte</h3>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesOfText(s)</td><td>Each character of <code>s</code> as the byte
+of its code. A character whose code is above 255 stops the
+program.</td></tr>
+<tr><td>BytesText(b)</td><td>Each byte as the character of that code. A
+byte of 0 becomes a real character of code 0.</td></tr>
+</table>
+
+<h3>A Number as eight bytes</h3>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesOfNum(x)</td><td>The 8 bytes of a Number: its IEEE double,
+lowest byte first. They are the bytes a Number field holds in a record
+file, so <code>BWrite(h, BytesOfNum(x))</code> writes one and
+<code>NumOfBytes(BRead(h, 8))</code> reads it back; <a href="recio.html">recio</a>
+documents the two handle words.</td></tr>
+<tr><td>NumOfBytes(b)</td><td>The Number those 8 bytes hold. A value of any
+other length stops the program.</td></tr>
+</table>
+
+<h3>Change the whole value</h3>
+<p>Each of these reads every byte once and gives a new value. An emulator
+uses them to turn a block of memory into another layout, such as the bytes
+of a screen into its pixels, with no loop of its own. A <strong>table</strong>
+here is a Bytes value that holds one answer for each of the 256 byte
+values. A machine can hold a table as a constant made with
+<code>BytesOf</code>.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesLookup(b, table)</td><td>Each byte <code>v</code> of
+<code>b</code> replaced by the byte of the table at position
+<code>v + 1</code>. The table must be exactly 256 bytes long.</td></tr>
+<tr><td>BytesSpread(b, table, n)</td><td>Each byte <code>v</code> replaced by
+the <code>n</code> bytes of the table that start at position
+<code>v * n + 1</code>. <code>n</code> is a whole number from 1 to 256, and
+the table must be exactly <code>256 * n</code> bytes long. The result is
+<code>n</code> times as long as <code>b</code>.</td></tr>
+<tr><td>BytesPick(b, order)</td><td>A value as long as <code>order</code>.
+Its byte <code>i</code> is the byte of <code>b</code> at position
+<code>order(i)</code>. <code>order</code> is an array or a list of
+positions. A position may come twice, or not at all.</td></tr>
+<tr><td>BytesTurn(b, k)</td><td><code>b</code> turned round. The result
+starts at byte <code>k + 1</code> and wraps round to end with the first
+<code>k</code> bytes. <code>k</code> may be any whole number, and it is
+taken modulo the length as <code>Wrap</code> takes it, so a <code>k</code>
+of -1 moves the last byte to the front.</td></tr>
+</table>
+
+<h3>AND, OR and XOR across two values</h3>
+<p>These do the bit builtins <code>BitAnd</code>, <code>BitOr</code> and
+<code>BitXor</code> to each pair of bytes at once. The two values must be
+the same length. The <a href="bool.html">bool page</a> documents the bit
+builtins on numbers.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BytesAnd(a, b)</td><td>Byte <code>i</code> is
+<code>BitAnd</code> of byte <code>i</code> of <code>a</code> and byte
+<code>i</code> of <code>b</code>. Masking a block of memory is one
+call.</td></tr>
+<tr><td>BytesOr(a, b)</td><td>Byte <code>i</code> is <code>BitOr</code> of
+the two bytes.</td></tr>
+<tr><td>BytesXor(a, b)</td><td>Byte <code>i</code> is <code>BitXor</code> of
+the two bytes. XOR with the same value twice gives the first value
+back.</td></tr>
+</table>
+<p>This program spreads two bytes of a screen into sixteen pixels, one byte
+of 0 or 1 for each bit. The table holds the eight bits of each byte value,
+the high bit first. It also turns the two bytes round and masks them:</p>
+<pre id="bytes-whole-example"><code>Def Bit(i As Number) As Number
+    Floor(Floor(i / 8) / 2 ^ (7 - (i Mod 8))) Mod 2
+
+Def Main()
+    Let screen = BytesOf({ 129, 60 })
+    Let bits = BytesOf(Map(Range(0, 2047), Bit))
+    Print(BytesArray(BytesSpread(screen, bits, 8)))
+    Print(BytesArray(BytesTurn(screen, 1)))
+    Print(BytesArray(BytesAnd(screen, BytesOf({ 15, 15 }))))</code></pre>
+<p>You should see:</p>
+<pre id="bytes-whole-example-out"><code>Array(1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0)
+Array(60, 129)
+Array(1, 12)</code></pre>
+
+<h3>Files</h3>
+<p>A mill is a complete Shoddy program, and its manifest lists the
+capabilities it needs. These five words need the <code>file</code>
+capability. If a host program gave the mill a file root, a path outside
+that folder is refused.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>ReadBytes(path)</td><td>The whole file as bytes. A file that cannot
+be opened stops the program.</td></tr>
+<tr><td>TryReadBytes(path)</td><td><code>ReadBytes</code> that reports a
+failure in place of stopping. It gives a <code>Result</code>:
+<code>Ok(bytes)</code>, or <code>Err(why, 0)</code> where <code>why</code>
+is <code>CANNOT READ 'path' (&hellip;)</code> ending NO SUCH FILE,
+IS A DIRECTORY, ACCESS DENIED, UNREADABLE, TOO LONG or OUTSIDE THE FILE
+ROOT.</td></tr>
+<tr><td>WriteBytes(path, b)</td><td>Write the bytes as the whole file,
+replacing what was there. An empty value writes a file of no
+bytes.</td></tr>
+<tr><td>TryWriteBytes(path, b)</td><td><code>WriteBytes</code> that reports
+a failure in place of stopping. It answers True when the file is written
+and False when it cannot be.</td></tr>
+<tr><td>AppendBytes(path, b)</td><td>Add the bytes to the end of the file.
+A missing file is made.</td></tr>
+</table>
+
+<h2 id="others">What Other Words Do With a Bytes Value</h2>
+<p>Three words know the kind. <code>=</code> and <code>&lt;&gt;</code>
+compare two Bytes values byte by byte, however each was made. A Bytes value
+never equals a string, an array or a list, even one that holds the same
+numbers. <code>Print</code> shows the length and no content:
+<code>Bytes(4)</code> for a value of four bytes. The debugger shows the same
+text, with the kind <code>BYTES</code>.</p>
+<p>Every other word stops the program, as it does for any kind it does not
+expect. The table says what to use.</p>
+<table>
+<tr><th>Words</th><th>What happens</th><th>Use this</th></tr>
+<tr><td><code>Len</code>, <code>Left</code>, <code>Right</code>,
+<code>Mid</code>, <code>Codes</code>, <code>&amp;</code> and the other
+string words</td><td>Stop: <code>LEN expects a STRING, got
+BYTES</code>.</td><td><code>BytesText</code> first.</td></tr>
+<tr><td><code>Length</code>, <code>Nth</code>, <code>SetNth</code>,
+<code>Map</code>, <code>Filter</code>, <code>Fold</code> and the other list
+and array words</td><td>Stop: <code>NTH expects a LIST or ARRAY, got
+BYTES</code>.</td><td><code>BytesArray</code> first, or the Bytes word:
+<code>BytesLen</code>, <code>ByteAt</code>, <code>BytesSet</code>,
+<code>BytesJoin</code>.</td></tr>
+<tr><td><code>WriteFile</code>, <code>AppendFile</code>,
+<code>TcpSend</code></td><td>Stop: <code>WRITEFILE expects a STRING, got
+BYTES</code>.</td><td><code>WriteBytes</code>, <code>AppendBytes</code> or
+<code>TcpSendBytes</code>, the Bytes twins; or <code>BytesText</code>
+first.</td></tr>
+<tr><td><code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>,
+<code>&gt;=</code></td><td>Stop: they compare two numbers or two
+strings.</td><td>Compare lengths or single bytes.</td></tr>
+<tr><td>A list in braces, <code>Dim</code>, a record field,
+<code>Let</code></td><td>Hold a Bytes value as they hold any
+value.</td><td></td></tr>
+</table>
+
+<h2 id="limits">Limits and Constants</h2>
+<p><strong>The limit.</strong> No word makes a Bytes value longer than
+268,435,456 bytes. A word that would stops the program before it asks for
+the memory. <code>TryReadBytes</code> gives an <code>Err</code> that says
+TOO LONG.</p>
+<p><strong>A constant in a machine.</strong> A top-level <code>Let</code> in
+a machine may make a Bytes value with <code>BytesOf</code> or
+<code>BytesNew</code>. The value is then built once, and not again on every
+call, which suits a lookup table. No other Bytes word may be used
+there.</p>
+<p><strong>How the bytes are held.</strong> You can skip this paragraph and
+still use every word. The runtime keeps a value in blocks of 4,096 bytes. A
+change copies the one block it touches and shares the others. That is why
+<code>BytesSet</code> costs the same on a short value and a long one.</p>
+<p>Every message these words can stop with is on the
+<a href="../errors.html#rt-bytes">errors page</a>.</p>
+
+<h2 id="usedby">Who Uses It</h2>
+<p>Nothing includes it, and nothing needs to. This machine declares no
+words, so there is nothing to import. The builtins it documents are in scope
+in every program already.</p>
+
+<h2 id="uses">The Machines It Uses</h2>
+<p>None. A file that declares nothing has nothing to build. It includes no
+machine and no machine includes it.</p>
+
+<nav class="pagenav pagenav-bottom" aria-label="Machines, in catalog order">
+  <a href="xml.html" class="prev"><span class="pnwrap"><span class="dir">&larr; Previous machine</span><span class="ttl">xml</span></span></a>
+  <a href="index.html" class="all">All machines</a>
+  <a class="next" href="dict.html"><span class="pnwrap"><span class="ttl">dict</span><span class="dir">Next machine &rarr;</span></span></a>
+</nav>
+<footer>Named for the shoddy mills of the West Riding: <a href="../heritage.html">Useless Things Made
+Useful Through Skill</a>.<br>
+&copy; 2026 Stephen Vincent Foster &middot; <a href="https://github.com/shoddymills/shoddy/blob/main/LICENSE">MIT License</a> &middot; <a href="https://github.com/shoddymills/shoddy">Source on GitHub</a></footer>
+</div>
+</body>
+</html>

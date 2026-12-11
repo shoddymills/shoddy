@@ -1,0 +1,286 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-stories.shoddy - the checks for S1.3 and S1.8 to S1.15, one
+Rem check for each criterion, included by test.shoddy after its harness.
+Rem ==================================================================
+
+Rem ---- S1.3 editing commands -------------------------------------------
+
+Def TestS1_3() As Number
+    Let st = Program({ "10 PRINT 1", "20 PRINT 2", "30 PRINT 3" })
+    Let loops = Program({ "10 FOR I=1 TO 2", "20 PRINT I", "30 NEXT", "40 REPEAT", "50 X=1", "60 UNTIL 1" })
+    Let five = Program({ "10 PRINT 1", "20 PRINT 2", "30 PRINT 3", "40 PRINT 4", "50 PRINT 5" })
+    Let three = Program({ "1 GOTO 3", "2 PRINT 2", "3 PRINT 3" })
+    Let autoed = Typed(BootSophie(), "AUTO 100,5")
+    Let autoSecond = Typed(DSt(autoed), "PRINT 1")
+    Let autoEsc = Drive(DSt(autoSecond), { 27 }, 0)
+    Rem The space after each number is the typed one, stored in the line;
+    Rem LISTO 7 adds one more and indents the NEXT and UNTIL lines with
+    Rem the body, as the capture of 1 December 2026 shows.
+    (Check("S1.3 LIST 20", SaidAll(st, "LIST 20"), "   20 PRINT 2") +
+    Check("S1.3 LIST 10,20", SaidAll(st, "LIST 10,20"), "   10 PRINT 1/   20 PRINT 2") +
+    Check("S1.3 LIST ,20", SaidAll(st, "LIST ,20"), "   10 PRINT 1/   20 PRINT 2") +
+    Check("S1.3 LIST 20,", SaidAll(st, "LIST 20,"), "   20 PRINT 2/   30 PRINT 3") +
+    Check("S1.3 LISTO 7", SaidAll(DSt(Typed(loops, "LISTO 7")), "LIST"), "   10  FOR I=1 TO 2/   20    PRINT I/   30    NEXT/   40  REPEAT/   50    X=1/   60    UNTIL 1") +
+    Check("S1.3 DELETE 20,40", SaidAll(DSt(Typed(five, "DELETE 20,40")), "LIST"), "   10 PRINT 1/   50 PRINT 5") +
+    Check("S1.3 RENUMBER", SaidAll(DSt(Typed(three, "RENUMBER")), "LIST"), "   10 GOTO 30/   20 PRINT 2/   30 PRINT 3") +
+    Check("S1.3 RENUMBER Failed at", Said(Program({ "1 GOTO 9" }), "RENUMBER"), "Failed at 10") +
+    Check("S1.3 AUTO prompts 100", Last(LinesOf(DOut(autoed))), "  100 ") +
+    Check("S1.3 AUTO prompts 105", Last(LinesOf(DOut(autoSecond))), "  105 ") +
+    Check("S1.3 Escape ends AUTO", Last(LinesOf(DOut(autoEsc))), ">") +
+    Check("S1.3 AUTO stored the line", SaidAll(DSt(autoEsc), "LIST"), "  100PRINT 1") +
+    Check("S1.3 NEW then OLD", SaidAll(Entered(st, { "NEW", "OLD" }), "LIST"), "   10 PRINT 1/   20 PRINT 2/   30 PRINT 3") +
+    Check("S1.3 NEW empties the listing", SaidAll(DSt(Typed(st, "NEW")), "LIST"), ""))
+
+Rem The sixteen functions of S1.4, each at a known value to eight significant
+Rem figures: @% asks for eight digits and the leading ; drops the field.
+Def FunctionCases() As List Of String
+    { "ABS(-3.5)|3.5", "ACS(0.5)|1.0471976", "ASN(0.5)|0.52359878", "ATN(1)|0.78539816", "COS(1)|0.54030231", "DEG(1)|57.29578",
+      "EXP(1)|2.7182818", "INT(2.7)|2", "LN(10)|2.3025851", "LOG(100)|2", "PI|3.1415927", "RAD(90)|1.5707963", "SGN(-5)|-1",
+      "SIN(1)|0.84147098", "SQR(2)|1.4142136", "TAN(1)|1.5574077" }
+
+Def FunctionCase(st As Sophie, row As String) As Number
+    Let parts = Split(row, "|")
+    Check("S1.4 " & Nth(parts, 1) & " to eight figures", Said(st, "@%=&80A:PRINT ;" & Nth(parts, 1)), Nth(parts, 2))
+
+Def TestS1_4b() As Number
+    Let st = BootSophie()
+    Fold(FunctionCases(), 0, Fn(acc, row) => acc + FunctionCase(st, row))
+
+Rem ---- S1.8 control flow -----------------------------------------------
+
+Def TestS1_8() As Number
+    Let st = BootSophie()
+    Let elevenFors = "FOR A=1 TO 1:FOR B=1 TO 1:FOR C=1 TO 1:FOR D=1 TO 1:FOR E=1 TO 1:FOR F=1 TO 1:FOR G=1 TO 1:FOR H=1 TO 1:FOR I=1 TO 1:FOR J=1 TO 1:FOR K=1 TO 1"
+    Let manyRepeats = "REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT:REPEAT"
+    (Check("S1.8 IF ELSE", Said(st, "IF 1 PRINT \"A\" ELSE PRINT \"B\""), "A") +
+    Check("S1.8 IF THEN ELSE", Said(st, "IF 0 THEN PRINT \"A\" ELSE PRINT \"B\""), "B") +
+    Check("S1.8 a false IF skips to the first ELSE", Said(st, "IF 0 THEN IF 1 PRINT \"A\" ELSE PRINT \"B\""), "B") +
+    Check("S1.8 THEN line number", RanAll({ "10 IF 1 THEN 30", "20 PRINT \"X\"", "30 PRINT \"Y\"" }), "Y") +
+    Check("S1.8 FOR runs once", Said(st, "FOR I=1 TO 0:PRINT I:NEXT"), "         1") +
+    Check("S1.8 FOR ends at 4", Said(st, "FOR I=1 TO 3:NEXT:PRINT I"), "         4") +
+    Check("S1.8 STEP -3", Said(st, "FOR I=10 TO 1 STEP -3:PRINT ;I;\" \";:NEXT:PRINT"), "10 7 4 1 ") +
+    Check("S1.8 NEXT J,I", Said(st, "FOR I=1 TO 2:FOR J=1 TO 2:NEXT J,I:PRINT ;I;J"), "33") +
+    Check("S1.8 No FOR", Said(st, "NEXT"), "No FOR") +
+    Check("S1.8 NEXT I drops the J loop", Said(st, "FOR I=1 TO 2:FOR J=1 TO 2:NEXT I:PRINT ;I;\" \";J"), "3 1") +
+    Check("S1.8 Can't Match FOR", Said(st, "K=0:FOR I=1 TO 2:NEXT K"), "Can't Match FOR") +
+    Check("S1.8 NEXT of a variable that is not there", Said(st, "FOR I=1 TO 2:NEXT K"), "Syntax error") +
+    Check("S1.8 Too many FORs", Said(st, elevenFors), "Too many FORs") +
+    Check("S1.8 No TO", Said(st, "FOR I=1:NEXT"), "No TO") +
+    Check("S1.8 FOR variable", Said(st, "FOR A$=1 TO 2"), "FOR variable") +
+    Check("S1.8 REPEAT UNTIL", Said(st, "I=0:REPEAT:I=I+1:UNTIL I=3:PRINT I"), "         3") +
+    Check("S1.8 No REPEAT", Said(st, "UNTIL 1"), "No REPEAT") +
+    Check("S1.8 Too many REPEATs", Said(st, manyRepeats), "Too many REPEATs") +
+    Check("S1.8 GOSUB RETURN", RanAll({ "10 GOSUB 100", "20 PRINT \"B\"", "30 END", "100 PRINT \"A\"", "110 RETURN" }), "A/B") +
+    Check("S1.8 No GOSUB", Said(st, "RETURN"), "No GOSUB") +
+    Check("S1.8 Too many GOSUBs", Said(Program({ "10 GOSUB 10" }), "RUN"), "Too many GOSUBs at line 10") +
+    Check("S1.8 No such line", Said(st, "GOTO 999"), "No such line") +
+    Check("S1.8 ON GOTO", RanAll({ "10 ON 2 GOTO 100,200,300", "100 PRINT 1:END", "200 PRINT 2:END", "300 PRINT 3:END" }), "         2") +
+    Check("S1.8 ON range", Said(st, "ON 5 GOTO 100,200"), "ON range") +
+    Check("S1.8 ON ELSE", Said(st, "ON 5 GOTO 100 ELSE PRINT \"X\""), "X") +
+    Check("S1.8 ON ELSE inside a PROC", RanAll({ "10 PROCa:PRINT \"done\"", "20 END", "30 DEF PROCa", "40 ON 5 GOTO 100 ELSE PRINT \"X\"", "50 ENDPROC" }), "X/done") +
+    Check("S1.8 END is silent", RanAll({ "10 PRINT \"A\"", "20 END", "30 PRINT \"B\"" }), "A") +
+    Check("S1.8 STOP", RanAll({ "10 ON ERROR PRINT \"H\":END", "20 PRINT \"A\"", "40 STOP", "50 PRINT \"B\"" }), "A//STOP at line 40"))
+
+Rem ---- S1.9 PROC and FN ------------------------------------------------
+
+Def TestS1_9() As Number
+    Let st = BootSophie()
+    Let deep = Program({ "10 PROCd(100):PRINT \"back\"", "20 END", "30 DEF PROCd(N)", "40 IF N>0 THEN PROCd(N-1)", "50 ENDPROC" })
+    (Check("S1.9 parameters and their outer values", RanAll({ "10 A=9:B$=\"Z\":PROCp(1,\"X\"):PRINT ;A;B$", "20 END", "30 DEF PROCp(A,B$):PRINT ;A;B$:ENDPROC" }), "1X/9Z") +
+    Check("S1.9 LOCAL", RanAll({ "10 X=5:PROCl:PRINT X", "20 END", "30 DEF PROCl:LOCAL X:PRINT X:X=7:ENDPROC" }), "         0/         5") +
+    Check("S1.9 a recursive FN", RanAll({ "10 PRINT FNf(10)", "20 END", "30 DEF FNf(N) IF N<2 THEN =1 ELSE =N*FNf(N-1)" }), "   3628800") +
+    Check("S1.9 a one-line FN", RanAll({ "10 PRINT FNd(4)", "20 END", "30 DEF FNd(X)=X*2" }), "         8") +
+    Check("S1.9 Arguments", RanAll({ "10 PROCp(1)", "20 END", "30 DEF PROCp(A,B):ENDPROC" }), "/Arguments at line 10") +
+    Check("S1.9 No such FN/PROC", Said(st, "PROCnone"), "No such FN/PROC") +
+    Check("S1.9 No PROC", Said(st, "ENDPROC"), "No PROC") +
+    Check("S1.9 No FN", Said(st, "=1"), "No FN") +
+    Check("S1.9 Not LOCAL", Said(st, "LOCAL X"), "Not LOCAL") +
+    Check("S1.9 100 deep returns", Said(deep, "RUN"), "back") +
+    Check("S1.9 No room", Said(Program({ "10 ON ERROR PRINT \"trapped\":END", "20 PROCr", "30 DEF PROCr:PROCr" }), "RUN"), "No room at line 30") +
+    Check("S1.9 Bad MODE inside a PROC", RanAll({ "10 PROCm", "20 END", "30 DEF PROCm:MODE 4:ENDPROC" }), "/Bad MODE at line 30"))
+
+Rem ---- S1.10 errors ----------------------------------------------------
+
+Rem Each numbered error, raised once at the prompt.
+Def ErrorCases() As List Of String
+    { "4|FROG|Mistake", "5|PRINT INSTR(\"A\")|Missing ,", "6|A%=\"X\"|Type mismatch", "7|=1|No FN", "8|PRINT $70000|$ range",
+      "9|PRINT \"AB|Missing " & Chr(34), "10|DIM A(2):DIM A(2)|Bad DIM", "11|DIM Z(10000)|DIM space", "12|LOCAL X|Not LOCAL", "13|ENDPROC|No PROC",
+      "14|PRINT B(1)|Array", "15|DIM C(2):C(3)=1|Subscript", "16|END 1|Syntax error", "18|PRINT 1/0|Division by zero", "19|A$=STRING$(255,\"A\")+\"A\"|String too long",
+      "20|PRINT 1E10 AND 1|Too big", "21|PRINT SQR(-1)|-ve root", "22|PRINT LN(0)|Log range", "23|PRINT SIN(1E10)|Accuracy lost", "24|PRINT EXP(100)|Exp range",
+      "25|MODE 8|Bad MODE", "26|PRINT ZZ|No such variable", "27|PRINT (1|Missing )", "28|PRINT &|Bad HEX", "29|PROCnone|No such FN/PROC",
+      "32|NEXT|No FOR", "33|K=0:FOR I=1 TO 2:NEXT K|Can't Match FOR", "34|FOR A$=1 TO 2|FOR variable", "36|FOR I=1:NEXT|No TO",
+      "38|RETURN|No GOSUB", "39|ON 1 PRINT|ON syntax", "40|ON 5 GOTO 100,200|ON range", "41|GOTO 9999|No such line", "42|READ X|Out of DATA",
+      "43|UNTIL 1|No REPEAT", "45|BPUT 1,2|Missing #" }
+
+Def ErrorCase(st As Sophie, row As String) As Number
+    Let parts = Split(row, "|")
+    Let code = Nth(parts, 1)
+    Let text = Nth(parts, 2)
+    Let message = Nth(parts, 3)
+    Let after = DSt(Typed(st, text))
+    (Check("S1.10 error " & code & " message", Said(st, text), message) +
+    Check("S1.10 error " & code & " ERR", Said(after, "PRINT ERR"), PadLeft10(code)))
+
+Def PadLeft10(s As String) As String
+    Spaces(10 - Len(s)) & s
+
+Def TestS1_10() As Number
+    Let st = BootSophie()
+    Let errors = Fold(ErrorCases(), 0, Fn(acc, row) => acc + ErrorCase(st, row))
+    (errors +
+    Check("S1.10 Division by zero typed", SaidAll(st, "PRINT 1/0"), "/Division by zero") +
+    Check("S1.10 at line 20", RanAll({ "10 PRINT \"A\"", "20 PRINT 1/0" }), "A//Division by zero at line 20") +
+    Check("S1.10 ON ERROR ERR ERL", RanAll({ "10 ON ERROR PRINT ;ERR;\" \";ERL:END", "20 PRINT \"A\"", "30 PRINT 1/0" }), "A/18 30") +
+    Check("S1.10 the handler finds nothing open", RanAll({ "10 ON ERROR GOTO 100", "20 PROCa", "30 END", "40 DEF PROCa:FOR I=1 TO 3:X=1/0:NEXT:ENDPROC", "100 PRINT ;ERR;\" \";ERL:ON ERROR OFF:NEXT" }), "18 40//No FOR at line 100") +
+    Check("S1.10 ON ERROR OFF", RanAll({ "10 ON ERROR PRINT \"H\":END", "20 ON ERROR OFF", "30 PRINT 1/0" }), "/Division by zero at line 30") +
+    Rem REPORT ends without a newline, so the prompt follows the text, as
+    Rem the probe of 1 December 2026 showed.
+    Check("S1.10 REPORT", Last(LinesOf(DOut(Typed(DSt(Typed(st, "PRINT 1/0")), "REPORT")))), "Division by zero>") +
+    Check("S1.10 TRACE goes off after an error", RanAll({ "10 TRACE ON", "20 ON ERROR GOTO 50", "30 PRINT 1/0", "40 END", "50 PRINT \"H\"", "60 PRINT \"I\"" }), "[20] [30] H/I") +
+    Check("S1.10 an error 0 turns ON ERROR off", RanAll({ "10 ON ERROR PRINT \"trapped\":END", "20 PROCr", "30 DEF PROCr:PROCr" }), "/No room at line 30") +
+    Check("S1.10 Mistake", Said(st, "FROG"), "Mistake") +
+    Check("S1.10 PRINT INT with nothing after it", Said(st, "PRINT INT"), "No such variable") +
+    Check("S1.10 Missing #", Said(st, "BPUT 1,2"), "Missing #"))
+
+Rem ---- S1.11 input and the keyboard ------------------------------------
+
+Rem A program run and then answered: the lines shown after the answer.
+Def Answered(lines As List Of String, answer As String) As String
+    Let started = Typed(Program(lines), "RUN")
+    Let replied = Typed(DSt(started), answer)
+    Join(LinesOf(DOut(replied)), "/")
+
+Rem The last line a run left on, where INPUT waits for its answer.
+Def PromptOf(lines As List Of String) As String
+    Last(LinesOf(DOut(Typed(Program(lines), "RUN"))))
+
+Def TestS1_11() As Number
+    Let st = BootSophie()
+    Let twoAnswers = Typed(DSt(Typed(Program({ "10 INPUT A,B", "20 PRINT ;A;\" \";B" }), "RUN")), "1")
+    Let busy = Program({ "10 GOTO 10" })
+    Let running = SophieStep(busy, StepKeys(KeysOf("RUN"), 0))
+    Let escaped = Drive(OutSt(running), { 27 }, 0)
+    Let edited = Drive(st, Concat(ToList(Codes("PRINT 12")), { 127, 51, 13 }), 0)
+    Let inkeyWait = Typed(st, "PRINT INKEY(100)")
+    Let inkeyTimed = Drive(DSt(inkeyWait), { }, 100)
+    Let inkeyStrWait = Typed(st, "PRINT \"[\";INKEY$(100);\"]\"")
+    Let inkeyStrTimed = Drive(DSt(inkeyStrWait), { }, 100)
+    (Check("S1.11 INPUT A prompts ?", PromptOf({ "10 INPUT A" }), "?") +
+    Check("S1.11 INPUT with a comma", PromptOf({ "10 INPUT \"N\",A" }), "N?") +
+    Check("S1.11 INPUT with a space", PromptOf({ "10 INPUT \"N\" A" }), "N") +
+    Check("S1.11 INPUT with a semicolon", PromptOf({ "10 INPUT \"N\";A" }), "N?") +
+    Check("S1.11 INPUT A,B from one reply", Answered({ "10 INPUT A,B", "20 PRINT ;A;\" \";B" }, "1,2"), "1,2/1 2/>") +
+    Check("S1.11 a second ? asks for B", Last(LinesOf(DOut(twoAnswers))), "?") +
+    Check("S1.11 INPUT A with X is 0", Answered({ "10 INPUT A", "20 PRINT A" }, "X"), "X/         0/>") +
+    Check("S1.11 INPUT A$ stops at the comma", Answered({ "10 INPUT A$", "20 PRINT A$" }, "  hi, there"), "  hi, there/hi/>") +
+    Check("S1.11 INPUT LINE takes it all", Answered({ "10 INPUT LINE A$", "20 PRINT A$" }, "  hi, there"), "  hi, there/  hi, there/>") +
+    Check("S1.11 GET from the buffer", Join(LinesOf(DOut(Drive(st, Concat(KeysOf("PRINT GET"), { 65 }), 0))), "/"), "PRINT GET/        65/>") +
+    Check("S1.11 GET$ from the buffer", Join(LinesOf(DOut(Drive(st, Concat(KeysOf("PRINT GET$"), { 66 }), 0))), "/"), "PRINT GET$/B/>") +
+    Check("S1.11 GET waits for a key", Ifte(OutNeed(SophieStep(st, StepKeys(KeysOf("PRINT GET"), 0))) = NeedKey(), "waits", "no"), "waits") +
+    Check("S1.11 INKEY(100) gives -1 after 100 centiseconds", Join(LinesOf(DOut(inkeyTimed)), "/"), "        -1/>") +
+    Check("S1.11 INKEY$(100) gives the empty string", Join(LinesOf(DOut(inkeyStrTimed)), "/"), "[]/>") +
+    Check("S1.11 INKEY(-87) is 0", Said(st, "PRINT INKEY(-87)"), "         0") +
+    Check("S1.11 INKEY$(-87) is empty", Said(st, "PRINT \"[\";INKEY$(-87);\"]\""), "[]") +
+    Check("S1.11 INKEY(-1) is 0", Said(st, "PRINT INKEY(-1)"), "         0") +
+    Check("S1.11 Escape stops a running program", Join(LinesOf(DOut(escaped)), "/"), "/Escape at line 10/>") +
+    Check("S1.11 Escape while INPUT waits", Join(LinesOf(DOut(Drive(DSt(Typed(Program({ "10 INPUT A" }), "RUN")), { 27 }, 0))), "/"), "/Escape at line 10/>") +
+    Check("S1.11 Delete takes the last character back", Join(LinesOf(DOut(edited)), "/"), "PRINT 123/        13/>"))
+
+Rem ---- S1.12 RND, TIME, DATA, TRACE ------------------------------------
+
+Def TestS1_12() As Number
+    Let st = BootSophie()
+    Let seeded = DSt(Typed(st, "X=RND(-1)"))
+    Let timed = TypedAt(DSt(TypedAt(st, "TIME=0", 1000)), "PRINT TIME", 1250)
+    (Check("S1.12 RND(-1) is -1", Said(st, "X=RND(-1):PRINT X"), "        -1") +
+    Check("S1.12 the seed bytes", HexRow(Mem(seeded), zpSeed, 5), "FF FF FF FF 40") +
+    Check("S1.12 RND(0) repeats RND(1)", Said(st, "A=RND(1):PRINT RND(0)=A"), "        -1") +
+    Check("S1.12 RND(6) is whole and in range", Said(st, "X=RND(-1):F=0:FOR I=1 TO 1000:R=RND(6):IF R<1 OR R>6 OR R<>INT(R) THEN F=F+1") , "") +
+    Check("S1.12 RND(6) a thousand times", RanAll({ "10 X=RND(-1):F=0", "20 FOR I=1 TO 1000:R=RND(6):IF R<1 OR R>6 OR R<>INT(R) THEN F=F+1", "30 NEXT:PRINT F" }), "         0") +
+    Check("S1.12 TIME", Join(LinesOf(DOut(timed)), "/"), "PRINT TIME/       250/>") +
+    Check("S1.12 DATA READ", RanAll({ "10 DATA 1,\"A,B\",C", "20 READ X,Y$,Z$:PRINT ;X;\" \";Y$;\" \";Z$" }), "1 A,B C") +
+    Check("S1.12 Out of DATA and RESTORE", RanAll({ "10 READ X:PRINT X", "20 RESTORE 100:READ Y:PRINT Y", "30 READ Z", "100 DATA 7" }), "         7/         7//Out of DATA at line 30") +
+    Check("S1.12 TRACE ON", RanAll({ "5 TRACE ON", "10 PRINT \"A\"", "20 PRINT \"B\"" }), "[10] A/[20] B") +
+    Check("S1.12 TRACE 15", RanAll({ "5 TRACE 15", "10 PRINT \"A\"", "20 PRINT \"B\"" }), "[10] A/B") +
+    Check("S1.12 TRACE OFF", RanAll({ "5 TRACE ON:TRACE OFF", "10 PRINT \"A\"" }), "A"))
+
+Rem ---- S1.13 indirection and the memory image --------------------------
+
+Def TestS1_13() As Number
+    Let st = BootSophie()
+    Let firstVar = DSt(Typed(st, "XX%=5"))
+    Let real = DSt(Typed(st, "X=1"))
+    Let lomem = Mem16(Mem(firstVar), zpLomem)
+    Let himems = Join(Map(Range(0, 7), Fn(n) => Said(st, "MODE " & Str(n) & ":PRINT ~HIMEM")), "/")
+    Let pokes = Typed(st, "FOR I%=1 TO 10000:?&2000=I%:NEXT:PRINT \"ok\"")
+    (Check("S1.13 DIM M% 3 reserves four bytes", Said(st, "DIM M% 3:DIM N% 0:PRINT N%-M%"), "         4") +
+    Check("S1.13 DIM P% -1 reserves nothing", Said(st, "DIM P% -1:DIM Q% -1:PRINT Q%-P%"), "         0") +
+    Check("S1.13 DIM P% -2", Said(st, "DIM P% -2"), "Bad DIM") +
+    Check("S1.13 ! writes four bytes low first", Said(st, "DIM M% 3:!M%=&12345678:PRINT ~?M%;\" \";~M%?1;\" \";~M%?2;\" \";~M%?3"), "        78 56 34 12") +
+    Check("S1.13 ? writes the low byte", Said(st, "DIM M% 3:?M%=300:PRINT ?M%"), "        44") +
+    Check("S1.13 $ writes a string and a return", Said(st, "DIM M% 3:$M%=\"AB\":PRINT ~?M%;\" \";~M%?1;\" \";~M%?2;\" \";$M%"), "        41 42 D AB") +
+    Check("S1.13 M%!4=-1", Said(st, "DIM M% 7:M%!4=-1:PRINT M%!4"), "        -1") +
+    Check("S1.13 A% is at &404", Said(st, "A%=7:PRINT !&404"), "         7") +
+    Check("S1.13 &468 is Z%", Said(st, "!&468=9:PRINT Z%"), "         9") +
+    Check("S1.13 ?PAGE", Said(st, "PRINT ?PAGE"), "        13") +
+    Check("S1.13 the line number bytes", Said(Program({ "10 PRINT 1" }), "PRINT PAGE?1*256+PAGE?2"), "        10") +
+    Check("S1.13 the first integer block, XX% since X% is resident", HexRow(Mem(firstVar), lomem, 9), "00 00 58 25 00 05 00 00 00") +
+    Check("S1.13 the first real block", HexRow(Mem(real), Mem16(Mem(real), zpLomem) + 3, 5), "81 00 00 00 00") +
+    Check("S1.13 the list head for X", Str(Mem16(Mem(firstVar), 1200)), Str(lomem)) +
+    Check("S1.13 HIMEM in each MODE", himems, "      3000/      3000/      3000/      4000/      5800/      5800/      6000/      7C00") +
+    Check("S1.13 LOMEM=&2000", Said(st, "LOMEM=&2000:XX%=5:PRINT ~!&4B0"), "      2000") +
+    Check("S1.13 the ROM is zeros", Said(st, "S=0:FOR I%=&8000 TO &BFFF:S=S+?I%:NEXT:PRINT S"), "         1") +
+    Check("S1.13 the ROM cannot be written", Said(st, "?&8000=1:PRINT ?&8000"), "         0") +
+    Check("S1.13 10,000 pokes finish", Join(Taken(Rest(LinesOf(DOut(pokes))), 1), "/"), "ok"))
+
+Rem ---- S1.14 the words sophie does not carry ---------------------------
+
+Rem Each statement and function that is Not in Sophie, typed at the
+Rem prompt: the message, and ERR afterwards.
+Def NotInSophieCases() As List Of String
+    { "CALL &FFEE", "PRINT USR(&FFF4)", "PLOT 69,100,100", "MOVE 0,0", "DRAW 100,100", "PRINT POINT(0,0)", "PRINT ADVAL(1)",
+      "OSCLI \"CAT\"", "*FX 0", "*CAT", "X=OPENIN(\"F\")", "X=OPENOUT(\"F\")", "X=OPENUP(\"F\")", "PRINT BGET#1", "BPUT#1,2",
+      "PRINT PTR#1", "PRINT EXT#1", "PRINT EOF#1", "CLOSE#1", "PRINT#1,2", "INPUT#1,A" }
+
+Def NotInSophieCase(st As Sophie, text As String) As Number
+    (Check("S1.14 " & text & " is Not in Sophie", Said(st, text), "Not in Sophie") +
+    Check("S1.14 " & text & " is error 0", Said(DSt(Typed(st, text)), "PRINT ERR"), "         0"))
+
+Def TestS1_14() As Number
+    Let st = BootSophie()
+    Let notIn = Fold(NotInSophieCases(), 0, Fn(acc, text) => acc + NotInSophieCase(st, text))
+    (notIn +
+    Check("S1.14 REPORT prints Not in Sophie", Last(LinesOf(DOut(Typed(DSt(Typed(st, "CALL &FFEE")), "REPORT")))), "Not in Sophie>") +
+    Check("S1.14 Not in Sophie names the line", RanAll({ "10 PRINT \"A\"", "20 MOVE 0,0" }), "A//Not in Sophie at line 20") +
+    Check("S1.14 ON ERROR does not trap it, as no error 0 is trapped", RanAll({ "10 ON ERROR PRINT \"trapped\":END", "20 CALL &FFEE" }), "/Not in Sophie at line 20") +
+    Check("S1.14 MODE 4 moves HIMEM", Said(st, "MODE 4:PRINT ~HIMEM"), "      5800") +
+    Check("S1.14 MODE sends nothing", Ifte(Contains(DOut(Typed(st, "MODE 4")), 22), "VDU 22 sent", "nothing"), "nothing") +
+    Check("S1.14 MODE 8 is Bad MODE", Said(st, "MODE 8"), "Bad MODE") +
+    Check("S1.14 COLOUR GCOL CLG SOUND ENVELOPE are accepted", Said(st, "COLOUR 1:GCOL 0,1:CLG:SOUND 1,-15,100,10:ENVELOPE 1,2,3,4,5,6,7,8,9,10,11,12,13,14:PRINT \"ok\""), "ok") +
+    Check("S1.14 COLOUR sends nothing", Ifte(Contains(DOut(Typed(st, "COLOUR 1")), 17), "VDU 17 sent", "nothing"), "nothing") +
+    Check("S1.14 ENVELOPE with three values", Said(st, "ENVELOPE 1,2,3"), "Missing ,") +
+    Check("S1.14 SOUND with three values", Said(st, "SOUND 1,2,3"), "Missing ,") +
+    Check("S1.14 GCOL evaluates its arguments", Said(st, "GCOL 0,ZZ"), "No such variable") +
+    Check("S1.14 VDU 19 is dropped with its five parameters", Said(st, "VDU 19,0,65,66,67,68:PRINT POS"), "         0") +
+    Check("S1.14 VDU 23 is dropped with its nine parameters", Said(st, "VDU 23,65,65,65,65,65,65,65,65,65:PRINT POS"), "         0") +
+    Check("S1.14 [ is a Syntax error", Said(st, "[OPT 0"), "Syntax error"))
+
+Rem ---- S1.15 the core performs no effect --------------------------------
+
+Rem The core's source files name no word that prints, reads, draws,
+Rem sounds, times or files.
+Def CoreFiles() As List Of String
+    { "sophie-core.shoddy", "sophie-mem.shoddy", "sophie-num.shoddy", "sophie-token.shoddy", "sophie-var.shoddy", "sophie-expr.shoddy", "sophie-out.shoddy", "sophie-stmt.shoddy", "sophie-edit.shoddy", "sophie-term.shoddy" }
+
+Def EffectWords() As List Of String
+    { "Print(", "Write(", "Input(", "InputLine(", "InKey(", "Sleep(", "ReadFile(", "WriteFile(", "ReadBytes(", "WriteBytes(", "TryReadBytes(", "TryWriteBytes(", "Scribbler", "Sound", "Ticks(", "Clock(", "Rnd(" }
+
+Def ImpureUses(file As String) As List Of String
+    Let src = ReadFile(file)
+    Filter(EffectWords(), Fn(w) => Instr(src, w) > 0)
+
+Def TestS1_15() As Number
+    Check("S1.15 the core performs no effect", Join(Flatten(Map(CoreFiles(), Fn(f) => Map(ImpureUses(f), Fn(w) => f & ":" & w))), " "), "")

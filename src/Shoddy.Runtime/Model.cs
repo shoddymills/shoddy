@@ -46,7 +46,7 @@ public sealed class Node
         new(NType.Word, line) { Str = name, File = file };
 }
 
-public enum VType { Num, Str, Bool, Quot, Rec, Arr, Scribbler }
+public enum VType { Num, Str, Bool, Quot, Rec, Arr, Scribbler, Bytes, Image }
 
 public sealed class TypeDef
 {
@@ -66,6 +66,8 @@ public sealed class Value
     public TypeDef? RType;      // Rec: which TYPE this record is
     public Value[]? Elems;      // Rec field values / Arr elements
     public ScribblerHandle? Scribbler;  // Scribbler: opaque mutable reference
+    public Blob? Bytes;         // Bytes: a row of bytes that never changes
+    public Pixmap? Image;       // Image: a rectangle of pixels that never changes
 
     // A string is flat text, or a rope: the two operands of an `&` that
     // nobody has read yet, and their total length. Reading Str flattens
@@ -127,6 +129,8 @@ public sealed class Value
     public static Value OfRec(TypeDef t, Value[] fields) => new() { T = VType.Rec, RType = t, Elems = fields };
     public static Value OfArr(Value[] elems) => new() { T = VType.Arr, Elems = elems };
     public static Value OfScribbler(ScribblerHandle h) => new() { T = VType.Scribbler, Scribbler = h };
+    public static Value OfBytes(Blob b) => new() { T = VType.Bytes, Bytes = b };
+    public static Value OfImage(Pixmap p) => new() { T = VType.Image, Image = p };
 
     public static string TypeName(VType t) => t switch
     {
@@ -137,6 +141,8 @@ public sealed class Value
         VType.Rec => "RECORD",
         VType.Arr => "ARRAY",
         VType.Scribbler => "SCRIBBLER",
+        VType.Bytes => "BYTES",
+        VType.Image => "IMAGE",
         _ => "?",
     };
 }

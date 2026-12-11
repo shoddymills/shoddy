@@ -1,0 +1,389 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-num.shoddy - BASIC's numbers: the 32-bit integer, the 32-bit
+Rem mantissa, number to text and text to number.
+Rem
+Rem A value in the evaluator is a BInt, a whole double wrapped to 32
+Rem bits, or a BReal, a double rounded to a 32-bit mantissa at once, as
+Rem the phase 3 gate decided. Strings are BStr, a Bytes value of at most
+Rem 255 bytes, one byte a character, so that a program's bytes are the
+Rem bytes the real machine held.
+Rem
+Rem PRINTING follows @%: the low byte is the field width, the next the
+Rem number of digits, the next the format (0 general, 1 exponent, 2
+Rem fixed), and bit 0 of the top byte says STR$ uses @% too. Where this
+Rem file and the capture of S0.7 disagree, the capture wins.
+Rem ==================================================================
+
+Type BV = BInt(IV) | BReal(RV) | BStr(SV)
+
+Rem ---- the 32-bit mantissa ---------------------------------------------
+
+Type Norm
+    Mant As Number
+    Expo As Number
+
+Def NormUp(m As Number, e As Number) As Norm
+    If m >= 1 Then
+        NormUp(m / 2, e + 1)
+    Else
+        Norm(m, e)
+
+Def NormDown(m As Number, e As Number) As Norm
+    If m < 0.5 Then
+        NormDown(m * 2, e - 1)
+    Else
+        Norm(m, e)
+
+Rem The 32-bit mantissa M and exponent e of a positive a, so that a is
+Rem close to M / 2^32 * 2^e with M from 2^31 to 2^32 - 1. The exponent is
+Rem found from the double's own size in one step and then corrected,
+Rem rather than by halving thirty times.
+Def Mant32(a As Number) As Norm
+    Let guess = Floor(Log(a) / Log(2)) + 1
+    Let scaled = a / 2 ^ guess
+    Let up = NormUp(scaled, guess)
+    Let n = NormDown(Mant(up), Expo(up))
+    Let m = Round(Mant(n) * 4294967296)
+    If m = 4294967296 Then
+        Norm(2147483648, Expo(n) + 1)
+    Else
+        Norm(m, Expo(n))
+
+Rem x cut, not rounded, to a 32-bit mantissa: what the ROM's scaling by
+Rem ten leaves when it prints, which is why 123456789.5 prints as
+Rem 123456789 in the capture of 1 December 2026.
+Def Trunc32(x As Number) As Number
+    If x = 0 Then
+        0
+    Else
+        Let n = Mant32(Abs(x))
+        Let full = Abs(x) / 2 ^ Expo(n) * 4294967296
+        Let m = Ifte(Mant(n) > full, Mant(n) - 1, Mant(n))
+        Sgn(x) * m / 4294967296 * 2 ^ Expo(n)
+
+Rem x rounded to a 32-bit mantissa, as every real result of the mill is.
+Def Round32(x As Number) As Number
+    If x = 0 Then
+        0
+    Else
+        Let n = Mant32(Abs(x))
+        Sgn(x) * Mant(n) / 4294967296 * 2 ^ Expo(n)
+
+Rem Whether x fits the five-byte real: its exponent byte is at most 255.
+Def RealFits(x As Number) As Boolean
+    If x = 0 Then
+        True
+    Else
+        Expo(Mant32(Abs(x))) + 128 <= 255
+
+Rem ---- the 32-bit integer ----------------------------------------------
+
+Def Wrap32(v As Number) As Number
+    Let u = Wrap(v, 4294967296)
+    Ifte(u >= 2147483648, u - 4294967296, u)
+
+Rem Whether a real can become an integer: BASIC truncates toward zero,
+Rem and a value outside the 32-bit range is error 20, Too big.
+Def IntFits(x As Number) As Boolean
+    Abs(x) < 2147483648
+
+Def IntOf(x As Number) As Number
+    Fix(x)
+
+Rem A number as the integer BASIC's 32-bit operators see, or Too big.
+Def ToInt32(v As BV) As Result
+    Select Case v
+        Case BInt(i)
+            Ok(i)
+        Case BReal(r)
+            If IntFits(r) Then
+                Ok(Fix(r))
+            Else
+                Err("Too big", 20)
+        Case Else
+            Err("Type mismatch", 6)
+
+Rem The value as a double, whichever kind it is.
+Def NumOf(v As BV) As Number
+    Select Case v
+        Case BInt(i)
+            i
+        Case BReal(r)
+            r
+        Case Else
+            0
+
+Rem The unsigned 32-bit form, for the bit words.
+Def Unsigned32(i As Number) As Number
+    Ifte(i < 0, i + 4294967296, i)
+
+Rem ---- @% -------------------------------------------------------------
+
+Def FieldWidth(at As Number) As Number
+    Unsigned32(at) Mod 256
+
+Def FieldDigits(at As Number) As Number
+    Floor(Unsigned32(at) / 256) Mod 256
+
+Def FieldFormat(at As Number) As Number
+    Floor(Unsigned32(at) / 65536) Mod 256
+
+Def StrUsesAt(at As Number) As Boolean
+    Floor(Unsigned32(at) / 16777216) Mod 2 = 1
+
+Rem ---- number to text --------------------------------------------------
+Rem Every answer is a String of ASCII digits; the PRINT statement pads it
+Rem to the field and turns it into bytes.
+
+Rem The n significant decimal digits of a positive a, and the power of ten
+Rem of the first digit plus one, so that a is close to 0.d1d2...dn * 10^e.
+Type Decimal
+    Digits As String
+    Scale As Number
+
+Rem The number is brought to one digit before the point as the ROM would
+Rem hold it, cut to 32 bits when it was divided down and rounded when
+Rem multiplied up, then rounded at the nth digit. The ROM shows both:
+Rem 123456789.5 prints as 123456789, and the RND(1) value 0.5283127405
+Rem as 0.528312741.
+Def DecimalOf(a As Number, n As Number) As Decimal
+    Let e0 = ScaleOf(a, Floor(Log10(a)) + 1)
+    Let scaled = Ifte(e0 > 1, Trunc32(a / 10 ^ (e0 - 1)), Round32(a * 10 ^ (1 - e0)))
+    Let m0 = Floor(scaled * 10 ^ (n - 1) + 0.5)
+    If m0 >= 10 ^ n Then
+        Decimal(DigitsText(Floor(m0 / 10), n), e0 + 1)
+    Else
+        Decimal(DigitsText(m0, n), e0)
+
+Rem The e with a / 10^(e-1) in [1, 10), from a first guess.
+Def ScaleOf(a As Number, e As Number) As Number
+    If a / 10 ^ (e - 1) >= 10 Then
+        ScaleOf(a, e + 1)
+    Else
+        If a / 10 ^ (e - 1) < 1 Then
+            ScaleOf(a, e - 1)
+        Else
+            e
+
+Rem m as exactly n digits, zeros in front.
+Def DigitsText(m As Number, n As Number) As String
+    Let s = Str(m)
+    Zeros(n - Len(s)) & s
+
+Def Zeros(n As Number) As String
+    If n <= 0 Then
+        ""
+    Else
+        "0" & Zeros(n - 1)
+
+Rem The digits with their trailing zeros removed, never fewer than one.
+Def Stripped(d As String) As String
+    If Len(d) <= 1 Or Right(d, 1) <> "0" Then
+        d
+    Else
+        Stripped(Left(d, Len(d) - 1))
+
+Rem A point and the fraction digits, or nothing when they are all zero.
+Def Fraction(d As String) As String
+    Let s = Stripped(d)
+    If s = "0" Or s = "" Then
+        ""
+    Else
+        "." & s
+
+Rem General format with n significant digits: fixed when the first digit
+Rem sits within the field, exponent form when the number needs more than
+Rem n digits before the point or is below 0.1.
+Def GeneralText(a As Number, n As Number) As String
+    Let d = DecimalOf(a, n)
+    Let e = Scale(d)
+    Let ds = Digits(d)
+    If e > n Or e < 0 Then
+        Left(ds, 1) & Fraction(Right(ds, n - 1)) & "E" & Str(e - 1)
+    Else
+        If e = 0 Then
+            "0" & Fraction(ds)
+        Else
+            Left(ds, e) & Fraction(Right(ds, n - e))
+
+Rem Exponent format: always d.ddddE+-n with n significant digits, the
+Rem exponent padded on the right to three characters so that columns
+Rem line up, as the capture of 1 December 2026 shows: 1.23E3 followed by
+Rem two spaces, 1.00E10 by one.
+Def ExponentText(a As Number, n As Number) As String
+    Let d = DecimalOf(a, n)
+    Let ex = Str(Scale(d) - 1)
+    Left(Digits(d), 1) & Fraction(Right(Digits(d), n - 1)) & "E" & ex & Spaces(3 - Len(ex))
+
+Rem Fixed format: n digits after the point.
+Def FixedText(a As Number, n As Number) As String
+    Let whole = Str(Round(a * 10 ^ n))
+    Let padded = Zeros(n + 1 - Len(whole)) & whole
+    If n = 0 Then
+        padded
+    Else
+        Left(padded, Len(padded) - n) & "." & Right(padded, n)
+
+Rem A real as text under a format and a digit count.
+Def RealText(x As Number, format As Number, n As Number) As String
+    If x = 0 Then
+        Ifte(format = 2, FixedText(0, n), "0")
+    Else
+        Let a = Abs(x)
+        Let body = Ifte(format = 1, ExponentText(a, n), Ifte(format = 2, FixedText(a, n), GeneralText(a, n)))
+        Ifte(x < 0, "-" & body, body)
+
+Rem A value as PRINT shows it before padding: both kinds follow @%, so
+Rem an integer with more digits than @% allows goes to exponent form,
+Rem as 1234567890 does in the capture of 1 December 2026.
+Def PrintText(v As BV, at As Number) As String
+    Select Case v
+        Case BInt(i)
+            RealText(i, FieldFormat(at), Max(1, Min(10, FieldDigits(at))))
+        Case BReal(r)
+            RealText(r, FieldFormat(at), Max(1, Min(10, FieldDigits(at))))
+        Case Else
+            ""
+
+Rem A value as STR$ shows it: general format with ten digits, unless @%
+Rem says STR$ follows it.
+Def StrText(v As BV, at As Number) As String
+    If StrUsesAt(at) Then
+        PrintText(v, at)
+    Else
+        Select Case v
+            Case BInt(i)
+                RealText(i, 0, 10)
+            Case BReal(r)
+                RealText(r, 0, 10)
+            Case Else
+                ""
+
+Rem A whole number in hex, upper case, as STR$~ and PRINT ~ show it: a
+Rem negative integer shows as its 32-bit two's complement.
+Def HexText(i As Number) As String
+    HexDigits(Unsigned32(i), "")
+
+Def HexDigits(u As Number, acc As String) As String
+    Let s = Mid("0123456789ABCDEF", (u Mod 16) + 1, 1) & acc
+    If u < 16 Then
+        s
+    Else
+        HexDigits(Floor(u / 16), s)
+
+Rem ---- text to number --------------------------------------------------
+Rem The scanners work on a Bytes value, positions counting from 1, and
+Rem answer where they stopped. A number is an integer when it has no
+Rem point and no exponent and fits 32 bits, else a real.
+
+Type Scan = Scanned(SV, SAt) | NoScan
+
+Def IsDigitByte(c As Number) As Boolean
+    c >= 48 And c <= 57
+
+Def IsHexByte(c As Number) As Boolean
+    IsDigitByte(c) Or (c >= 65 And c <= 70)
+
+Def HexValue(c As Number) As Number
+    Ifte(c <= 57, c - 48, c - 55)
+
+Rem The byte at position p, or 0 past the end.
+Def ByteOr0(b As Bytes, p As Number) As Number
+    If p < 1 Or p > BytesLen(b) Then
+        0
+    Else
+        ByteAt(b, p)
+
+Rem Digits from position p: their value, how many, and where they end.
+Type DigitScan = DigitRun(DValue, DCount, DAt)
+
+Def DigitsFrom(b As Bytes, p As Number, acc As Number, count As Number) As DigitScan
+    If IsDigitByte(ByteOr0(b, p)) Then
+        DigitsFrom(b, p + 1, acc * 10 + ByteOr0(b, p) - 48, count + 1)
+    Else
+        DigitRun(acc, count, p)
+
+Rem A decimal number at p: digits, an optional point and digits, an
+Rem optional E with a sign and digits. At least one digit before or after
+Rem the point. BASIC reads "1E" as 1 followed by E.
+Def ScanDecimal(b As Bytes, p As Number) As Scan
+    Let whole = DigitsFrom(b, p, 0, 0)
+    Let hasPoint = ByteOr0(b, DAt(whole)) = 46
+    Let frac = Ifte(hasPoint, DigitsFrom(b, DAt(whole) + 1, 0, 0), DigitRun(0, 0, DAt(whole)))
+    If DCount(whole) + DCount(frac) = 0 Then
+        NoScan()
+    Else
+        Let mantissa = DValue(whole) + DValue(frac) / 10 ^ DCount(frac)
+        Let afterMant = DAt(frac)
+        Select Case ScanExponent(b, afterMant)
+            Case Scanned(ex, atEx)
+                Scanned(BReal(Round32(mantissa * 10 ^ NumOf(ex))), atEx)
+            Case Else
+                If hasPoint Or Not IntFits(mantissa) Then
+                    Scanned(BReal(Round32(mantissa)), afterMant)
+                Else
+                    Scanned(BInt(mantissa), afterMant)
+
+Rem E, an optional sign, digits. Answers NoScan when there is no exponent.
+Def ScanExponent(b As Bytes, p As Number) As Scan
+    If ByteOr0(b, p) <> 69 Then
+        NoScan()
+    Else
+        Let c = ByteOr0(b, p + 1)
+        Let signed = c = 45 Or c = 43
+        Let run = DigitsFrom(b, Ifte(signed, p + 2, p + 1), 0, 0)
+        If DCount(run) = 0 Then
+            NoScan()
+        Else
+            Scanned(BInt(Ifte(c = 45, -DValue(run), DValue(run))), DAt(run))
+
+Rem A hex number after an ampersand at p - 1. Reads as many hex digits as
+Rem there are, wrapping to 32 bits as the ROM does, and NoScan when there
+Rem is none: Bad HEX is the caller's error.
+Def ScanHex(b As Bytes, p As Number, acc As Number, count As Number) As Scan
+    If IsHexByte(ByteOr0(b, p)) Then
+        ScanHex(b, p + 1, Wrap(acc * 16 + HexValue(ByteOr0(b, p)), 4294967296), count + 1)
+    Else
+        If count = 0 Then
+            NoScan()
+        Else
+            Scanned(BInt(Wrap32(acc)), p)
+
+Rem VAL's reading: leading spaces, an optional sign, then a decimal number
+Rem or nothing, which is 0.
+Def ValOf(b As Bytes) As BV
+    Let p = SkipSpaces(b, 1)
+    Let c = ByteOr0(b, p)
+    Let neg = c = 45
+    Let start = Ifte(neg Or c = 43, p + 1, p)
+    Select Case ScanDecimal(b, start)
+        Case Scanned(v, at)
+            Ifte(neg, NegOf(v), v)
+        Case Else
+            BInt(0)
+
+Def NegOf(v As BV) As BV
+    Select Case v
+        Case BInt(i)
+            BInt(Wrap32(-i))
+        Case BReal(r)
+            BReal(-r)
+        Case Else
+            v
+
+Def SkipSpaces(b As Bytes, p As Number) As Number
+    If ByteOr0(b, p) = 32 Then
+        SkipSpaces(b, p + 1)
+    Else
+        p
+
+Rem ---- text and bytes --------------------------------------------------
+
+Def TextBytes(s As String) As Bytes
+    BytesOfText(s)
+
+Def BytesStr(b As Bytes) As String
+    BytesText(b)

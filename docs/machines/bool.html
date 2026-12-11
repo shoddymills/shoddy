@@ -26,12 +26,14 @@
 <nav class="pagenav pagenav-top" aria-label="Machines, in catalog order"><a href="vt100.html" class="prev"><span class="pnwrap"><span class="dir">&larr; Previous machine</span><span class="ttl">vt100</span></span></a><a href="index.html" class="all">All machines</a><a class="next" href="clock.html"><span class="pnwrap"><span class="ttl">clock</span><span class="dir">Next machine &rarr;</span></span></a></nav>
 
 <h2 id="summary">Summary</h2>
-<p><strong>Shoddy has no bitwise builtins, and this machine is why you do not
-need any.</strong> Bitwise operations work on the individual binary digits
-(the bits) of a number. <code>And</code>, <code>Or</code> and
-<code>Not</code> are Boolean operators only: there is no integer AND, no XOR
-(exclusive or), no shift, no rotate and no way to reach a double's bits.
-<code>bool</code> supplies all of it as ordinary words: number bases,
+<p><strong>This machine is the binary layer, and it is why you need no
+bitwise operators.</strong> Bitwise operations work on the individual
+binary digits (the bits) of a number. Shoddy has no bitwise operators:
+<code>And</code>, <code>Or</code> and <code>Not</code> are Boolean operators
+only. The runtime has four bit builtins: <code>BitAnd</code>,
+<code>BitOr</code>, <code>BitXor</code> (exclusive or) and
+<code>BitCount</code>. <a href="#builtins">The bit builtins</a> below
+documents them. <code>bool</code> supplies the rest as ordinary words: number bases,
 bit patterns, masks and fields, two's complement (the standard binary form
 for negative numbers), the codes (Gray, BCD, parity, Hamming), the logic
 gates the operators do not give you, truth tables (every input combination
@@ -68,9 +70,9 @@ For a language named after a textile trade, the punched card is the binary
 story that already lives in the mill.</p>
 
 <h2 id="why">Why It's Useful</h2>
-<p>One fact sits underneath everything here: with no bitwise operators, every
-bit operation is <code>Mod</code> and <code>2 ^ n</code> written out at the
-call site. Extracting a length field from a binary frame becomes four lines
+<p>One fact sits underneath everything here: with no bitwise operators,
+every bit operation but the four builtins is <code>Mod</code> and
+<code>2 ^ n</code> written out at the call site. Extracting a length field from a binary frame becomes four lines
 of <code>Floor</code> and <code>Mod</code> that look plausible and are wrong
 one time in five. This machine writes that arithmetic once, gets the edges
 right, and puts a name on it.</p>
@@ -107,9 +109,8 @@ because there is no way to pack a triple into one number and get it back
 out.</li>
 <li><strong>Alternative round functions in <a href="shaker.html">shaker</a>.</strong>
 Its Feistel network (a scrambler built by repeating a simple mixing
-round) uses modular arithmetic over a prime because Shoddy has
-no bitwise operators; a caller who wants the textbook XOR construction has
-had no way to write one.</li>
+round) uses modular arithmetic over a prime. The textbook construction
+mixes with XOR, and <code>BitXor</code> now does that in one call.</li>
 </ul>
 <p class="note"><strong>Not <a href="eng.html">eng</a>, and not
 <a href="alg.html">alg</a>.</strong> The three do not overlap and none
@@ -220,14 +221,38 @@ formatter.</p>
 <tr><td>BoolCardWith(a, width, on, off)</td><td>The same row in glyphs you choose, which is how you get one a file can hold.</td></tr>
 </table>
 
-<h3>Bit operations</h3>
+<h3 id="builtins">The bit builtins</h3>
+<p>None of these is a <code>Def</code>. The runtime carries them out itself,
+so any program can call them with no <code>Include</code>. The same words
+are documented in <code>machines/bool.shoddy</code>'s own header. Each takes
+whole numbers from 0 to 2 ^ 53 - 1, the whole numbers a Number holds
+exactly. A negative number, a fraction, a larger number, an infinity or a
+value that is not a number stops the program, and the message names the
+builtin. Negative zero is 0.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>BoolBitAnd(a, b)</td><td><strong>Width-free.</strong> <code>BoolBitAnd(12, 10)</code> is 8 whether the word is 8 bits or 48.</td></tr>
-<tr><td>BoolBitOr(a, b)</td><td><strong>Width-free.</strong></td></tr>
-<tr><td>BoolBitXor(a, b)</td><td><strong>Width-free.</strong> These three are the only ones.</td></tr>
+<tr><td>BitAnd(a, b)</td><td>The bits that are 1 in both. <code>BitAnd(12, 10)</code> is 8.</td></tr>
+<tr><td>BitOr(a, b)</td><td>The bits that are 1 in either. <code>BitOr(12, 10)</code> is 14.</td></tr>
+<tr><td>BitXor(a, b)</td><td>The bits that are 1 in one and not the other. <code>BitXor(12, 10)</code> is 6.</td></tr>
+<tr><td>BitCount(a)</td><td>How many bits of <code>a</code> are 1. <code>BitCount(255)</code> is 8.</td></tr>
+</table>
+<p>A shift needs no builtin. <code>BoolShr</code> is a divide and a
+<code>Floor</code>, and <code>BoolShl</code> drops the high bits before it
+multiplies. To work on a whole block of bytes at once, use
+<code>BytesAnd</code>, <code>BytesOr</code> and <code>BytesXor</code> on
+the <a href="bytes.html">bytes page</a>.</p>
+
+<h3>Bit operations</h3>
+<p>The Bool words below check their arguments under their own names, so a
+bad one is refused with Bool's message. Then the six bit words and
+<code>BoolPopCount</code> call a builtin to do the work.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>BoolBitAnd(a, b)</td><td><strong>Width-free.</strong> <code>BoolBitAnd(12, 10)</code> is 8 whether the word is 8 bits or 48. Checks, then calls <code>BitAnd</code>.</td></tr>
+<tr><td>BoolBitOr(a, b)</td><td><strong>Width-free.</strong> Checks, then calls <code>BitOr</code>.</td></tr>
+<tr><td>BoolBitXor(a, b)</td><td><strong>Width-free.</strong> These three are the only ones. Checks, then calls <code>BitXor</code>.</td></tr>
 <tr><td>BoolBitNot(a, width)</td><td>Complement within the width, which is why it needs one.</td></tr>
-<tr><td>BoolBitNand / BoolBitNor / BoolBitXnor (a, b, width)</td><td>The complemented pairs, each within the width.</td></tr>
+<tr><td>BoolBitNand / BoolBitNor / BoolBitXnor (a, b, width)</td><td>The complemented pairs, each within the width: the builtin's answer taken from <code>2 ^ width - 1</code>.</td></tr>
 <tr><td>BoolShl(a, n, width)</td><td>Left shift; bits above the width fall off. The doomed bits are dropped <em>before</em> the multiply, not after.</td></tr>
 <tr><td>BoolShr(a, n)</td><td><strong>Logical</strong> right shift, and the one shift that needs no width: it cannot produce a bit the input did not have.</td></tr>
 <tr><td>BoolShrA(a, n, width)</td><td><strong>Arithmetic</strong> right shift: the sign bit is replicated. A separate word because the difference is the single most common bit-shifting bug there is: <code>BoolShr</code> on a negative two's-complement value gives a large positive number and nothing tells you.</td></tr>
@@ -248,7 +273,7 @@ formatter.</p>
 <tr><td>BoolDecode(a, fields)</td><td><code>List Of BoolField</code> &rarr; <code>List Of Number</code>. Write the register layout down once and get every value out in one call. This is the word that makes this machine worth including for embedded work. <strong>The names do not come back</strong>: the result is positionally aligned with the field list. Overlapping fields are allowed, because real registers document overlapping views.</td></tr>
 <tr><td>BoolBitAt(a, k)</td><td><strong><code>Boolean</code></strong>, never 0 or 1.</td></tr>
 <tr><td>BoolSetBit(a, k, on)</td><td>One bit, set from a <code>Boolean</code>.</td></tr>
-<tr><td>BoolPopCount(a)</td><td><code>Number</code>: how many bits are set.</td></tr>
+<tr><td>BoolPopCount(a)</td><td><code>Number</code>: how many bits are set. Checks, then calls <code>BitCount</code>.</td></tr>
 <tr><td>BoolLowBit(a) / BoolHighBit(a)</td><td><strong><code>Option</code></strong>: <code>Some(index)</code>, or <code>None()</code> when nothing is set.</td></tr>
 <tr><td>BoolLog2Floor(a)</td><td><code>BoolHighBit</code>'s strict twin, for a caller who wants a Number. <strong>Aborts on zero</strong>, which has no logarithm.</td></tr>
 <tr><td>BoolLeadZeros(a, width)</td><td>Leading zeros within the width; <code>width</code> when <code>a</code> is 0. It survives beside <code>BoolHighBit</code> because it needs a width.</td></tr>

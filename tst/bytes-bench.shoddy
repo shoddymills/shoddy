@@ -1,0 +1,209 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem bytes-bench.shoddy - the timing program for the bytes feature
+Rem
+Rem It prints how long the work takes on this machine. It asserts
+Rem nothing, and no build fails on a time: the figures bind the build
+Rem machine only, and they are copied by hand into the feature file.
+Rem
+Rem WHAT IT TIMES. Each line is the best of three runs after a short
+Rem warm-up, so the first compile of a Def is not in the figure:
+Rem
+Rem   * 100,000 calls of BoolBitAnd on 32-bit values. BoolBitAnd checks
+Rem     its arguments and then calls the builtin BitAnd.
+Rem   * 10,000 single changes to an array of 65,536 numbers. SetNth
+Rem     copies the whole array on each change.
+Rem   * The same 10,000 changes to a Bytes value of 65,536 bytes.
+Rem     BytesSet copies one block of 4,096.
+Rem   * 1,000 pieces of 64 bytes joined one at a time onto an empty
+Rem     Bytes value.
+Rem   * 100,000 reads with ByteAt from the value the changes made.
+Rem   * The whole value: one BytesTurn, one BytesPick and one BytesSpread
+Rem     to eight bytes each, on 20,480 bytes, as an emulator turns a
+Rem     screen's memory into pixels. The check value counts the bits
+Rem     that were 1, since the spread gives a byte of 1 for each.
+Rem   * The cost of one builtin call: a million turns of a loop that
+Rem     calls Abs, less a million turns of the same loop without it.
+Rem
+Rem EACH LINE ALSO PRINTS A CHECK VALUE worked out by the loop. A later
+Rem run that prints a different check value is giving different answers,
+Rem and its time means nothing.
+Rem
+Rem Run: ./build.sh run tst/bytes-bench.shoddy   (from the repo root)
+Rem ==================================================================
+
+Include "../machines/bool.shoddy"
+
+Let andCalls = 100000
+Let pokeCalls = 10000
+Let imageSize = 65536
+Let spinCalls = 1000000
+Let joinCalls = 1000
+Let readCalls = 100000
+
+Rem ---- the loops -------------------------------------------------------
+
+Rem n calls of BoolBitAnd. The left value is hex F0F0F0F0 plus n and the
+Rem right is hex 00FF00FF, so both are 32-bit values and the left one
+Rem changes on every call.
+Def AndLoop(n As Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        AndLoop(n - 1, acc + BoolBitAnd(4042322160 + n, 16711935))
+
+Rem n single changes, each at a different place in the array.
+Def PokeLoop(n As Number, image As Array Of Number) As Array Of Number
+    If n = 0 Then
+        image
+    Else
+        PokeLoop(n - 1, SetNth(image, ((n * 7919) Mod imageSize) + 1, n Mod 256))
+
+Rem The same n changes, at the same places, to a Bytes value.
+Def BytePokeLoop(n As Number, image As Bytes) As Bytes
+    If n = 0 Then
+        image
+    Else
+        BytePokeLoop(n - 1, BytesSet(image, ((n * 7919) Mod imageSize) + 1, n Mod 256))
+
+Rem n pieces joined one at a time onto what has been joined so far.
+Def ByteJoinLoop(n As Number, piece As Bytes, acc As Bytes) As Bytes
+    If n = 0 Then
+        acc
+    Else
+        ByteJoinLoop(n - 1, piece, BytesJoin(acc, piece))
+
+Rem n reads, at the places the changes were made, added up.
+Def ByteReadLoop(n As Number, image As Bytes, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        ByteReadLoop(n - 1, image, acc + ByteAt(image, ((n * 7919) Mod imageSize) + 1))
+
+Rem Byte i of a table of 2,048 for BytesSpread to eight bytes: the eight
+Rem bits of byte value Floor(i / 8), the high bit first, each as 0 or 1.
+Def SpreadBit(i As Number) As Number
+    Floor(Floor(i / 8) / 2 ^ (7 - (i Mod 8))) Mod 2
+
+Rem Position n of an order that reads 20,480 bytes as 8 rows of 2,560 and
+Rem gives them column by column, as a screen laid out in character cells.
+Def CellOrder(n As Number) As Number
+    ((n - 1) Mod 8) * 2560 + Floor((n - 1) / 8) + 1
+
+Rem The three whole-value calls, in the order an emulator makes them.
+Def Shown(screen As Bytes, order As Array Of Number, pixels As Bytes) As Bytes
+    BytesSpread(BytesPick(BytesTurn(screen, 2560), order), pixels, 8)
+
+Rem The empty loop, and the same loop with one builtin call in it.
+Def Spin(n As Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        Spin(n - 1, acc)
+
+Def SpinAbs(n As Number, acc As Number) As Number
+    If n = 0 Then
+        acc
+    Else
+        SpinAbs(n - 1, Abs(acc))
+
+Rem ---- reporting -------------------------------------------------------
+
+Def Best(a As Number, b As Number, c As Number) As Number
+    Min(Min(a, b), c)
+
+Def Fixed2(x As Number) As String
+    Str(Round(x * 100) / 100)
+
+Def Report(what As String, ms As Number, calls As Number, check As Number)
+    Print("  " & what & ": " & Fixed2(ms) & " ms, " &
+          Fixed2(ms * 1000000 / calls) & " ns each, check " & Str(check))
+
+Def Main()
+    Print("bytes-bench")
+    Let warmAnd = AndLoop(2000, 0)
+    Let warmPoke = PokeLoop(200, Dim(imageSize, 0))
+    Let warmSpin = Spin(20000, 1) + SpinAbs(20000, 1)
+    Let blank = BytesNew(imageSize, 0)
+    Let piece = BytesNew(64, 7)
+    Let warmBytes = ByteReadLoop(2000, BytePokeLoop(200, blank), 0) + BytesLen(ByteJoinLoop(100, piece, BytesNew(0, 0)))
+
+    Let a0 = Ticks()
+    Let sum1 = AndLoop(andCalls, 0)
+    Let a1 = Ticks()
+    Let sum2 = AndLoop(andCalls, 0)
+    Let a2 = Ticks()
+    Let sum3 = AndLoop(andCalls, 0)
+    Let a3 = Ticks()
+    Report("100,000 BoolBitAnd on 32-bit values", Best(a1 - a0, a2 - a1, a3 - a2), andCalls, sum3)
+
+    Let image = Dim(imageSize, 0)
+    Let p0 = Ticks()
+    Let img1 = PokeLoop(pokeCalls, image)
+    Let p1 = Ticks()
+    Let img2 = PokeLoop(pokeCalls, image)
+    Let p2 = Ticks()
+    Let img3 = PokeLoop(pokeCalls, image)
+    Let p3 = Ticks()
+    Report("10,000 SetNth on an array of 65,536", Best(p1 - p0, p2 - p1, p3 - p2), pokeCalls, Fold(img3, 0, +))
+
+    Let q0 = Ticks()
+    Let poked1 = BytePokeLoop(pokeCalls, blank)
+    Let q1 = Ticks()
+    Let poked2 = BytePokeLoop(pokeCalls, blank)
+    Let q2 = Ticks()
+    Let poked3 = BytePokeLoop(pokeCalls, blank)
+    Let q3 = Ticks()
+    Report("10,000 BytesSet on 65,536 bytes", Best(q1 - q0, q2 - q1, q3 - q2), pokeCalls, Fold(BytesArray(poked3), 0, +))
+
+    Let j0 = Ticks()
+    Let joined1 = ByteJoinLoop(joinCalls, piece, BytesNew(0, 0))
+    Let j1 = Ticks()
+    Let joined2 = ByteJoinLoop(joinCalls, piece, BytesNew(0, 0))
+    Let j2 = Ticks()
+    Let joined3 = ByteJoinLoop(joinCalls, piece, BytesNew(0, 0))
+    Let j3 = Ticks()
+    Report("1,000 BytesJoin of 64 bytes", Best(j1 - j0, j2 - j1, j3 - j2), joinCalls, Fold(BytesArray(joined3), 0, +))
+
+    Let r0 = Ticks()
+    Let read1 = ByteReadLoop(readCalls, poked3, 0)
+    Let r1 = Ticks()
+    Let read2 = ByteReadLoop(readCalls, poked3, 0)
+    Let r2 = Ticks()
+    Let read3 = ByteReadLoop(readCalls, poked3, 0)
+    Let r3 = Ticks()
+    Report("100,000 ByteAt on 65,536 bytes", Best(r1 - r0, r2 - r1, r3 - r2), readCalls, read3)
+
+    Let screen = BytesOf(Map(Range(1, 20480), Fn(n) => n Mod 256))
+    Let order = ToArray(Map(Range(1, 20480), CellOrder))
+    Let pixels = BytesOf(Map(Range(0, 2047), SpreadBit))
+    Let warmShown = BytesLen(Shown(screen, order, pixels))
+    Let v0 = Ticks()
+    Let shown1 = Shown(screen, order, pixels)
+    Let v1 = Ticks()
+    Let shown2 = Shown(screen, order, pixels)
+    Let v2 = Ticks()
+    Let shown3 = Shown(screen, order, pixels)
+    Let v3 = Ticks()
+    Report("one turn, pick and spread of 20,480 bytes", Best(v1 - v0, v2 - v1, v3 - v2), 1, Fold(BytesArray(shown3), 0, +))
+
+    Let s0 = Ticks()
+    Let e1 = Spin(spinCalls, 1)
+    Let s1 = Ticks()
+    Let e2 = Spin(spinCalls, 1)
+    Let s2 = Ticks()
+    Let e3 = Spin(spinCalls, 1)
+    Let s3 = Ticks()
+    Let b1 = SpinAbs(spinCalls, 1)
+    Let s4 = Ticks()
+    Let b2 = SpinAbs(spinCalls, 1)
+    Let s5 = Ticks()
+    Let b3 = SpinAbs(spinCalls, 1)
+    Let s6 = Ticks()
+    Let bare = Best(s1 - s0, s2 - s1, s3 - s2)
+    Let withAbs = Best(s4 - s3, s5 - s4, s6 - s5)
+    Report("1,000,000 turns of an empty loop", bare, spinCalls, e3)
+    Report("1,000,000 turns with one Abs", withAbs, spinCalls, b3)
+    Report("one builtin call, by difference", withAbs - bare, spinCalls, b3 - e3)

@@ -19,7 +19,7 @@ Rem PURE WHERE IT CAN BE, and that is the design rule. Building a request
 Rem and parsing a reply are functions on Strings: HttpRequestText,
 Rem HttpStatus, HttpHeaders and HttpBody touch no socket, need no
 Rem --allow-net, and are tested offline against fixture text. Only
-Rem HttpsGet and HttpsRequest reach the network.
+Rem HttpsGet, HttpsRequest and their Bytes twins reach the network.
 Rem
 Rem Headers are a List Of Pair — dict.shoddy's association list — so
 Rem DictGetOr works on a parsed reply without any help from here:
@@ -52,7 +52,11 @@ Rem
 Rem The body is BYTES, one per character, exactly as ReadFile hands them
 Rem over. A UTF-8 page therefore arrives as its bytes: writing it back
 Rem out with WriteFile reproduces the file exactly, and turning it into
-Rem characters is a separate concern this machine does not have.
+Rem characters is a separate concern this machine does not have. The
+Rem Bytes twins make the distinction explicit: HttpsGetBytes and
+Rem HttpsRequestBytes answer the raw reply as a Bytes value, HttpHeadOf
+Rem gives its head as text for the words above, and HttpBodyBytes gives
+Rem the body as the bytes that arrived.
 Rem
 Rem Certificate validation is the platform's, and a failure aborts the
 Rem program — see net.shoddy and the errors page.
@@ -197,3 +201,68 @@ Rem general form of a request without one.
 Def HttpsRequest(method As String, host As String, path As String, headers As List Of Pair) As String
     RequestTls(host, HttpsPort(),
         HttpRequestText(method, path, host, headers))
+
+Rem ---- a reply as bytes ------------------------------------------------
+Rem The Bytes twins. The head of a reply is text by the protocol and the
+Rem body is whatever the server sent, so the raw reply comes back as a
+Rem Bytes value, HttpHeadOf gives the head as a String for HttpStatus,
+Rem HttpHeaders and HttpHeader to take apart, and HttpBodyBytes gives the
+Rem body as it arrived, a 0 byte as much as any other.
+
+Rem Where the CR LF CR LF gap starts, counting from i, or 0 when there
+Rem is none. A tail call, so a long reply costs no stack.
+Def HttpCrlfGap(reply As Bytes, i As Number) As Number
+    If i + 3 > BytesLen(reply) Then
+        0
+    Else
+        If ByteAt(reply, i) = 13 And ByteAt(reply, i + 1) = 10 And ByteAt(reply, i + 2) = 13 And ByteAt(reply, i + 3) = 10 Then
+            i
+        Else
+            HttpCrlfGap(reply, i + 1)
+
+Rem Where a bare LF LF gap starts, for a careless server, or 0.
+Def HttpLfGap(reply As Bytes, i As Number) As Number
+    If i + 1 > BytesLen(reply) Then
+        0
+    Else
+        If ByteAt(reply, i) = 10 And ByteAt(reply, i + 1) = 10 Then
+            i
+        Else
+            HttpLfGap(reply, i + 1)
+
+Rem The header block as text: every byte before the first blank line,
+Rem one character each, or the whole reply when there is no blank line,
+Rem as HttpHead answers. Pure.
+Def HttpHeadOf(reply As Bytes) As String
+    Let g = HttpCrlfGap(reply, 1)
+    If g > 0 Then
+        BytesText(BytesPart(reply, 1, g - 1))
+    Else
+        Let g2 = HttpLfGap(reply, 1)
+        If g2 > 0 Then
+            BytesText(BytesPart(reply, 1, g2 - 1))
+        Else
+            BytesText(reply)
+
+Rem The body as bytes: everything after the first blank line, or an
+Rem empty value when there is none, as HttpBody answers "". Pure.
+Def HttpBodyBytes(reply As Bytes) As Bytes
+    Let g = HttpCrlfGap(reply, 1)
+    If g > 0 Then
+        BytesPart(reply, g + 4, BytesLen(reply) - g - 3)
+    Else
+        Let g2 = HttpLfGap(reply, 1)
+        If g2 > 0 Then
+            BytesPart(reply, g2 + 2, BytesLen(reply) - g2 - 1)
+        Else
+            BytesNew(0, 0)
+
+Rem HttpsGet answering the raw reply as Bytes.
+Def HttpsGetBytes(host As String, path As String, headers As List Of Pair) As Bytes
+    HttpsRequestBytes("GET", host, path, headers)
+
+Rem HttpsRequest answering the raw reply as Bytes. The request text is
+Rem ASCII by the protocol, so it goes out through BytesOfText.
+Def HttpsRequestBytes(method As String, host As String, path As String, headers As List Of Pair) As Bytes
+    RequestTlsBytes(host, HttpsPort(),
+        BytesOfText(HttpRequestText(method, path, host, headers)))

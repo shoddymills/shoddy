@@ -1,0 +1,141 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-edit.shoddy - the editing commands: LIST, LISTO, DELETE,
+Rem RENUMBER and AUTO. NEW, OLD and RUN are with the statements.
+Rem
+Rem LIST takes a range in any of its four shapes. LISTO's bits: 1 a
+Rem space after the line number, 2 two spaces of indent inside FOR and
+Rem NEXT, 4 the same inside REPEAT and UNTIL. RENUMBER rewrites every
+Rem coded line number it can and says Failed at for one it cannot. AUTO
+Rem hands the prompt a line number until Escape.
+Rem ==================================================================
+
+Rem An optional line number at a: the number and where it ends, or the
+Rem default when none is there.
+Def OptLine(st As Sophie, a As Number, dflt As Number, k As [ Sophie Number Number -- Go ]) As Go
+    If TokAt(st, a) = tkLineNo Or IsDigitByte(TokAt(st, a)) Then
+        LineTarget(st, a, k)
+    Else
+        Call(k, st, dflt, TokAfter(st, a))
+
+Rem LIST, LIST n, LIST a,b, LIST ,b and LIST a, are all a range. LISTO n
+Rem is the token LIST followed by the letter O.
+Def ListStmt(st As Sophie, a As Number) As Go
+    If TokAt(st, a) = 79 Then
+        WithInt(st, Eval(st, TokAfter(st, a) + 1), Fn(st1, n, at) => GoOn(With(st1, Mem = MemPut(Mem(st1), zpListo, Wrap(n, 256))), at))
+    Else
+        OptLine(st, a, 0, Fn(st1, from, at) => ListTo(st1, from, at))
+
+Def ListTo(st As Sophie, from As Number, at As Number) As Go
+    If TokAt(st, at) = 44 Then
+        OptLine(st, TokAfter(st, at) + 1, 32767, Fn(st1, upTo, at2) => Listed(st1, from, upTo, at2))
+    Else
+        Listed(st, from, Ifte(from = 0, 32767, from), at)
+
+Rem A loaded file that is not a program is Bad program here, as it is
+Rem at RUN.
+Def Listed(st As Sophie, from As Number, upTo As Number, at As Number) As Go
+    Let m = Mem(st)
+    If Not ProgramOk(m) Then
+        ErrZero(st, "Bad program")
+    Else
+        Let lines = Filter(LineAddresses(m), Fn(l) => LineNumberAt(m, l) >= from And LineNumberAt(m, l) <= upTo)
+        GoOn(ListLines(st, lines, MemAt(m, zpListo), 0, 0), at)
+
+Rem Each line in turn, with the loop indent the LISTO bits ask for. A
+Rem line is indented by the loops open before it, so the NEXT and UNTIL
+Rem lines sit with the body and the indent falls after them, as the
+Rem capture of 1 December 2026 shows.
+Def ListLines(st As Sophie, lines As List Of Number, listo As Number, forDepth As Number, repDepth As Number) As Sophie
+    If IsEmpty(lines) Then
+        st
+    Else
+        Let m = Mem(st)
+        Let a = First(lines)
+        Let body = LineBodyAt(m, a)
+        Let indent = Ifte(BitAnd(listo, 2) = 2, 2 * forDepth, 0) + Ifte(BitAnd(listo, 4) = 4, 2 * repDepth, 0)
+        Let st1 = OutNewline(OutBytes(st, ListedLine(LineNumberAt(m, a), body, indent, listo)))
+        Let forAfter = Max(0, forDepth + IndentOpens(body, tkFor) - IndentCloses(body, tkNext))
+        Let repAfter = Max(0, repDepth + IndentOpens(body, tkRepeat) - IndentCloses(body, tkUntil))
+        ListLines(st1, Rest(lines), listo, forAfter, repAfter)
+
+Def IndentOpens(body As Bytes, open As Number) As Number
+    Fold(BytesArray(body), 0, Fn(acc, c) => acc + Ifte(c = open, 1, 0))
+
+Rem DELETE a,b.
+Def DeleteStmt(st As Sophie, a As Number) As Go
+    OptLine(st, a, 0, Fn(st1, from, at) => DeleteTo(st1, from, at))
+
+Def DeleteTo(st As Sophie, from As Number, at As Number) As Go
+    If TokAt(st, at) <> 44 Then
+        GoErr(st, 16)
+    Else
+        OptLine(st, TokAfter(st, at) + 1, from, Fn(st1, upTo, at2) => GoOn(Cleared(With(st1, Mem = WithProgram(Mem(st1), ProgramWithoutRange(Mem(st1), from, upTo)))), at2))
+
+Rem RENUMBER, RENUMBER start, RENUMBER start,step.
+Def RenumberStmt(st As Sophie, a As Number) As Go
+    OptLine(st, a, 10, Fn(st1, start, at) => RenumberStep(st1, start, at))
+
+Def RenumberStep(st As Sophie, start As Number, at As Number) As Go
+    If TokAt(st, at) = 44 Then
+        OptLine(st, TokAfter(st, at) + 1, 10, Fn(st1, stp, at2) => Renumbered(st1, start, stp, at2))
+    Else
+        Renumbered(st, start, 10, at)
+
+Rem Old numbers to new, in order; every coded reference is mapped, and a
+Rem reference to a line that is not there is reported and left as it was.
+Def Renumbered(st As Sophie, start As Number, stp As Number, at As Number) As Go
+    Let m = Mem(st)
+    Let lines = LineAddresses(m)
+    Let olds = Map(lines, Fn(l) => LineNumberAt(m, l))
+    Let news = Map(Range(0, Length(lines) - 1), Fn(k) => start + k * stp)
+    Let failing = Filter(Range(1, Length(lines)), Fn(k) => Any(References(LineBodyAt(m, Nth(lines, k))), Fn(n) => IndexOf(olds, n) = 0))
+    Let st1 = Fold(failing, st, Fn(s, k) => OutNewline(OutText(s, "Failed at " & Str(Nth(news, k)))))
+    Let prog = Fold(Range(1, Length(lines)), BytesNew(0, 0), Fn(acc, k) => BytesJoin(acc, LineRecord(Nth(news, k), MappedBody(LineBodyAt(m, Nth(lines, k)), olds, news))))
+    GoOn(Cleared(With(st1, Mem = WithProgram(m, BytesJoin(prog, EmptyProgram())))), at)
+
+Rem The line numbers a body refers to.
+Def References(body As Bytes) As List Of Number
+    Reverse(RefsFrom(body, 1, { }, False))
+
+Def RefsFrom(body As Bytes, p As Number, acc As List Of Number, quoted As Boolean) As List Of Number
+    If p > BytesLen(body) Then
+        acc
+    Else
+        Let c = ByteAt(body, p)
+        If c = 34 Then
+            RefsFrom(body, p + 1, acc, Not quoted)
+        Else
+            If c = tkLineNo And Not quoted Then
+                RefsFrom(body, p + 4, Prepend(LineFromBytes(body, p + 1), acc), False)
+            Else
+                RefsFrom(body, p + 1, acc, quoted)
+
+Rem The body with each coded line number mapped from olds to news.
+Def MappedBody(body As Bytes, olds As List Of Number, news As List Of Number) As Bytes
+    BytesOf(Reverse(MapRefs(body, 1, { }, False, olds, news)))
+
+Def MapRefs(body As Bytes, p As Number, acc As List Of Number, quoted As Boolean, olds As List Of Number, news As List Of Number) As List Of Number
+    If p > BytesLen(body) Then
+        acc
+    Else
+        Let c = ByteAt(body, p)
+        If c = tkLineNo And Not quoted Then
+            Let old = LineFromBytes(body, p + 1)
+            Let k = IndexOf(olds, old)
+            Let n = Ifte(k = 0, old, Nth(news, Max(k, 1)))
+            MapRefs(body, p + 4, Concat(Reverse(LineBytes(n)), Prepend(tkLineNo, acc)), False, olds, news)
+        Else
+            MapRefs(body, p + 1, Prepend(c, acc), Ifte(c = 34, Not quoted, quoted), olds, news)
+
+Rem AUTO, AUTO start, AUTO start,step.
+Def AutoStmt(st As Sophie, a As Number) As Go
+    OptLine(st, a, 10, Fn(st1, start, at) => AutoStep2(st1, start, at))
+
+Def AutoStep2(st As Sophie, start As Number, at As Number) As Go
+    If TokAt(st, at) = 44 Then
+        OptLine(st, TokAfter(st, at) + 1, 10, Fn(st1, stp, at2) => GoPrompt(With(st1, AutoLine = start, AutoStep = stp)))
+    Else
+        GoPrompt(With(st, AutoLine = start, AutoStep = 10))

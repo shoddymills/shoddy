@@ -106,11 +106,11 @@ Def PairInfo(v As Pair) As String
 
 Rem 20-byte Pair records for the recio tests: 12-byte name + number
 Def RdPair(f As Number) As Pair
-    Pair(GetStr(f, 12), GetNum(f))
+    Pair(GetStr(f, 12), NumOfBytes(BRead(f, 8)))
 
 Def WrPair(f As Number, p As Pair)
     PutStr(f, Fst(p), 12)
-    PutNum(f, Snd(p))
+    BWrite(f, BytesOfNum(Snd(p)))
 
 Def Main()
     Print("--- ROOT LET ---")
@@ -283,23 +283,23 @@ Def Main()
     Rem Record k starts at byte position 1 + (k - 1) * 20.
     Let f = BOpen("_bin.tmp")
     PutStr(f, "ADA", 12)
-    PutNum(f, 96)
+    BWrite(f, BytesOfNum(96))
     PutStr(f, "GRACE", 12)
-    PutNum(f, 91)
+    BWrite(f, BytesOfNum(91))
     Seek(f, 21)                                         Rem jump to record 2
     Print(GetStr(f, 12))                                Rem grace
-    Print(GetNum(f))                                    Rem 91
+    Print(NumOfBytes(BRead(f, 8)))                      Rem 91
     Seek(f, 1)                                          Rem back to record 1
-    Print(GetStr(f, 12) & "/" & Str(GetNum(f)))         Rem ada/96
+    Print(GetStr(f, 12) & "/" & Str(NumOfBytes(BRead(f, 8))))   Rem ada/96
     Print(BSize(f))                                     Rem 40
     Seek(f, 13)                                         Rem overwrite in place
-    PutNum(f, 100)
+    BWrite(f, BytesOfNum(100))
     Seek(f, 13)
-    Assert(GetNum(f) = 100, "IN-PLACE UPDATE")
+    Assert(NumOfBytes(BRead(f, 8)) = 100, "IN-PLACE UPDATE")
     Assert(BPos(f) = 21, "GET ADVANCES POSITION")
-    PutBool(f, True)
+    BWrite(f, BytesOf({ 1 }))
     Seek(f, 21)
-    Assert(GetBool(f), "BOOL ROUNDTRIP")
+    Assert(ByteAt(BRead(f, 1), 1) <> 0, "BOOL ROUNDTRIP")
     BClose(f)
     DeleteFile("_bin.tmp")
     Print("--- RECIO ---")

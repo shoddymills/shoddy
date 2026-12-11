@@ -43,13 +43,14 @@ public static class CapabilityLint
     /// armed is not using it.</summary>
     static readonly Dictionary<string, string> BuiltinCaps = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["PRINT"] = "terminal", ["INPUT"] = "terminal",
+        ["PRINT"] = "terminal", ["WRITE"] = "terminal", ["INPUT"] = "terminal",
         ["INPUTLINE"] = "terminal", ["INKEY"] = "terminal",
 
         ["TCPCONNECT"] = "net", ["TRYTCPCONNECT"] = "net", ["TRYTCPREQUEST"] = "net",
         ["TCPLISTEN"] = "net", ["TCPACCEPT"] = "net", ["TCPSEND"] = "net",
         ["TCPRECV"] = "net", ["TCPEOF"] = "net", ["TCPPOLL"] = "net",
         ["TCPPEER"] = "net", ["TCPCLOSE"] = "net", ["TCPSECURE"] = "net",
+        ["TCPSENDBYTES"] = "net", ["TCPRECVBYTES"] = "net",
 
         ["READFILE"] = "file", ["TRYREADFILE"] = "file", ["TRYREADLINES"] = "file",
         ["WRITEFILE"] = "file",
@@ -57,8 +58,9 @@ public static class CapabilityLint
         ["DELETEFILE"] = "file", ["TRYDELETEFILE"] = "file",
         ["BOPEN"] = "file", ["TRYBOPEN"] = "file", ["BCLOSE"] = "file",
         ["SEEK"] = "file", ["BPOS"] = "file", ["BSIZE"] = "file",
-        ["PUTNUM"] = "file", ["GETNUM"] = "file", ["PUTBOOL"] = "file",
-        ["GETBOOL"] = "file", ["PUTSTR"] = "file", ["GETSTR"] = "file",
+        ["BREAD"] = "file", ["BWRITE"] = "file", ["PUTSTR"] = "file", ["GETSTR"] = "file",
+        ["READBYTES"] = "file", ["TRYREADBYTES"] = "file", ["WRITEBYTES"] = "file",
+        ["TRYWRITEBYTES"] = "file", ["APPENDBYTES"] = "file",
 
         ["CLOCK"] = "clock", ["TICKS"] = "clock", ["SLEEP"] = "clock",
         ["RND"] = "random", ["SEED"] = "random",
@@ -73,6 +75,10 @@ public static class CapabilityLint
         ["SCRIBBLERTITLE"] = "scribbler", ["SCRIBBLERPOLL"] = "scribbler",
         ["SCRIBBLERWAIT"] = "scribbler", ["SCRIBBLERSETINTERVAL"] = "scribbler",
         ["SCRIBBLERSAVE"] = "scribbler", ["SCRIBBLERPLACE"] = "scribbler",
+        // The rule is the name: every Scribbler word needs the capability,
+        // the canvas among them. The Image and Color words need none.
+        ["SCRIBBLERIMAGE"] = "scribbler", ["SCRIBBLERINDEXED"] = "scribbler",
+        ["SCRIBBLERCANVAS"] = "scribbler",
 
         ["SOUND"] = "buzzer", ["NOTEON"] = "buzzer", ["NOTEOFF"] = "buzzer",
         ["SOUNDQUEUE"] = "buzzer", ["SOUNDQUEUED"] = "buzzer",

@@ -1,6 +1,7 @@
 // Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
 // Licensed under the MIT License. See the LICENSE file in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
@@ -195,6 +196,106 @@ public sealed partial class Engine
         return v;
     }
 
+    // ---- bytes --------------------------------------------------------
+    // The checks every Bytes word shares. A value, a position or a length
+    // that is out of range stops the program and is never cut to fit, and
+    // each message names the word and the number at fault. They are here
+    // and not in Blob.cs because the errors gate reads this file alone.
+
+    Blob PopBytes(int line, string who)
+    {
+        Value v = Pop(line);
+        if (v.T != VType.Bytes) throw Die(line, $"{who} expects BYTES, got {Value.TypeName(v.T)}");
+        return v.Bytes!;
+    }
+
+    /// <summary>The numbers 0 to 255 as values, made once. A byte read
+    /// out of a Bytes value is one of these, so a read makes nothing.</summary>
+    static readonly Value[] ByteNums = MakeByteNums();
+
+    static Value[] MakeByteNums()
+    {
+        var nums = new Value[256];
+        for (int k = 0; k < nums.Length; k++) nums[k] = Value.OfNum(k);
+        return nums;
+    }
+
+    static bool IsWhole(double d) => d == Math.Floor(d) && !double.IsInfinity(d);
+
+    /// <summary>A number as one byte: whole, from 0 to 255.</summary>
+    static byte ByteOf(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: value {Format.Num(d)} is not a whole number");
+        if (d < 0 || d > 255) throw Die(line, $"{w}: value {Format.Num(d)} is outside 0 to 255");
+        return (byte)d;
+    }
+
+    /// <summary>A number as a bit pattern: a whole number from 0 to
+    /// 2 ^ 53 - 1, the whole numbers a Number holds exactly. Negative zero
+    /// is 0. The answer of AND, OR or XOR on two of these is one of these
+    /// too, so it goes back into a Number exactly.</summary>
+    static long BitsOf(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: value {Format.Num(d)} is not a whole number");
+        if (d < 0 || d >= 9007199254740992.0)
+            throw Die(line, $"{w}: value {Format.Num(d)} is outside 0 to 2 ^ 53 - 1");
+        return (long)d;
+    }
+
+    /// <summary>A position in a value, counted from 1, as the index
+    /// counted from 0. The message carries the length, so an off-by-one
+    /// shows.</summary>
+    static int IndexIn(double d, Blob b, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: position {Format.Num(d)} is not a whole number");
+        if (d < 1 || d > b.Length)
+            throw Die(line, $"{w}: position {Format.Num(d)} is outside a value of {b.Length} bytes");
+        return (int)d - 1;
+    }
+
+    /// <summary>A range of count bytes from start, counted from 1, as
+    /// the index of its first byte counted from 0. An empty range may
+    /// start anywhere from 1 to the length plus 1. The sum is worked out
+    /// before either number is narrowed, so nothing overflows.</summary>
+    static int RangeIn(double start, double count, Blob b, int line, string w)
+    {
+        if (!IsWhole(start)) throw Die(line, $"{w}: start {Format.Num(start)} is not a whole number");
+        if (!IsWhole(count)) throw Die(line, $"{w}: length {Format.Num(count)} is not a whole number");
+        if (start < 1) throw Die(line, $"{w}: start {Format.Num(start)} is below 1");
+        if (count < 0) throw Die(line, $"{w}: length {Format.Num(count)} is below 0");
+        if (start - 1 + count > b.Length)
+            throw Die(line, $"{w}: {Format.Num(count)} bytes from position {Format.Num(start)} run past the end of a value of {b.Length} bytes");
+        return (int)start - 1;
+    }
+
+    /// <summary>A lookup table must hold exactly one entry, or one group
+    /// of entries, for each of the 256 byte values.</summary>
+    static void TableIs(Blob table, long want, int line, string w)
+    {
+        if (table.Length != want)
+            throw Die(line, $"{w}: the table is {table.Length} bytes, and it must be {want}");
+    }
+
+    /// <summary>The length a word is about to make, checked against the
+    /// limit before any memory is asked for.</summary>
+    static int WithinLimit(long length, int line, string w)
+    {
+        if (length > Blob.MaxLength)
+            throw Die(line, $"{w}: the result would be {length} bytes, and the limit is {Blob.MaxLength}");
+        return (int)length;
+    }
+
+    /// <summary>A whole file as bytes, or null when it is longer than the
+    /// limit, decided from its length before a byte is read. A file that
+    /// cannot be opened throws what the platform throws, and each caller
+    /// answers that in its own shape.</summary>
+    static Blob? ReadBlob(string path, out long size)
+    {
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        size = f.Length;
+        return size > Blob.MaxLength ? null : Blob.ReadFrom(f, (int)size);
+    }
+
     /// <summary>For list construction: assert a compiled element left
     /// exactly one value since depth d0, and take it.</summary>
     public Value TakeOne(int d0, int line)
@@ -320,6 +421,10 @@ public sealed partial class Engine
                 return true;
             case VType.Scribbler:               // opaque mutable reference
                 return ReferenceEquals(a.Scribbler, b.Scribbler);
+            case VType.Bytes:                   // the same bytes, however each was made
+                return a.Bytes!.SameBytes(b.Bytes!);
+            case VType.Image:                   // the same kind, size and pixels
+                return a.Image!.SameAs(b.Image!);
         }
         return false;
     }
@@ -543,6 +648,34 @@ public sealed partial class Engine
             case "SGN": { double a = PopNum(line, w); PushNum(a < 0 ? -1 : a > 0 ? 1 : 0); return true; }
             case "MIN": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a < b ? a : b); return true; }
             case "MAX": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a > b ? a : b); return true; }
+
+            /* ---- bits: whole numbers below 2 ^ 53, checked and never cut ----
+               These four are in this switch, and the Bytes words are not.
+               A bit word is called in a hot loop, and a missed lookup here
+               costs it about seven percent on the bench's Bit AND line. The
+               bench showed no rise in the empty loop or in one builtin call
+               with these four cases inside, as it did with seventeen. */
+            case "BITAND":                      // ( a b -- c )
+            {
+                double bd = PopNum(line, w), ad = PopNum(line, w);
+                long a = BitsOf(ad, line, w), b = BitsOf(bd, line, w);
+                PushNum(a & b); return true;
+            }
+            case "BITOR":                       // ( a b -- c )
+            {
+                double bd = PopNum(line, w), ad = PopNum(line, w);
+                long a = BitsOf(ad, line, w), b = BitsOf(bd, line, w);
+                PushNum(a | b); return true;
+            }
+            case "BITXOR":                      // ( a b -- c )
+            {
+                double bd = PopNum(line, w), ad = PopNum(line, w);
+                long a = BitsOf(ad, line, w), b = BitsOf(bd, line, w);
+                PushNum(a ^ b); return true;
+            }
+            case "BITCOUNT":                    // ( a -- n ), the bits that are 1
+                PushNum(System.Numerics.BitOperations.PopCount((ulong)BitsOf(PopNum(line, w), line, w)));
+                return true;
             case "SQR":
             {
                 double a = PopNum(line, w);
@@ -839,6 +972,10 @@ public sealed partial class Engine
             case "PRINT":
                 Printer.PrintValue(O, Pop(line));
                 O.Write('\n');
+                return true;
+            case "WRITE":                       // ( v -- ) the value with no newline, for a prompt or a partial line
+                Printer.PrintValue(O, Pop(line));
+                O.Flush();
                 return true;
             case "READFILE":                    // ( path -- s ) whole file
             {
@@ -1143,37 +1280,6 @@ public sealed partial class Engine
             case "BSIZE":                       // ( h -- bytes )
                 PushNum(BinHandle(PopNum(line, w), line, w).Length);
                 return true;
-            case "PUTNUM":                      // ( h n -- ), 8 bytes
-            {
-                double d = PopNum(line, w);
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                f.Write(BitConverter.GetBytes(d));
-                return true;
-            }
-            case "GETNUM":                      // ( h -- n )
-            {
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                var buf = new byte[8];
-                if (f.ReadAtLeast(buf, 8, false) != 8)
-                    throw Die(line, "GETNUM: read past end of file");
-                PushNum(BitConverter.ToDouble(buf));
-                return true;
-            }
-            case "PUTBOOL":                     // ( h b -- ), 1 byte
-            {
-                byte c = PopBool(line, w) ? (byte)1 : (byte)0;
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                f.WriteByte(c);
-                return true;
-            }
-            case "GETBOOL":                     // ( h -- b )
-            {
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                int c = f.ReadByte();
-                if (c < 0) throw Die(line, "GETBOOL: read past end of file");
-                PushBool(c != 0);
-                return true;
-            }
             case "PUTSTR":                      // ( h s len -- ), fixed field
             {
                 int len = (int)PopNum(line, w);
@@ -1470,84 +1576,22 @@ public sealed partial class Engine
             }
             case "TCPSEND":                     // ( h s -- )
             {
+                // The string word. TCPSENDBYTES, in BytesBuiltin, is the
+                // same send for a Bytes value; SendAll is the shared half.
                 RequireNet(line, w);
                 string s = PopStr(line, w);
                 int sh = (int)PopNum(line, w);
-                Socket sk = SockHandle(sh, line, w);
-                if (tls[sh - 1] is SslStream sec)
-                {
-                    // Blocking, and naturally bounded by TCP itself.
-                    byte[] enc = Bytes.GetBytes(s);
-                    try { sec.Write(enc, 0, enc.Length); sec.Flush(); }
-                    catch (Exception e) when (e is not ShoddyError)
-                    {
-                        throw Die(line, $"TCPSEND: {e.Message}");
-                    }
-                    return true;
-                }
-                byte[] data = Bytes.GetBytes(s);
-                int sent = 0;
-                try
-                {
-                    while (sent < data.Length)
-                    {
-                        int n = sk.Send(data, sent, data.Length - sent,
-                                        SocketFlags.None, out SocketError err);
-                        if (n > 0) { sent += n; continue; }
-                        if (err == SocketError.WouldBlock)
-                        {
-                            // Send buffer full: wait (bounded) for it to drain
-                            // rather than spin or drop bytes.
-                            if (!sk.Poll(SendPollMicros, SelectMode.SelectWrite))
-                                throw Die(line, "TCPSEND: send timed out");
-                            continue;
-                        }
-                        throw Die(line, $"TCPSEND: {err}");
-                    }
-                }
-                catch (SocketException e)
-                {
-                    throw Die(line, $"TCPSEND: {e.SocketErrorCode}");
-                }
+                SendAll(sh, Bytes.GetBytes(s), line, w);
                 return true;
             }
             case "TCPRECV":                     // ( h max -- s ), "" when nothing pending
             {
+                // The string word. TCPRECVBYTES, in BytesBuiltin, is the
+                // same read giving Bytes; RecvSome is the shared half.
                 RequireNet(line, w);
                 int max = (int)PopNum(line, w);
                 int rh = (int)PopNum(line, w);
-                Socket sk = SockHandle(rh, line, w);
-                if (max < 1) throw Die(line, "TCPRECV: byte count must be at least 1");
-                if (tls[rh - 1] is SslStream sec)
-                {
-                    // Blocks until data, EOF or the read timeout. "" means
-                    // EOF here and ONLY EOF — there is no "nothing yet"
-                    // answer to give once records are in the way.
-                    var sbuf = new byte[max];
-                    int sn;
-                    try { sn = sec.Read(sbuf, 0, max); }
-                    catch (IOException) { throw Die(line, "TCPRECV: secure read timed out"); }
-                    catch (Exception e) when (e is not ShoddyError)
-                    {
-                        throw Die(line, $"TCPRECV: {e.Message}");
-                    }
-                    if (sn == 0) tlsEof[rh - 1] = true;
-                    PushStr(Bytes.GetString(sbuf, 0, sn));
-                    return true;
-                }
-                var buf = new byte[max];
-                int n;
-                try
-                {
-                    n = sk.Receive(buf, 0, max, SocketFlags.None, out SocketError err);
-                    if (err == SocketError.WouldBlock) { PushStr(""); return true; }
-                    if (err != SocketError.Success) throw Die(line, $"TCPRECV: {err}");
-                }
-                catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock)
-                {
-                    PushStr(""); return true;   // no data available right now
-                }
-                // n == 0 is a clean peer close: also "", disambiguated by TCPEOF
+                byte[] buf = RecvSome(rh, max, line, w, out int n);
                 PushStr(Bytes.GetString(buf, 0, n));
                 return true;
             }
@@ -2171,7 +2215,7 @@ public sealed partial class Engine
                 ScribblerHandle h = v.Scribbler!;
                 if (h.MarkClosed())             // exactly once, against window teardown too
                 {
-                    ScribblerRegistry.NoteClosed();
+                    if (!h.Canvas) ScribblerRegistry.NoteClosed();   // a canvas was never counted
                     h.OnClose?.Invoke();        // mill: destroy the window (bookkeeping done here)
                     h.Signal.Release();         // teardown release — wake any waiter
                 }
@@ -2358,6 +2402,619 @@ public sealed partial class Engine
                 return true;
             }
         }
+        return BytesBuiltin(w, line);
+    }
+
+    /// <summary>The Bytes words: a row of bytes, held packed. A change
+    /// gives a new value, and positions count from 1.
+    ///
+    /// THEY HAVE A SWITCH OF THEIR OWN, reached when the one above knows
+    /// no such word. That method is entered on every builtin call a
+    /// program makes, so its size is paid by every program. With these
+    /// seventeen cases of slice 1 inside it the bytes bench ran 100,000
+    /// calls of the old BoolBitAnd about twelve percent slower, though it
+    /// called none of them. Out here they cost a program that uses no Bytes
+    /// nothing, and a Bytes word pays one missed lookup.</summary>
+    bool BytesBuiltin(string w, int line)
+    {
+        switch (w)
+        {
+            case "BYTESNEW":                    // ( n v -- b ), n bytes of v
+            {
+                double v = PopNum(line, w), n = PopNum(line, w);
+                if (!IsWhole(n)) throw Die(line, $"{w}: length {Format.Num(n)} is not a whole number");
+                if (n < 0 || n > Blob.MaxLength)
+                    throw Die(line, $"{w}: length {Format.Num(n)} is outside 0 to {Blob.MaxLength}");
+                Push(Value.OfBytes(Blob.Filled((int)n, ByteOf(v, line, w))));
+                return true;
+            }
+            case "BYTESOF":                     // ( seq -- b ), the inverse of BYTESARRAY
+            {
+                Value a = PopSeq(line, w);
+                var made = new Blob.Builder(WithinLimit(SeqLen(a), line, w));
+                foreach (Value v in SeqValues(a, line, w))
+                {
+                    if (v.T != VType.Num)
+                        throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+                    made.Add(ByteOf(v.Num, line, w));
+                }
+                Push(Value.OfBytes(made.Done()));
+                return true;
+            }
+            case "BYTESARRAY":                  // ( b -- arr )
+            {
+                Blob b = PopBytes(line, w);
+                var res = new Value[b.Length];
+                for (int i = 0; i < res.Length; i++) res[i] = ByteNums[b.At(i)];
+                Push(Value.OfArr(res)); return true;
+            }
+            case "BYTESLEN": PushNum(PopBytes(line, w).Length); return true;
+            case "BYTEAT":                      // ( b k -- n ), 1-based
+            {
+                double k = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                Push(ByteNums[b.At(IndexIn(k, b, line, w))]); return true;
+            }
+            case "BYTESSET":                    // ( b k v -- b' ), one block copied
+            {
+                double v = PopNum(line, w), k = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                int at = IndexIn(k, b, line, w);
+                Push(Value.OfBytes(b.Set(at, ByteOf(v, line, w)))); return true;
+            }
+            case "BYTESFILL":                   // ( b start len v -- b' )
+            {
+                double v = PopNum(line, w), len = PopNum(line, w), start = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                byte fill = ByteOf(v, line, w);
+                int at = RangeIn(start, len, b, line, w);
+                Push(Value.OfBytes(b.Fill(at, (int)len, fill))); return true;
+            }
+            case "BYTESPUT":                    // ( b start src -- b' ), the length of b is kept
+            {
+                Blob src = PopBytes(line, w);
+                double start = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                int at = RangeIn(start, src.Length, b, line, w);
+                Push(Value.OfBytes(b.Put(at, src))); return true;
+            }
+            case "BYTESPART":                   // ( b start len -- b' )
+            {
+                double len = PopNum(line, w), start = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                int at = RangeIn(start, len, b, line, w);
+                Push(Value.OfBytes(b.Part(at, (int)len))); return true;
+            }
+            case "BYTESJOIN":                   // ( a b -- ab )
+            {
+                Blob b = PopBytes(line, w), a = PopBytes(line, w);
+                WithinLimit((long)a.Length + b.Length, line, w);
+                Push(Value.OfBytes(Blob.Join(a, b))); return true;
+            }
+            case "BYTESOFTEXT":                 // ( s -- b ), one byte for each character
+            {
+                // The string that READFILE and the socket words give carries
+                // one byte in each character. A character above 255 is not
+                // a byte, and keeping its low eight bits would hide that.
+                string s = PopStr(line, w);
+                var made = new Blob.Builder(WithinLimit(s.Length, line, w));
+                for (int i = 0; i < s.Length; i++)
+                {
+                    if (s[i] > 255)
+                        throw Die(line, $"{w}: character {i + 1} has code {(int)s[i]}, which is above 255");
+                    made.Add((byte)s[i]);
+                }
+                Push(Value.OfBytes(made.Done())); return true;
+            }
+            case "BYTESTEXT": PushStr(PopBytes(line, w).ToLatin1()); return true;   // ( b -- s )
+            case "BYTESLOOKUP":                 // ( b table -- b' ), byte v becomes table(v + 1)
+            {
+                Blob table = PopBytes(line, w), b = PopBytes(line, w);
+                TableIs(table, 256, line, w);
+                Push(Value.OfBytes(b.Lookup(table.ToArray()))); return true;
+            }
+            case "BYTESSPREAD":                 // ( b table n -- b' ), byte v becomes n bytes
+            {
+                double n = PopNum(line, w);
+                Blob table = PopBytes(line, w), b = PopBytes(line, w);
+                if (!IsWhole(n)) throw Die(line, $"{w}: count {Format.Num(n)} is not a whole number");
+                if (n < 1 || n > 256) throw Die(line, $"{w}: count {Format.Num(n)} is outside 1 to 256");
+                TableIs(table, 256 * (long)n, line, w);
+                WithinLimit((long)b.Length * (long)n, line, w);
+                Push(Value.OfBytes(b.Spread(table.ToArray(), (int)n))); return true;
+            }
+            case "BYTESPICK":                   // ( b order -- b' ), byte i is b(order(i))
+            {
+                Value order = PopSeq(line, w);
+                Blob b = PopBytes(line, w);
+                var made = new Blob.Builder(WithinLimit(SeqLen(order), line, w));
+                foreach (Value v in SeqValues(order, line, w))
+                {
+                    if (v.T != VType.Num)
+                        throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+                    made.Add(b.At(IndexIn(v.Num, b, line, w)));
+                }
+                Push(Value.OfBytes(made.Done())); return true;
+            }
+            case "BYTESTURN":                   // ( b k -- b' ), start at byte k + 1 and wrap round
+            {
+                double k = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                if (!IsWhole(k)) throw Die(line, $"{w}: distance {Format.Num(k)} is not a whole number");
+                if (b.Length == 0) { Push(Value.OfBytes(b)); return true; }
+                // Taken modulo the length as Wrap does, so -1 brings the
+                // last byte to the front. The remainder of two whole
+                // numbers is exact, however large k is.
+                double r = k % b.Length;
+                if (r < 0) r += b.Length;
+                Push(Value.OfBytes(b.Turn((int)r))); return true;
+            }
+            case "BYTESAND":
+            case "BYTESOR":
+            case "BYTESXOR":                    // ( a b -- c ), byte by byte
+            {
+                Blob b = PopBytes(line, w), a = PopBytes(line, w);
+                if (a.Length != b.Length)
+                    throw Die(line, $"{w}: a value of {a.Length} bytes and a value of {b.Length} bytes are not the same length");
+                Push(Value.OfBytes(Blob.Combine(a, b,
+                    w == "BYTESAND" ? Blob.BitOp.And : w == "BYTESOR" ? Blob.BitOp.Or : Blob.BitOp.Xor)));
+                return true;
+            }
+
+            case "READBYTES":                   // ( path -- b ) whole file
+            {
+                string path = PopPath(line, w);
+                Blob? read;
+                long size;
+                try { read = ReadBlob(path, out size); }
+                catch (Exception e) when (e is not ShoddyError) { throw Die(line, $"{w}: cannot open '{path}'"); }
+                if (read is null)
+                    throw Die(line, $"{w}: '{path}' is {size} bytes, and the limit is {Blob.MaxLength}");
+                Push(Value.OfBytes(read));
+                return true;
+            }
+            case "TRYREADBYTES":                // ( path -- Result )
+            {
+                // READBYTES with the failure reported, in TRYREADFILE's
+                // shape and with its phrases: Ok(bytes) or Err(why, 0).
+                string? path = PopPathOr(line, w, out string bytesAsked);
+                if (path is null)
+                {
+                    PushErrAt($"CANNOT READ '{bytesAsked}' (OUTSIDE THE FILE ROOT)");
+                    return true;
+                }
+                Blob? read;
+                try { read = ReadBlob(path, out _); }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    PushErrAt($"CANNOT READ '{bytesAsked}' ({ReadWhy(e, path)})");
+                    return true;
+                }
+                if (read is null) PushErrAt($"CANNOT READ '{bytesAsked}' (TOO LONG)");
+                else Push(Value.OfRec(Prelude.Ok, new[] { Value.OfBytes(read) }));
+                return true;
+            }
+            case "WRITEBYTES":
+            case "APPENDBYTES":                 // ( path b -- )
+            {
+                Blob b = PopBytes(line, w);
+                string path = PopPath(line, w);
+                try
+                {
+                    using var f = new FileStream(path,
+                        w == "WRITEBYTES" ? FileMode.Create : FileMode.Append, FileAccess.Write);
+                    b.WriteTo(f);
+                }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    throw Die(line, $"{w}: cannot open '{path}'");
+                }
+                return true;
+            }
+            case "TRYWRITEBYTES":               // ( path b -- ok )
+            {
+                Blob b = PopBytes(line, w);
+                string? path = PopPathOr(line, w, out _);
+                if (path is null) { PushBool(false); return true; }
+                try
+                {
+                    using var f = new FileStream(path, FileMode.Create, FileAccess.Write);
+                    b.WriteTo(f);
+                    PushBool(true);
+                }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    PushBool(false);
+                }
+                return true;
+            }
+
+            // ---- the socket twins ----
+            // TCPSEND and TCPRECV for a Bytes value: the same socket, the
+            // same stops under the word's own name, and no byte passes
+            // through a string on its way to or from the wire.
+            case "TCPSENDBYTES":                // ( h b -- )
+            {
+                RequireNet(line, w);
+                Blob b = PopBytes(line, w);
+                int sh = (int)PopNum(line, w);
+                SendAll(sh, b.ToArray(), line, w);
+                return true;
+            }
+            case "TCPRECVBYTES":                // ( h max -- b ), empty when nothing pending
+            {
+                RequireNet(line, w);
+                int max = (int)PopNum(line, w);
+                int rh = (int)PopNum(line, w);
+                byte[] buf = RecvSome(rh, max, line, w, out int n);
+                Push(Value.OfBytes(n == 0 ? Blob.Empty : Blob.From(buf.AsSpan(0, n))));
+                return true;
+            }
+            // ---- the handle table: a run of bytes at the position ----
+            case "BREAD":                       // ( h n -- b ), exactly n bytes, advancing n
+            {
+                double n = PopNum(line, w);
+                FileStream f = BinHandle(PopNum(line, w), line, w);
+                if (!IsWhole(n)) throw Die(line, $"BREAD: byte count {Format.Num(n)} is not a whole number");
+                if (n < 1) throw Die(line, "BREAD: byte count must be at least 1");
+                if (n > Blob.MaxLength) throw Die(line, $"BREAD: byte count {Format.Num(n)} is outside 1 to {Blob.MaxLength}");
+                if (f.Length - f.Position < n) throw Die(line, "BREAD: read past end of file");
+                Push(Value.OfBytes(Blob.ReadFrom(f, (int)n)));
+                return true;
+            }
+            case "BWRITE":                      // ( h b -- ), every byte, advancing by the length
+            {
+                Blob b = PopBytes(line, w);
+                FileStream f = BinHandle(PopNum(line, w), line, w);
+                b.WriteTo(f);
+                return true;
+            }
+            // ---- a Number as eight bytes: the IEEE double, lowest byte first ----
+            case "BYTESOFNUM":                  // ( x -- b )
+            {
+                Span<byte> eight = stackalloc byte[8];
+                BinaryPrimitives.WriteDoubleLittleEndian(eight, PopNum(line, w));
+                Push(Value.OfBytes(Blob.From(eight)));
+                return true;
+            }
+            case "NUMOFBYTES":                  // ( b -- x )
+            {
+                Blob b = PopBytes(line, w);
+                if (b.Length != 8) throw Die(line, $"NUMOFBYTES: a Number is 8 bytes, got {b.Length}");
+                Span<byte> eight = stackalloc byte[8];
+                b.CopyTo(0, eight);
+                PushNum(BinaryPrimitives.ReadDoubleLittleEndian(eight));
+                return true;
+            }
+        }
+        return ImageBuiltin(w, line);
+    }
+
+    // ---- sockets: the halves the string words and the Bytes words share ----
+
+    /// <summary>The whole of a send: every byte of data to handle sh,
+    /// secured or plain. TCPSEND and TCPSENDBYTES differ only in where
+    /// the bytes came from, so the stops carry the calling word's name.</summary>
+    void SendAll(int sh, byte[] data, int line, string w)
+    {
+        Socket sk = SockHandle(sh, line, w);
+        if (tls[sh - 1] is SslStream sec)
+        {
+            // Blocking, and naturally bounded by TCP itself.
+            try { sec.Write(data, 0, data.Length); sec.Flush(); }
+            catch (Exception e) when (e is not ShoddyError)
+            {
+                throw Die(line, $"{w}: {e.Message}");
+            }
+            return;
+        }
+        int sent = 0;
+        try
+        {
+            while (sent < data.Length)
+            {
+                int n = sk.Send(data, sent, data.Length - sent,
+                                SocketFlags.None, out SocketError err);
+                if (n > 0) { sent += n; continue; }
+                if (err == SocketError.WouldBlock)
+                {
+                    // Send buffer full: wait (bounded) for it to drain
+                    // rather than spin or drop bytes.
+                    if (!sk.Poll(SendPollMicros, SelectMode.SelectWrite))
+                        throw Die(line, $"{w}: send timed out");
+                    continue;
+                }
+                throw Die(line, $"{w}: {err}");
+            }
+        }
+        catch (SocketException e)
+        {
+            throw Die(line, $"{w}: {e.SocketErrorCode}");
+        }
+    }
+
+    /// <summary>The whole of a read: up to max bytes from handle rh into
+    /// a fresh array, with n the count that arrived. n is 0 when nothing
+    /// is pending on a plain socket and at end of input on either kind;
+    /// TCPEOF tells those apart. TCPRECV and TCPRECVBYTES differ only in
+    /// what they make of the array, so the stops carry the calling
+    /// word's name.</summary>
+    byte[] RecvSome(int rh, int max, int line, string w, out int n)
+    {
+        Socket sk = SockHandle(rh, line, w);
+        if (max < 1) throw Die(line, $"{w}: byte count must be at least 1");
+        var buf = new byte[max];
+        if (tls[rh - 1] is SslStream sec)
+        {
+            // Blocks until data, EOF or the read timeout. 0 means EOF here
+            // and ONLY EOF: there is no "nothing yet" answer to give once
+            // records are in the way.
+            try { n = sec.Read(buf, 0, max); }
+            catch (IOException) { throw Die(line, $"{w}: secure read timed out"); }
+            catch (Exception e) when (e is not ShoddyError)
+            {
+                throw Die(line, $"{w}: {e.Message}");
+            }
+            if (n == 0) tlsEof[rh - 1] = true;
+            return buf;
+        }
+        try
+        {
+            n = sk.Receive(buf, 0, max, SocketFlags.None, out SocketError err);
+            if (err == SocketError.WouldBlock) { n = 0; return buf; }
+            if (err != SocketError.Success) throw Die(line, $"{w}: {err}");
+        }
+        catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock)
+        {
+            n = 0;                              // no data available right now
+        }
+        // n == 0 is a clean peer close too, disambiguated by TCPEOF
+        return buf;
+    }
+
+    // ---- images -------------------------------------------------------
+    // The checks the colour and image words share. A side, a position or
+    // a colour that is out of range stops the program and is never cut to
+    // fit, and each message names the word and the number at fault. They
+    // are here and not in Pixmap.cs because the errors gate reads this file
+    // alone.
+
+    Pixmap PopImage(int line, string who)
+    {
+        Value v = Pop(line);
+        if (v.T != VType.Image) throw Die(line, $"{who} expects IMAGE, got {Value.TypeName(v.T)}");
+        return v.Image!;
+    }
+
+    /// <summary>One part of a colour, read as SCRIBBLERPIXEL reads a
+    /// channel: cut toward zero, held at 0 and 255, and 0 when it is not
+    /// a number.</summary>
+    static byte PartOf(double d) =>
+        double.IsNaN(d) || d <= 0 ? (byte)0 : d >= 255 ? (byte)255 : (byte)d;
+
+    /// <summary>A number as a colour: a whole number from 0 to 4294967295,
+    /// red in the highest byte and alpha in the lowest.</summary>
+    static uint ColorOf(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: colour {Format.Num(d)} is not a whole number");
+        if (d < 0 || d > uint.MaxValue)
+            throw Die(line, $"{w}: colour {Format.Num(d)} is outside 0 to 4294967295");
+        return (uint)d;
+    }
+
+    /// <summary>A palette: a list or an array of colours, entry 1 the
+    /// colour for index 0.</summary>
+    uint[] PaletteOf(Value seq, int line, string w)
+    {
+        var table = new uint[SeqLen(seq)];
+        int k = 0;
+        foreach (Value v in SeqValues(seq, line, w))
+        {
+            if (v.T != VType.Num) throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+            table[k++] = ColorOf(v.Num, line, w);
+        }
+        return table;
+    }
+
+    /// <summary>One side of an image: a whole number from 1 to 16,384.</summary>
+    static int SideOf(double d, string which, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w}: {which} {Format.Num(d)} is not a whole number");
+        if (d < 1 || d > Pixmap.MaxSide)
+            throw Die(line, $"{w}: {which} {Format.Num(d)} is outside 1 to {Pixmap.MaxSide}");
+        return (int)d;
+    }
+
+    /// <summary>Both sides of an image, the width first, and its pixel
+    /// count under the limit, all checked before any memory is asked for.</summary>
+    static (int Width, int Height) SizeOf(double width, double height, int line, string w)
+    {
+        int wd = SideOf(width, "width", line, w), ht = SideOf(height, "height", line, w);
+        if ((long)wd * ht > Pixmap.MaxPixels)
+            throw Die(line, $"{w}: {wd} by {ht} is {(long)wd * ht} pixels, above the limit of {Pixmap.MaxPixels}");
+        return (wd, ht);
+    }
+
+    /// <summary>A position in an image, counted from 0: whole, and inside.</summary>
+    static (int X, int Y) PositionIn(double x, double y, Pixmap p, int line, string w)
+    {
+        if (!IsWhole(x) || !IsWhole(y))
+            throw Die(line, $"{w}: position ({Format.Num(x)}, {Format.Num(y)}) is not a whole number");
+        if (x < 0 || y < 0 || x >= p.Width || y >= p.Height)
+            throw Die(line, $"{w}: position ({Format.Num(x)}, {Format.Num(y)}) is outside an image of {p.Width} by {p.Height}");
+        return ((int)x, (int)y);
+    }
+
+    /// <summary>The one pixel format a Bytes value and an image pass
+    /// through: "index", one byte for one index.</summary>
+    static void FormatIs(string format, int line, string w)
+    {
+        if (format != "index")
+            throw Die(line, $"{w}: format \"{format}\" is not known; the one format is \"index\"");
+    }
+
+    /// <summary>The colour and image words. A colour is a Number that
+    /// packs four parts; an image is a value that never changes once made,
+    /// full colour or indexed; a canvas is a scribbler with no window.
+    ///
+    /// THEY HAVE THE THIRD SWITCH, reached when BytesBuiltin knows no such
+    /// word, for the reason BytesBuiltin gives: a case out here costs a
+    /// program that draws nothing nothing.</summary>
+    bool ImageBuiltin(string w, int line)
+    {
+        switch (w)
+        {
+            case "COLOR":                       // ( r g b -- c ), alpha 255
+            {
+                byte b = PartOf(PopNum(line, w)), g = PartOf(PopNum(line, w)), r = PartOf(PopNum(line, w));
+                PushNum(Pixmap.Pack(r, g, b, 255));
+                return true;
+            }
+            case "COLORA":                      // ( r g b a -- c )
+            {
+                byte a = PartOf(PopNum(line, w)), b = PartOf(PopNum(line, w));
+                byte g = PartOf(PopNum(line, w)), r = PartOf(PopNum(line, w));
+                PushNum(Pixmap.Pack(r, g, b, a));
+                return true;
+            }
+            case "REDOF": PushNum(ColorOf(PopNum(line, w), line, w) >> 24); return true;
+            case "GREENOF": PushNum((ColorOf(PopNum(line, w), line, w) >> 16) & 255); return true;
+            case "BLUEOF": PushNum((ColorOf(PopNum(line, w), line, w) >> 8) & 255); return true;
+            case "ALPHAOF": PushNum(ColorOf(PopNum(line, w), line, w) & 255); return true;
+
+            case "IMAGENEW":                    // ( w h c -- img ), full colour, every pixel c
+            {
+                double c = PopNum(line, w), height = PopNum(line, w), width = PopNum(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                Push(Value.OfImage(Pixmap.Filled(wd, ht, ColorOf(c, line, w))));
+                return true;
+            }
+            case "IMAGEOF":                     // ( sc -- img ), the buffer as it stands, alpha 255
+            {
+                ScribblerHandle h = PopScrib(line, w).Scribbler!;
+                Push(Value.OfImage(Pixmap.OfBuffer(h.Width, h.Height, h.Pixels)));
+                return true;
+            }
+            case "IMAGEFROM":                   // ( w h f -- img ), pixel (x, y) is f(x, y)
+            {
+                Value f = PopFunc(line, w);
+                double height = PopNum(line, w), width = PopNum(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                var colors = new uint[wd * ht];
+                int k = 0;
+                for (int y = 0; y < ht; y++)
+                    for (int x = 0; x < wd; x++)
+                    {
+                        int d0 = Stk.Count;
+                        PushNum(x);
+                        PushNum(y);
+                        CallQuot(f);
+                        if (Stk.Count != d0 + 1)
+                            throw Die(line, "IMAGEFROM: the function must yield exactly one value");
+                        Value v = Pop(line);
+                        if (v.T != VType.Num) throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
+                        colors[k++] = ColorOf(v.Num, line, w);
+                    }
+                Push(Value.OfImage(Pixmap.FromColors(wd, ht, colors)));
+                return true;
+            }
+            case "IMAGEPART":                   // ( img x y w h -- img' ), the same kind
+            {
+                double height = PopNum(line, w), width = PopNum(line, w), y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                if (!IsWhole(x) || !IsWhole(y))
+                    throw Die(line, $"{w}: position ({Format.Num(x)}, {Format.Num(y)}) is not a whole number");
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                if (x < 0 || y < 0 || x + wd > p.Width || y + ht > p.Height)
+                    throw Die(line, $"{w}: a part of {wd} by {ht} at ({Format.Num(x)}, {Format.Num(y)}) runs past the edge of an image of {p.Width} by {p.Height}");
+                Push(Value.OfImage(p.Part((int)x, (int)y, wd, ht)));
+                return true;
+            }
+            case "IMAGEFLIP":                   // ( img across down -- img' ), the same kind
+            {
+                bool down = PopBool(line, w), across = PopBool(line, w);
+                Push(Value.OfImage(PopImage(line, w).Flip(across, down)));
+                return true;
+            }
+            case "IMAGECOLORED":                // ( img palette -- img' ), indexed to full colour
+            {
+                Value pal = PopSeq(line, w);
+                Pixmap p = PopImage(line, w);
+                if (!p.Indexed)
+                    throw Die(line, "IMAGECOLORED: the image is full colour, and this word colours an indexed one");
+                Push(Value.OfImage(p.Colored(PaletteOf(pal, line, w))));
+                return true;
+            }
+            case "IMAGEWIDTH": PushNum(PopImage(line, w).Width); return true;
+            case "IMAGEHEIGHT": PushNum(PopImage(line, w).Height); return true;
+            case "IMAGECOLOR":                  // ( img x y -- c ), the index of an indexed image
+            {
+                double y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                (int px, int py) = PositionIn(x, y, p, line, w);
+                PushNum(p.At(px, py));
+                return true;
+            }
+            case "IMAGEOFBYTES":                // ( b w h format -- img ), indexed, one byte one index
+            {
+                string format = PopStr(line, w);
+                double height = PopNum(line, w), width = PopNum(line, w);
+                Blob b = PopBytes(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                FormatIs(format, line, w);
+                long need = (long)wd * ht;
+                if (b.Length != need)
+                    throw Die(line, $"{w}: {b.Length} bytes cannot make an image of {wd} by {ht}, which needs {need}");
+                Push(Value.OfImage(Pixmap.FromIndexes(wd, ht, b.ToArray())));
+                return true;
+            }
+            case "IMAGEBYTES":                  // ( img format -- b ), the indexes row by row
+            {
+                string format = PopStr(line, w);
+                Pixmap p = PopImage(line, w);
+                FormatIs(format, line, w);
+                if (!p.Indexed)
+                    throw Die(line, "IMAGEBYTES: the image is full colour, and only an indexed image has bytes");
+                Push(Value.OfBytes(Blob.From(p.Indexes)));
+                return true;
+            }
+
+            case "SCRIBBLERIMAGE":              // ( sc img x y w h -- sc ), full colour, blended by alpha
+            {
+                double height = PopNum(line, w), width = PopNum(line, w), y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                Value v = PopScrib(line, w);
+                if (p.Indexed)
+                    throw Die(line, "SCRIBBLERIMAGE: the image is indexed, and this word draws a full-colour one");
+                p.DrawInto(v.Scribbler!, x, y, width, height, null);
+                Push(v);
+                return true;
+            }
+            case "SCRIBBLERINDEXED":            // ( sc img x y w h palette -- sc ), index i as entry i + 1
+            {
+                Value pal = PopSeq(line, w);
+                double height = PopNum(line, w), width = PopNum(line, w), y = PopNum(line, w), x = PopNum(line, w);
+                Pixmap p = PopImage(line, w);
+                Value v = PopScrib(line, w);
+                if (!p.Indexed)
+                    throw Die(line, "SCRIBBLERINDEXED: the image is full colour, and this word draws an indexed one");
+                p.DrawInto(v.Scribbler!, x, y, width, height, PaletteOf(pal, line, w));
+                Push(v);
+                return true;
+            }
+            case "SCRIBBLERCANVAS":             // ( w h -- sc ), a scribbler with no window, on every host
+            {
+                // Not counted as an open window: the INPUT guard exists for
+                // a console blocked by a window, and a canvas blocks nothing.
+                double height = PopNum(line, w), width = PopNum(line, w);
+                (int wd, int ht) = SizeOf(width, height, line, w);
+                Push(Value.OfScribbler(new ScribblerHandle
+                {
+                    Width = wd, Height = ht, Pixels = new byte[wd * ht * 4], Canvas = true,
+                }));
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2404,7 +3061,9 @@ public sealed partial class Engine
     });
 
     /// <summary>The full builtin vocabulary — used by the compiler to
-    /// resolve words at weave time. Must match the switch above.</summary>
+    /// resolve words at weave time. Must match the three switches above:
+    /// Builtin, BytesBuiltin, which it falls through to, and ImageBuiltin
+    /// after that.</summary>
     public static readonly HashSet<string> BuiltinWords = new()
     {
         "DUP", "DROP", "SWAP", "OVER", "ROT", "NIP", "TUCK", "DEPTH",
@@ -2412,19 +3071,30 @@ public sealed partial class Engine
         "FLOOR", "CEIL", "ROUND", "FIX", "^", "SIN", "COS", "TAN", "ATN", "ATN2",
         "ASIN", "ACOS", "TANH", "EXP", "LOG", "LOG10", "PI", "RND", "SEED",
         "ERF", "GAMMAP", "BETAI",
+        "BITAND", "BITOR", "BITXOR", "BITCOUNT",
         "ERROR", "ASSERT", "INSTR",
         "=", "<>", "<", ">", "<=", ">=",
         "AND", "OR", "NOT", "TRUE", "FALSE",
         "&", "LEN", "STR", "VAL", "ISNUMERIC", "VALOR", "LEFT", "RIGHT", "MID", "CHR", "ASC",
         "CODES", "FROMCODES", "CODEAT", "INSTRFROM",
         "UPPER", "LOWER", "JOIN", "SPLIT",
-        "PRINT", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
+        "BYTESNEW", "BYTESOF", "BYTESARRAY", "BYTESLEN", "BYTEAT",
+        "BYTESSET", "BYTESFILL", "BYTESPUT", "BYTESPART", "BYTESJOIN",
+        "BYTESOFTEXT", "BYTESTEXT", "BYTESOFNUM", "NUMOFBYTES",
+        "BYTESLOOKUP", "BYTESSPREAD", "BYTESPICK", "BYTESTURN",
+        "BYTESAND", "BYTESOR", "BYTESXOR",
+        "READBYTES", "TRYREADBYTES", "WRITEBYTES", "TRYWRITEBYTES", "APPENDBYTES",
+        "COLOR", "COLORA", "REDOF", "GREENOF", "BLUEOF", "ALPHAOF",
+        "IMAGENEW", "IMAGEOF", "IMAGEFROM", "IMAGEPART", "IMAGEFLIP", "IMAGECOLORED",
+        "IMAGEWIDTH", "IMAGEHEIGHT", "IMAGECOLOR", "IMAGEOFBYTES", "IMAGEBYTES",
+        "PRINT", "WRITE", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
         "TRYWRITEFILE", "FILEEXISTS",
         "DELETEFILE", "TRYDELETEFILE",
         "BOPEN", "TRYBOPEN", "BCLOSE", "SEEK", "BPOS", "BSIZE",
-        "PUTNUM", "GETNUM", "PUTBOOL", "GETBOOL", "PUTSTR", "GETSTR",
+        "BREAD", "BWRITE", "PUTSTR", "GETSTR",
         "TCPCONNECT", "TRYTCPCONNECT", "TRYTCPREQUEST", "NETALLOWED",
         "TCPLISTEN", "TCPACCEPT", "TCPSEND", "TCPRECV",
+        "TCPSENDBYTES", "TCPRECVBYTES",
         "TCPEOF", "TCPPOLL", "TCPPEER", "TCPCLOSE", "TCPSECURE",
         "INPUT", "INPUTLINE", "INKEY", "ARGS",
         "CALL", "IFTE", "MAP", "FILTER", "FOLD", "EACH", "TIMES", "RANGE",
@@ -2437,6 +3107,7 @@ public sealed partial class Engine
         "SCRIBBLERGETPIXEL", "SCRIBBLERWIDTH", "SCRIBBLERHEIGHT",
         "SCRIBBLERBLIT", "SCRIBBLERCLOSE", "SCRIBBLERTITLE", "SCRIBBLERPOLL",
         "SCRIBBLERWAIT", "SCRIBBLERSETINTERVAL", "SCRIBBLERSAVE", "SCRIBBLERPLACE",
+        "SCRIBBLERIMAGE", "SCRIBBLERINDEXED", "SCRIBBLERCANVAS",
         "SOUND", "NOTEON", "NOTEOFF", "SOUNDQUEUE", "SOUNDQUEUED",
         "SOUNDSTOP", "SOUNDGAIN", "SOUNDWAVE",
     };

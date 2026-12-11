@@ -15,7 +15,8 @@ Rem program woven with `mill weave` and run as `dotnet FILE.dll` has no
 Rem window backend in the process, so ScribblerOpen raises there (as it
 Rem does under `mill dap`). Everything that only touches the buffer —
 Rem the drawing words below, ScribblerGetPixel, Width/Height — works
-Rem headless.
+Rem headless. ScribblerCanvas gives a scribbler with no window on any
+Rem host, so a program that only draws and saves needs no window at all.
 Rem
 Rem Every constructor here is prefixed Scribbler: names fold to
 Rem uppercase and vt100.shoddy already exports KeyUp/KeyDown as Vt100Key
@@ -115,6 +116,114 @@ Rem     The same, but BLOCKS until an event arrives — at zero CPU, which
 Rem     is what makes an idle program idle. It ABORTS headless, since
 Rem     nothing would ever wake it.
 
+Rem ---- colours and images ----
+Rem
+Rem A COLOUR IS ONE NUMBER that packs red, green, blue and alpha:
+Rem ((r * 256 + g) * 256 + b) * 256 + a, red the highest byte and alpha
+Rem the lowest, the order of the pixel buffer and of a PNG. Two colours
+Rem made from the same parts are equal, and a palette is an ordinary
+Rem array or list of them. A machine may hold a palette in a top-level
+Rem Let made with Color or ColorA.
+Rem
+Rem AN IMAGE IS A VALUE, full colour or indexed, and it never changes
+Rem once made: a word that changes one gives a new image. Positions in
+Rem an image count from 0, as in a scribbler. Each side is 1 to 16,384
+Rem and an image holds at most 67,108,864 pixels. Print shows
+Rem Image(8, 4), or Image(8, 4, "index") for an indexed one.
+
+Rem Color(r As Number, g As Number, b As Number) As Number
+Rem                                                   ( r g b -- c )
+Rem ColorA(r As Number, g As Number, b As Number, a As Number) As Number
+Rem                                                   ( r g b a -- c )
+Rem     A colour from its parts. Color sets alpha 255. Each part is cut
+Rem     toward zero and held at 0 to 255, as ScribblerPixel reads a
+Rem     channel. ColorA(0, 0, 0, 0) is 0, the see-through colour.
+
+Rem RedOf(c As Number) As Number                      ( c -- n )
+Rem GreenOf(c As Number) As Number                    ( c -- n )
+Rem BlueOf(c As Number) As Number                     ( c -- n )
+Rem AlphaOf(c As Number) As Number                    ( c -- n )
+Rem     One part of a colour. A colour that is not a whole number from 0
+Rem     to 4,294,967,295 ABORTS, here and in every word that takes one.
+
+Rem ImageNew(w As Number, h As Number, c As Number) As Image
+Rem                                                   ( w h c -- img )
+Rem     A full-colour image, every pixel c.
+
+Rem ImageOf(sc As Scribbler) As Image                 ( sc -- img )
+Rem     The buffer as it stands, as a full-colour image with every
+Rem     pixel's alpha 255. Later drawing on sc does not change it.
+
+Rem ImageFrom(w As Number, h As Number, f As Quotation) As Image
+Rem                                                   ( w h f -- img )
+Rem     A full-colour image whose pixel (x, y) is the colour f(x, y)
+Rem     gives. f is called once for each pixel, row by row, and must
+Rem     leave exactly one value.
+
+Rem ImagePart(img As Image, x As Number, y As Number, w As Number, h As Number) As Image
+Rem                                                   ( img x y w h -- img' )
+Rem     The w by h pixels from (x, y), of the same kind as img. A part
+Rem     that reaches outside the image ABORTS.
+
+Rem ImageFlip(img As Image, across As Boolean, down As Boolean) As Image
+Rem                                                   ( img across down -- img' )
+Rem     Mirrored left to right, top to bottom, or both. The same kind.
+
+Rem ImageColored(img As Image, palette As Array Of Number) As Image
+Rem                                                   ( img palette -- img' )
+Rem     An indexed image as a full-colour one: index i takes entry i + 1
+Rem     of the palette, an array or a list of colours, and an index past
+Rem     the end is 0. No word turns a full-colour image back.
+
+Rem ImageWidth(img As Image) As Number                ( img -- n )
+Rem ImageHeight(img As Image) As Number               ( img -- n )
+Rem     The image's size in pixels.
+
+Rem ImageColor(img As Image, x As Number, y As Number) As Number
+Rem                                                   ( img x y -- c )
+Rem     The colour at (x, y), or the index of an indexed image. A
+Rem     position outside the image ABORTS, unlike ScribblerGetPixel.
+
+Rem ImageOfBytes(b As Bytes, w As Number, h As Number, format As String) As Image
+Rem                                                   ( b w h format -- img )
+Rem     An indexed image from bytes: one byte is one index, row by row
+Rem     from the top, and b is w times h long. The format is the name
+Rem     "index", the one format there is; any other name ABORTS. This
+Rem     is how an emulated screen becomes a picture in one call.
+
+Rem ImageBytes(img As Image, format As String) As Bytes
+Rem                                                   ( img format -- b )
+Rem     The indexes of an indexed image, row by row, in the format
+Rem     "index". A full-colour image has no bytes and ABORTS.
+
+Rem ScribblerImage(sc As Scribbler, img As Image, x As Number, y As Number, w As Number, h As Number) As Scribbler
+Rem                                                   ( sc img x y w h -- sc )
+Rem     Draw a full-colour image at (x, y), scaled to w by h: pixel
+Rem     (dx, dy) of the box takes the image pixel at
+Rem     (floor(dx * iw / w), floor(dy * ih / h)). Each source pixel is
+Rem     blended by its alpha: a channel becomes
+Rem     (src * a + dst * (255 - a) + 127) / 255, cut to a whole number;
+Rem     alpha 0 leaves the buffer as it was and alpha 255 replaces it.
+Rem     The box is cut to the buffer first, so a box of any size costs at
+Rem     most the buffer's pixels; a w or h of 0 or less draws nothing.
+
+Rem ScribblerIndexed(sc As Scribbler, img As Image, x As Number, y As Number, w As Number, h As Number, palette As Array Of Number) As Scribbler
+Rem                                                   ( sc img x y w h palette -- sc )
+Rem     The same draw for an indexed image: index i shows as entry
+Rem     i + 1 of the palette, an array or a list of colours. An entry
+Rem     whose alpha is 0, and an index past the end of the palette,
+Rem     draw nothing. A palette change is the same image drawn again.
+
+Rem ScribblerCanvas(w As Number, h As Number) As Scribbler
+Rem                                                   ( w h -- sc )
+Rem     A scribbler with no window, on every host, including one where
+Rem     ScribblerOpen ABORTS. Every drawing word and ScribblerSave work
+Rem     on it; ScribblerBlit, ScribblerTitle, ScribblerPlace and
+Rem     ScribblerSetInterval return it and do nothing; ScribblerPoll
+Rem     gives no event, and ScribblerWait ABORTS as it does with no
+Rem     window. A canvas is not an open window: Input works while one
+Rem     exists, and ScribblerClose on one changes no count.
+
 Rem ---- and three that reach a window by SLOT NUMBER ----
 Rem
 Rem A Scribbler is its own value kind, so unlike a file handle it cannot
@@ -141,11 +250,23 @@ Rem ---- this machine's own words --------------------------------------
 
 Rem ---- events --------------------------------------------------------
 
-Rem Key in ScribblerKeyDown/Up is a stable Shoddy key code (letters and
-Rem digits sit on their ASCII codes; Enter 13, Escape 27, Backspace 8,
-Rem Tab 9, Space 32; Insert 256, Delete 257, Home 258, End 259, PageUp
-Rem 260, PageDown 261, Left 262, Right 263, Up 264, Down 265; F1-F12
-Rem 281-292; modifiers 301-308; unmapped keys report 0). Ch in
+Rem Key in ScribblerKeyDown/Up is a stable Shoddy key code naming a
+Rem PHYSICAL key, never a character:
+Rem   letters A-Z 65-90 and top-row digits 0-9 48-57, on their ASCII codes
+Rem   Backspace 8, Tab 9, Enter 13, Escape 27, Space 32
+Rem   punctuation on the ASCII code of the unshifted US character:
+Rem     ' 39  , 44  - 45  . 46  / 47  ; 59  = 61  [ 91  \ 92  ] 93  ` 96
+Rem     (keys go by position: a UK board's #~ key is 92, the key a US
+Rem     board has there, and its extra \| key left of Z is 266)
+Rem   Insert 256, Delete 257, Home 258, End 259, PageUp 260, PageDown
+Rem     261, Left 262, Right 263, Up 264, Down 265
+Rem   F1-F12 281-292
+Rem   LeftShift 301, RightShift 302, LeftCtrl 303, RightCtrl 304,
+Rem     LeftAlt 305, RightAlt 306, LeftSuper 307, RightSuper 308
+Rem   keypad 0-9 320-329, . 330, + 331, - 332, * 333, / 334, Enter 335,
+Rem     whatever the NumLock state, and never the main-block code
+Rem   unmapped keys report 0
+Rem Ch in
 Rem ScribblerTyped is the CHARACTER the user produced — layout, shift
 Rem and IME already applied — and is never derived from Key: "the D key
 Rem went down" and "the user produced a d" are different questions.

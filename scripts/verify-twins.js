@@ -71,9 +71,13 @@ const SINGLETONS = {
   // reason written down.)
 };
 
+// sandbox/ is the folder .gitignore sets aside for untracked work. Nothing
+// in it ships, so a script there owes nobody a twin. It is skipped by name
+// and the rest of the tree is still walked from the filesystem, so a new
+// script anywhere else is seen before it is added.
 const SKIP = new Set([
   "node_modules", ".git", "bin", "obj", "artifacts", ".release-state",
-  "vscode-shoddy",
+  "vscode-shoddy", "sandbox",
 ]);
 
 function walk(dir, found = []) {

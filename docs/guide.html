@@ -339,7 +339,7 @@ Def EvenSquareSum(n As Number) As Number
 <li><strong>math</strong>: more number words.</li>
 <li><strong>random</strong>: words for chance.</li>
 <li><strong>clock</strong>: words for time.</li>
-<li><strong>bool</strong>: the binary layer: number bases, bit operations, masks and fields, two's complement (the way computers store negative whole numbers), and truth tables. It is why you do not miss the bitwise operators Shoddy does not have.</li>
+<li><strong>bool</strong>: the binary layer: number bases, bit operations, masks and fields, two's complement (the way computers store negative whole numbers), and truth tables. Shoddy has no bitwise operators. It has four bit builtins, <code>BitAnd</code>, <code>BitOr</code>, <code>BitXor</code> and <code>BitCount</code>, and bool builds the rest on them.</li>
 <li><strong>money</strong>: keeps currency exact.</li>
 <li><strong>dict</strong>: key/value lookup: store a value under a key, get it back by that key.</li>
 <li><strong>json</strong>: reads and writes JSON, the text format web services trade, on top of dict.</li>
@@ -477,14 +477,14 @@ Def LoadRoster(path As String) As List Of Student
 <p>Have <code>Main</code> call <code>LoadRoster</code> before asking for students, and <code>SaveRoster</code> after the report. Now the roster survives between runs, as ordinary text (<code>ADA,96</code> per line) you can open in any editor. Notice the shape: a record becomes a string with <code>&amp;</code>, and a string becomes a record with <code>Split</code> and <code>Val</code>. <code>Map</code> carries the whole roster each way.</p>
 <p>But text has a limit: to change one score you load, change, and rewrite <em>the whole file</em>. For thirty students, fine. For a million records, there is the other kind.</p>
 <p><strong>Binary, random access.</strong> This comes from classic BASIC&rsquo;s record files. <code>BOpen(path)</code> opens a file for reading <em>and</em> writing, creating it if absent. It hands back a <em>handle</em>: a Number that stands for the open file, and that you pass to every other word. Up to 16 files can be open at once, each until its <code>BClose(h)</code>. Inside the file every byte has a position, numbered from 1. <code>Seek(h, pos)</code> jumps to one, <code>BPos(h)</code> says where you are, and <code>BSize(h)</code> says how big the file is.</p>
-<p>Reading and writing go through typed pairs, and each pair advances the position as it works. <code>PutNum</code>/<code>GetNum</code> move a Number as 8 bytes. <code>PutBool</code>/<code>GetBool</code> move a Boolean as 1 byte. <code>PutStr(h, s, Len)</code>/<code>GetStr(h, Len)</code> move a <em>fixed-length</em> field: exactly <code>Len</code> bytes, zero-padded on the way in, padding stripped on the way out. A string too long for its field is an error: Shoddy aborts rather than silently cut your data short. So is reading past the end of the file.</p>
+<p>Reading and writing go through transfer words, and each advances the position as it works. <code>BWrite(h, b)</code>/<code>BRead(h, n)</code> move a run of bytes as a <a href="machines/bytes.html">Bytes</a> value, and <code>BytesOfNum</code>/<code>NumOfBytes</code> turn a Number into its 8 bytes and back, so <code>BWrite(f, BytesOfNum(x))</code> writes a Number and <code>NumOfBytes(BRead(f, 8))</code> reads one. A Boolean is one byte, 0 or 1. <code>PutStr(h, s, Len)</code>/<code>GetStr(h, Len)</code> move a <em>fixed-length</em> field: exactly <code>Len</code> bytes, zero-padded on the way in, padding stripped on the way out. A string too long for its field is an error: Shoddy aborts rather than silently cut your data short. So is reading past the end of the file.</p>
 <p>Why fixed lengths? Because they make every record the same size, and same-size records make finding one <em>arithmetic</em>. A Name(12) + Score(8) student is 20 bytes, so record <em>k</em> starts at byte <code>1 + (k - 1) * 20</code>:</p>
 <pre class="basic"><code>Def WrStudent(f As Number, s As Student)
     PutStr(f, Name(s), 12)               &#39; exactly 12 bytes, zero-padded
-    PutNum(f, Score(s))                  &#39; exactly 8
+    BWrite(f, BytesOfNum(Score(s)))      &#39; exactly 8
 
 Def RdStudent(f As Number) As Student
-    Student(GetStr(f, 12), GetNum(f))
+    Student(GetStr(f, 12), NumOfBytes(BRead(f, 8)))
 
 Def SaveClass(path As String, roster As List Of Student)
     If FileExists(path) Then
@@ -496,7 +496,7 @@ Def SaveClass(path As String, roster As List Of Student)
 Def SetScore(path As String, k As Number, score As Number)
     Let f = BOpen(path)
     Seek(f, 1 + (k - 1) * 20 + 12)       &#39; record k, skip past the name
-    PutNum(f, score)
+    BWrite(f, BytesOfNum(score))
     BClose(f)</code></pre>
 <p>Look at <code>SetScore</code>. It changes student <em>k</em>&rsquo;s score by writing <strong>eight bytes</strong>, wherever they live, record 3 of 30 or record 900,000 of a million. It never reads, rewrites or even touches the rest of the file. That trick is the foundation every database stands on, and you wrote it in five lines. When you do this for real, <code>recio.shoddy</code> does the offset sums for you (<code>GetRec</code>, <code>PutRec</code>, <code>AppendRec</code>, <code>AllRecs</code>; <a href="machines/recio.html">its page</a> works this same student file). And <code>isam.shoddy</code> goes one further: it finds records by <em>key</em> (&ldquo;GRACE&rdquo;) instead of by number.</p>
 <p><strong>A file format of your own.</strong> Records are not the only thing binary files are for. The same words also <em>serialize</em>: they turn a value into bytes today, and back into the same value tomorrow. Every binary format ever designed follows the same recipe. First comes a <em>header</em>, which says what the file is and how much follows. Then comes the payload. And the loader checks the header before trusting a single byte. In full:</p>
@@ -506,21 +506,21 @@ Def SaveNums(path As String, xs As List Of Number)
     If FileExists(path) Then
         DeleteFile(path)
     Let f = BOpen(path)
-    PutNum(f, numsMagic)                 &#39; &quot;this is one of ours&quot;
-    PutNum(f, Length(xs))                &#39; how many numbers follow
-    Each(xs, Fn(x) =&gt; PutNum(f, x))
+    BWrite(f, BytesOfNum(numsMagic))     &#39; &quot;this is one of ours&quot;
+    BWrite(f, BytesOfNum(Length(xs)))    &#39; how many numbers follow
+    Each(xs, Fn(x) =&gt; BWrite(f, BytesOfNum(x)))
     BClose(f)
 
 Def LoadNums(path As String) As List Of Number
     Let f = BOpen(path)
-    If BSize(f) &lt; 16 Or GetNum(f) &lt;&gt; numsMagic Then
+    If BSize(f) &lt; 16 Or NumOfBytes(BRead(f, 8)) &lt;&gt; numsMagic Then
         Error(&quot;NOT A NUMS FILE: &quot; &amp; path)
-    Let n = GetNum(f)
-    Let xs = Map(Range(1, n), Fn(k) =&gt; GetNum(f))
+    Let n = NumOfBytes(BRead(f, 8))
+    Let xs = Map(Range(1, n), Fn(k) =&gt; NumOfBytes(BRead(f, 8)))
     BClose(f)
     xs</code></pre>
 <p>A <em>magic number</em> is a fixed value planted at the start of a file to say what the file is. Ours is C0FFEE in <em>hexadecimal</em> (base 16, where the digits run 0 to 9 then A to F), which is how a number gets to spell a word. The magic number is the check: every nums file starts with those 8 bytes. So <code>LoadNums</code> given somebody&rsquo;s holiday photos stops with a clear error instead of reading garbage.</p>
-<p>This is not a toy pattern. It is how <code>neural.shoddy</code> saves a trained network. <code>NetSaveBin</code> writes a magic number, the three layer sizes, then every weight as raw 8-byte doubles, the same 8 bytes <code>PutNum</code> moves. So <code>NetLoadBin</code> needs nothing but the path, and the round trip is bit-exact. (It even re-checks the file&rsquo;s byte size against the header before trusting a weight.) The <a href="mills/demographics.html">demographics mill</a> ships its trained model in that format: train on Tuesday, predict on Friday. That is serialization.</p>
+<p>This is not a toy pattern. It is how <code>neural.shoddy</code> saves a trained network. <code>NetSaveBin</code> writes a magic number, the three layer sizes, then every weight as raw 8-byte doubles, the same 8 bytes <code>BytesOfNum</code> makes. So <code>NetLoadBin</code> needs nothing but the path, and the round trip is bit-exact. (It even re-checks the file&rsquo;s byte size against the header before trusting a weight.) The <a href="mills/demographics.html">demographics mill</a> ships its trained model in that format: train on Tuesday, predict on Friday. That is serialization.</p>
 <p>There is a lesson in what that file has to contain. Weights alone are not a predictor. Whoever trained the network also decided how to scale the inputs. A program that rebuilds that decision by hand keeps a second copy of it, in another file, and nothing will notice if the two ever stop agreeing. So <code>ModelSave</code> writes the weights, <em>and</em> the scaling, <em>and</em> which kind of answer the network gives, behind its own magic number. <code>ModelPredict</code> then takes raw measurements and applies the scaling the file remembers, as the <a href="mills/iris.html">iris mill</a> does. When you design a format, ask what the reader would otherwise have to know by other means. Put that in the file.</p>
 <p>The complete binary-file word list, sizes and all, is one table in <a href="quickref.html">quickref.html</a>.</p>
 <h2 id="gotchas-error-messages-and-basic-veteran-notes">11. Gotchas, error messages, and BASIC-veteran notes</h2>
@@ -561,8 +561,8 @@ word-by-word reference (every builtin, every form) is
 <p><strong>Predeclared</strong> <code>Some(Value)</code> / <code>None</code> for absence, <code>Ok(Value)</code> / <code>Err(Why, At)</code> for failure with a reason: no <code>Include</code>, no accessor words, <code>Select Case</code> is the way in</p>
 <p><strong>Strings</strong> <code>&amp; Len Str Val Left Right Mid Instr InstrFrom Chr Asc Codes FromCodes CodeAt Upper Lower</code> &middot; escapes <code>\n \t \r \" \\</code> &middot; more (Split, Join, Trim&hellip;) in <a href="machines/str.html">str.shoddy</a></p>
 <p><strong>Math</strong> <code>Abs Min Max Sqr Floor Ceil Round Sin Cos Tan Atn Exp Log Pi Rnd</code></p>
-<p><strong>I/O &amp; checks</strong> <code>Print(v)</code> &middot; <code>Input(prompt)</code> &rarr; String &middot; <code>InputLine(prompt)</code> &rarr; [atEof, line] &middot; <code>InKey()</code> non-blocking key &middot; <code>Args()</code> &rarr; the command line &middot; text: <code>ReadFile TryReadFile WriteFile TryWriteFile AppendFile FileExists DeleteFile TryDeleteFile</code> (lines: <a href="machines/file.html">file.shoddy</a>) &middot; binary: <code>BOpen TryBOpen BClose Seek BPos BSize</code> &middot; <code>PutNum/GetNum PutBool/GetBool PutStr/GetStr</code> (records: <a href="machines/recio.html">recio.shoddy</a>) &middot; sockets: <code>TCPConnect &hellip; TCPClose</code> (gated behind <code>--allow-net</code>, with <code>NetAllowed</code> and <code>TryTcpConnect</code> the guarded pair that is not; friendly layer: <a href="machines/net.html">net.shoddy</a>) &middot; time: <code>Ticks Sleep Clock</code> &middot; <code>Error(MSG)</code> &middot; <code>Assert(COND, MSG)</code>. Chapter 10 walks through the files; the full table is in <a href="quickref.html">QUICKREF</a></p>
-<p><strong>The machines</strong> seq &middot; str &middot; regex &middot; sinq &middot; stats &middot; math &middot; eng &middot; alg &middot; bool &middot; random &middot; neural &middot; money &middot; fin &middot; dict &middot; json &middot; xml &middot; html &middot; csv &middot; shaker &middot; matrix &middot; lin &middot; sparse &middot; file &middot; recio &middot; isam &middot; simplex &middot; mip &middot; mps &middot; clock &middot; julian &middot; geo &middot; ephemeris &middot; net &middot; https &middot; vt100 &middot; keys &middot; terminal &middot; scribbler &middot; turtle &middot; plotter &middot; buzzer &middot; lineshaft &middot; cuttle &middot; reckoner. One <code>Include</code> each (terminal and lineshaft need none); every one has a page in <a href="machines/index.html">the machines catalog</a></p>
+<p><strong>I/O &amp; checks</strong> <code>Print(v)</code> &middot; <code>Input(prompt)</code> &rarr; String &middot; <code>InputLine(prompt)</code> &rarr; [atEof, line] &middot; <code>InKey()</code> non-blocking key &middot; <code>Args()</code> &rarr; the command line &middot; text: <code>ReadFile TryReadFile WriteFile TryWriteFile AppendFile FileExists DeleteFile TryDeleteFile</code> (lines: <a href="machines/file.html">file.shoddy</a>) &middot; binary: <code>BOpen TryBOpen BClose Seek BPos BSize</code> &middot; <code>BRead/BWrite PutStr/GetStr</code> (records: <a href="machines/recio.html">recio.shoddy</a>) &middot; sockets: <code>TCPConnect &hellip; TCPClose</code> (gated behind <code>--allow-net</code>, with <code>NetAllowed</code> and <code>TryTcpConnect</code> the guarded pair that is not; friendly layer: <a href="machines/net.html">net.shoddy</a>) &middot; time: <code>Ticks Sleep Clock</code> &middot; <code>Error(MSG)</code> &middot; <code>Assert(COND, MSG)</code>. Chapter 10 walks through the files; the full table is in <a href="quickref.html">QUICKREF</a></p>
+<p><strong>The machines</strong> seq &middot; str &middot; regex &middot; sinq &middot; stats &middot; math &middot; eng &middot; alg &middot; bool &middot; random &middot; neural &middot; money &middot; fin &middot; dict &middot; json &middot; xml &middot; html &middot; csv &middot; shaker &middot; matrix &middot; lin &middot; sparse &middot; file &middot; recio &middot; isam &middot; simplex &middot; mip &middot; mps &middot; clock &middot; julian &middot; geo &middot; ephemeris &middot; net &middot; https &middot; vt100 &middot; keys &middot; terminal &middot; scribbler &middot; turtle &middot; plotter &middot; buzzer &middot; lineshaft &middot; cuttle &middot; reckoner &middot; bytes. One <code>Include</code> each (terminal, lineshaft and bytes need none); every one has a page in <a href="machines/index.html">the machines catalog</a></p>
 <p><strong>Machine dialect</strong> <code>Def Name ( in -- out )</code> &middot; <code>[ code ]</code> quotes &middot; <code>Dup Drop Swap Over Rot</code> shuffle &middot; <code>Take a, b</code> names stack values &middot; adjacency = pipeline</p>
 <footer>Named for the shoddy mills of the West Riding: <a href="heritage.html">Useless Things Made
 Useful Through Skill</a>.<br>

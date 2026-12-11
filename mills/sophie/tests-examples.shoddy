@@ -1,0 +1,75 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem tests-examples.shoddy - the example programs and their goldens
+Rem (S3.2). Included by test.shoddy after its harness.
+Rem
+Rem Each program under files/examples/ is typed into a fresh machine,
+Rem the record is wiped, LIST and RUN are typed, the answers in NAME.in
+Rem are typed as the program asks, and everything put out is folded onto
+Rem 40 by 25. The fold is compared with NAME.out when that file exists
+Rem and written to it when it does not, which is how every golden was
+Rem first made: by sophie itself. files/README.md says how to regenerate
+Rem one.
+Rem ==================================================================
+
+Let exampleDir = "files/examples/"
+
+Def ExampleNames() As List Of String
+    { "numbers", "strings", "arrays", "loops", "procs", "errors", "errors2", "data", "rnd", "memory", "layout", "input", "abbrev", "golden" }
+
+Rem The rows an example gives, or one row that says the program is missing.
+Def ExampleRows(name As String) As List Of String
+    Select Case TryReadLines(exampleDir & name & ".bas")
+        Case Ok(lines)
+            Let ss = Wiped(Session(Program(lines), { }))
+            Rows(Replayed(Play(Play(ss, "LIST"), "RUN"), Answers(name)))
+        Case Err(why, at)
+            { "MISSING " & name & ".bas" }
+
+Rem The answers a program's INPUTs get, one line each; none when there is
+Rem no NAME.in.
+Def Answers(name As String) As List Of String
+    Select Case TryReadLines(exampleDir & name & ".in")
+        Case Ok(lines)
+            lines
+        Case Err(why, at)
+            { }
+
+Def ExampleCheck(name As String) As Number
+    Let rows = ExampleRows(name)
+    Let outName = exampleDir & name & ".out"
+    If FileExists(outName) Then
+        Select Case TryReadLines(outName)
+            Case Ok(want)
+                RowsDiffCheck("S3.2 example " & name, rows, want)
+            Case Err(why, at)
+                Check("S3.2 example " & name, why, "the golden reads")
+    Else
+        If TryWriteFile(outName, Join(rows, Chr(10)) & Chr(10)) Then
+            Print("wrote " & outName & ": read it before it is kept")
+            0
+        Else
+            Check("S3.2 example " & name, "could not write " & outName, "the golden is written")
+
+Rem A row comparison that reports the first row that differs and the
+Rem counts, rather than every row.
+Def RowsDiffCheck(id As String, got As List Of String, want As List Of String) As Number
+    If got = want Then
+        Check(id, "same", "same")
+    Else
+        Let k = FirstDiff(got, want, 1)
+        Check(id, "row " & Str(k) & " of " & Str(Length(got)) & ": " & RowOrEnd(got, k), "row " & Str(k) & " of " & Str(Length(want)) & ": " & RowOrEnd(want, k))
+
+Def FirstDiff(a As List Of String, b As List Of String, k As Number) As Number
+    If k > Length(a) Or k > Length(b) Then
+        k
+    Else
+        Ifte(Nth(a, k) = Nth(b, k), FirstDiff(a, b, k + 1), k)
+
+Def RowOrEnd(rows As List Of String, k As Number) As String
+    Ifte(k > Length(rows), "(end)", Nth(rows, k))
+
+Def TestExamples() As Number
+    Fold(ExampleNames(), 0, Fn(acc, n) => acc + ExampleCheck(n))

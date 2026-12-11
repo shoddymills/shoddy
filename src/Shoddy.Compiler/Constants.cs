@@ -28,6 +28,16 @@ namespace Shoddy.Compiler;
 /// could not appear in a constant at all, which is what the spec has
 /// always said it could. Both fold to a value like any other word.
 ///
+/// BytesOf and BytesNew are the same exception a third time: a Bytes
+/// value has no literal either, and without them a machine would build
+/// its lookup table again on every call. No other Bytes word folds.
+///
+/// Color and ColorA fold for the same reason: a palette is a table a
+/// machine would otherwise rebuild on every call, and a colour is a
+/// Number, which the weave already writes. No image word folds; a machine
+/// that needs an image constant keeps a Bytes constant and calls
+/// ImageOfBytes.
+///
 /// A word that reaches the whitelist is folded to the builtin even where
 /// the file carries a Redef of that name. That is the standing behaviour
 /// for Mod, ToArray and Dim rather than anything new here, and a plain
@@ -64,6 +74,8 @@ static class MachineConstants
         "+", "-", "*", "/", "MOD", "^", "NEGATE", "&",   // R2.6 operators
         "TOARRAY", "DIM",                                // R2.2 builtins
         "TRUE", "FALSE",                                 // no boolean literal
+        "BYTESOF", "BYTESNEW",                           // no Bytes literal
+        "COLOR", "COLORA",                               // a palette as a constant
     };
 
     /// <summary>One machine constant: the binding, and the C# expression
@@ -252,6 +264,8 @@ static class MachineConstants
                 return $"Value.OfArr(new Value[] {{ {Elems(v, typeRef, line, file)} }})";
             case VType.Quot:
                 return $"CList({Items(v, typeRef, line, file)})";
+            case VType.Bytes:
+                return BytesExpr(v.Bytes!);
             case VType.Rec:
             {
                 string? t = typeRef(v.RType!);
@@ -268,6 +282,21 @@ static class MachineConstants
                 throw new ShoddyError(line, file,
                     $"internal: cannot render constant {Value.TypeName(v.T)}");
         }
+    }
+
+    /// <summary>A Bytes value as C# source. One repeated byte is written
+    /// as its length and the byte, so a blank memory image costs a line
+    /// and not a literal of its whole size. Anything else is written as
+    /// Base64 text, four characters for each three bytes.</summary>
+    static string BytesExpr(Blob b)
+    {
+        if (b.Length == 0) return "Value.OfBytes(Blob.Empty)";
+        byte[] flat = b.ToArray();
+        byte first = flat[0];
+        if (Array.TrueForAll(flat, x => x == first))
+            return $"Value.OfBytes(Blob.Filled({flat.Length}, {first}))";
+        return "Value.OfBytes(Blob.FromArray(System.Convert.FromBase64String(\"" +
+               Convert.ToBase64String(flat) + "\")))";
     }
 
     static string Elems(Value v, Func<TypeDef, string?> typeRef, int line, string? file) =>

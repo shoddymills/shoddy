@@ -155,8 +155,9 @@ empty, so a game loop can drain pending input and get on with
 animating.</li>
 <li><strong>"Key went down" and "user typed a character" are different
 questions.</strong> <code>ScribblerKeyDown</code> reports a stable
-<em>key code</em> (letters and digits sit on their ASCII values; Enter is 13,
-Escape 27, the arrows 262&ndash;265, and so on). Good for controls.
+<em>key code</em> naming the physical key (letters and digits sit on their
+ASCII values; Enter is 13, Escape 27, the arrows 262&ndash;265; the whole
+table is <a href="#keycodes">below</a>). Good for controls.
 <code>ScribblerTyped</code> reports the actual <em>character</em> the user
 produced, with keyboard layout, Shift, and IME (the composing input used for
 languages like Japanese) already applied. Good for text entry. Do not
@@ -171,6 +172,33 @@ looks the same on a fast machine and a slow one.</li>
 below. This matters the moment you try to run a scribbler program the
 wrong way.</li>
 </ul>
+
+<h3 id="keycodes">Key codes</h3>
+<p>The number in <code>ScribblerKeyDown</code> and <code>ScribblerKeyUp</code>
+names a key by where it is, not by what it types, so Shift and the keyboard
+layout never change it. Punctuation keys are named by their position on a US
+board. On a UK board the <code>#~</code> key reports 92, because a US board has
+<code>\</code> in that place, and the extra <code>\|</code> key left of Z
+reports 266. The keypad has codes of its own, the same whether NumLock is on
+or off. A program that should take Enter or a digit from either place checks
+for both codes, or asks <a href="keys.html">keys</a>, whose
+<code>ClassifyKey</code> folds the keypad onto the main keys.</p>
+<table>
+<tr><th>Keys</th><th>Codes</th></tr>
+<tr><td>A&ndash;Z</td><td>65&ndash;90</td></tr>
+<tr><td>0&ndash;9 (top row)</td><td>48&ndash;57</td></tr>
+<tr><td>Backspace, Tab, Enter, Escape, Space</td><td>8, 9, 13, 27, 32</td></tr>
+<tr><td><code>'</code> <code>,</code> <code>-</code> <code>.</code> <code>/</code></td><td>39, 44, 45, 46, 47</td></tr>
+<tr><td><code>;</code> <code>=</code> <code>[</code> <code>\</code> <code>]</code> <code>`</code></td><td>59, 61, 91, 92, 93, 96</td></tr>
+<tr><td>Insert, Delete, Home, End, PageUp, PageDown</td><td>256&ndash;261</td></tr>
+<tr><td>Left, Right, Up, Down</td><td>262&ndash;265</td></tr>
+<tr><td>Extra ISO key left of Z (<code>\|</code> on a UK board)</td><td>266</td></tr>
+<tr><td>F1&ndash;F12</td><td>281&ndash;292</td></tr>
+<tr><td>Left and right Shift, Ctrl, Alt, Super</td><td>301&ndash;308, left before right</td></tr>
+<tr><td>Keypad 0&ndash;9</td><td>320&ndash;329</td></tr>
+<tr><td>Keypad <code>.</code> <code>+</code> <code>-</code> <code>*</code> <code>/</code> Enter</td><td>330&ndash;335</td></tr>
+<tr><td>Any other key</td><td>0</td></tr>
+</table>
 
 <h2 id="millrun">Under the Hood: mill run vs mill weave</h2>
 <p>You do not need this section to draw a circle. It is here so that the one
@@ -227,13 +255,13 @@ accessor. Small deliberate choices, the kind that keep the useless
 useful. Shoddy by name.</p>
 
 <h2 id="builtins">Builtins</h2>
-<p class="tag">The eighteen <code>Scribbler*</code> words the runtime
-dispatches: not defined here, documented here</p>
+<p class="tag">The <code>Scribbler*</code> words the runtime dispatches, and
+the colour and image words beside them: not defined here, documented here</p>
 <p>These are not <code>scribbler</code>'s <code>Def</code>s. The engine
 dispatches them, and a <code>Def</code> whose name is a builtin is refused.
 They are listed on this page because <code>scribbler</code> is the derived
-layer over exactly these eighteen, and they need no <code>Include</code>. The
-same eighteen are documented in <code>machines/scribbler.shoddy</code>'s own
+layer over exactly these words, and they need no <code>Include</code>. The
+same words are documented in <code>machines/scribbler.shoddy</code>'s own
 header block.</p>
 <p><strong>Coordinates count from 0</strong> and are clamped to the buffer;
 colours are 0&ndash;255 per channel. <strong>Every word leaves exactly one
@@ -258,6 +286,15 @@ pixels. Both work headless.</td></tr>
 <tr><td>ScribblerPlace(sc, x, y)</td><td>Ask for the window's top-left corner
 in desktop pixels. A window manager may ignore it, and nothing reads it
 back.</td></tr>
+<tr><td>ScribblerCanvas(w, h)</td><td>A scribbler with no window, on every
+host, including one where <code>ScribblerOpen</code> stops the program. Every
+drawing word and <code>ScribblerSave</code> work on it. <code>ScribblerBlit</code>,
+<code>ScribblerTitle</code>, <code>ScribblerPlace</code> and
+<code>ScribblerSetInterval</code> return it and do nothing. <code>ScribblerPoll</code>
+gives no event, and <code>ScribblerWait</code> stops as it does with no window. A
+canvas is not counted as an open window: <code>Input</code> works while one
+exists, and <code>ScribblerClose</code> on one changes no count. Its sides and
+its pixel count follow the rule for an image, below.</td></tr>
 </table>
 
 <h3>Drawing</h3>
@@ -279,6 +316,88 @@ called the window does not change.</td></tr>
 <tr><td>ScribblerSave(sc, path)</td><td>Write the buffer to a PNG: eight-bit
 truecolour, alpha dropped, no window consulted, so it works headless and under
 <code>--no-window</code>.</td></tr>
+</table>
+
+<h3>Colours</h3>
+<p>A colour is one Number. It packs red, green, blue and alpha as
+<code>((r * 256 + g) * 256 + b) * 256 + a</code>, red the highest byte and
+alpha the lowest, which is the order of the pixel buffer and of a PNG. Two
+colours made from the same parts are equal, so a palette is an ordinary
+array or list of them, and a machine may keep a palette in a top-level
+<code>Let</code>. A colour that is not a whole number from 0 to
+4,294,967,295 stops any word that takes one.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>Color(r, g, b)</td><td>A colour with alpha 255. Each part is cut toward
+zero and held at 0 to 255, as <code>ScribblerPixel</code> reads a channel.</td></tr>
+<tr><td>ColorA(r, g, b, a)</td><td>A colour with its own alpha.
+<code>ColorA(0, 0, 0, 0)</code> is 0, the see-through colour.</td></tr>
+<tr><td>RedOf(c) / GreenOf(c) / BlueOf(c) / AlphaOf(c)</td><td>One part of a
+colour.</td></tr>
+</table>
+
+<h3>Images</h3>
+<p>An image is a value: a rectangle of pixels that never changes once made.
+A word that changes one gives a new image and leaves the old one as it was.
+An image is <strong>full colour</strong>, one colour for each pixel, or
+<strong>indexed</strong>, one byte for each pixel that a palette turns into a
+colour when the image is drawn. Positions count from 0, as in a scribbler.
+Each side is 1 to 16,384, and an image holds at most 67,108,864 pixels. Two
+images are equal when their kind, size and pixels are. <code>Print</code>
+shows <code>Image(8, 4)</code>, or <code>Image(8, 4, &quot;index&quot;)</code> for an
+indexed one.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>ImageNew(w, h, c)</td><td>A full-colour image, every pixel
+<code>c</code>.</td></tr>
+<tr><td>ImageOf(sc)</td><td>The buffer as it stands, as a full-colour image
+with every pixel's alpha 255. Later drawing on <code>sc</code> does not change
+it.</td></tr>
+<tr><td>ImageFrom(w, h, f)</td><td>A full-colour image whose pixel
+<code>(x, y)</code> is the colour <code>f(x, y)</code> gives. <code>f</code> is
+called once for each pixel, row by row, and must leave exactly one
+value.</td></tr>
+<tr><td>ImageOfBytes(b, w, h, &quot;index&quot;)</td><td>An indexed image from
+bytes: one byte is one index, row by row from the top, and <code>b</code> is
+<code>w</code> times <code>h</code> long. The format is given by name, and
+<code>&quot;index&quot;</code> is the one name. This is how an emulated screen
+becomes a picture in one call.</td></tr>
+<tr><td>ImageBytes(img, &quot;index&quot;)</td><td>The indexes of an indexed image,
+row by row, as Bytes. A full-colour image has no bytes.</td></tr>
+<tr><td>ImagePart(img, x, y, w, h)</td><td>The <code>w</code> by <code>h</code>
+pixels from <code>(x, y)</code>, of the same kind. A part that reaches past an
+edge stops the program.</td></tr>
+<tr><td>ImageFlip(img, across, down)</td><td>Mirrored left to right, top to
+bottom, or both. The same kind.</td></tr>
+<tr><td>ImageColored(img, palette)</td><td>An indexed image as a full-colour
+one: index <code>i</code> takes entry <code>i + 1</code> of the palette, and an
+index past the end is 0. No word turns a full-colour image back.</td></tr>
+<tr><td>ImageWidth(img) / ImageHeight(img)</td><td>The size in pixels.</td></tr>
+<tr><td>ImageColor(img, x, y)</td><td>The colour at <code>(x, y)</code>, or the
+index of an indexed image. A position outside the image stops the program,
+where <code>ScribblerGetPixel</code> reads 0 in silence.</td></tr>
+</table>
+
+<h3>Drawing an image</h3>
+<p>Both draw words put an image into the buffer at any size. Pixel
+<code>(dx, dy)</code> of the drawn box takes the image pixel at
+<code>(floor(dx * iw / w), floor(dy * ih / h))</code>, where <code>iw</code> and
+<code>ih</code> are the image's size, so a 640 by 256 screen drawn at 640 by
+512 shows each row twice. Each source pixel is blended by its alpha: a
+channel becomes <code>(src * a + dst * (255 - a) + 127) / 255</code>, cut to a
+whole number. Alpha 0 leaves the buffer as it was, alpha 255 replaces it, and
+the buffer pixel's alpha is 255 afterwards. The box is cut to the buffer
+before any pixel is visited, so a box of any size costs at most the buffer's
+pixels, and a width or height of 0 or less draws nothing.</p>
+<table>
+<tr><th>Word</th><th>Description</th></tr>
+<tr><td>ScribblerImage(sc, img, x, y, w, h)</td><td>Draw a full-colour image
+at <code>(x, y)</code>, scaled to <code>w</code> by <code>h</code>.</td></tr>
+<tr><td>ScribblerIndexed(sc, img, x, y, w, h, palette)</td><td>Draw an indexed
+image the same way through a palette, an array or a list of colours: index
+<code>i</code> shows as entry <code>i + 1</code>. An entry whose alpha is 0, and
+an index past the end of the palette, draw nothing. A palette change is the
+same image drawn again.</td></tr>
 </table>
 
 <h3>Events</h3>

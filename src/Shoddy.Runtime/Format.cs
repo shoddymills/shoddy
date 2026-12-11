@@ -84,6 +84,19 @@ public static class Printer
             case VType.Scribbler:
                 o.Write($"Scribbler({v.Scribbler!.Width}, {v.Scribbler.Height})");
                 break;
+            case VType.Bytes:
+                // The length and no content: a long value must not flood a
+                // log. BytesArray gives the bytes when they are wanted.
+                o.Write($"Bytes({v.Bytes!.Length})");
+                break;
+            case VType.Image:
+                // The size and the kind, and no pixels: an indexed image names
+                // its format as ImageOfBytes does, so two images that print
+                // alike compare alike.
+                o.Write(v.Image!.Indexed
+                    ? $"Image({v.Image.Width}, {v.Image.Height}, \"index\")"
+                    : $"Image({v.Image.Width}, {v.Image.Height})");
+                break;
         }
     }
 

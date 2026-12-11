@@ -109,59 +109,79 @@ Def IxPagePos(p As Number) As Number
 Def IxEntPos(p As Number, i As Number) As Number
     IxPagePos(p) + 17 + (i - 1) * IxEntSize()
 
+Rem ---- the transfers: a Number is eight bytes, a flag one byte -----------
+Rem Every field of the index and the data file goes through these four,
+Rem so a record's layout is read in one place. The Number is the IEEE
+Rem double BytesOfNum makes; the flag is one byte, 0 or 1.
+
+Def IsamRdNum(h As Number) As Number
+    NumOfBytes(BRead(h, 8))
+
+Def IsamWrNum(h As Number, x As Number)
+    BWrite(h, BytesOfNum(x))
+
+Def IsamRdFlag(h As Number) As Boolean
+    ByteAt(BRead(h, 1), 1) <> 0
+
+Def IsamWrFlag(h As Number, b As Boolean)
+    If b Then
+        BWrite(h, BytesOf({ 1 }))
+    Else
+        BWrite(h, BytesOf({ 0 }))
+
 Rem ---- index header: root page, live count, free-list head --------------
 
 Def IxRoot(db As Isam) As Number
     Seek(IxFh(db), 1)
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def SetIxRoot(db As Isam, p As Number)
     Seek(IxFh(db), 1)
-    PutNum(IxFh(db), p)
+    IsamWrNum(IxFh(db), p)
 
 Def IxCount(db As Isam) As Number
     Seek(IxFh(db), 9)
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def SetIxCount(db As Isam, c As Number)
     Seek(IxFh(db), 9)
-    PutNum(IxFh(db), c)
+    IsamWrNum(IxFh(db), c)
 
 Def IxFree(db As Isam) As Number
     Seek(IxFh(db), 17)
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def SetIxFree(db As Isam, n As Number)
     Seek(IxFh(db), 17)
-    PutNum(IxFh(db), n)
+    IsamWrNum(IxFh(db), n)
 
 Rem ---- index page headers ------------------------------------------------
 
 Def PgLeaf(db As Isam, p As Number) As Boolean
     Seek(IxFh(db), IxPagePos(p))
-    GetBool(IxFh(db))
+    IsamRdFlag(IxFh(db))
 
 Def PgCount(db As Isam, p As Number) As Number
     Seek(IxFh(db), IxPagePos(p) + 1)
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def SetPgCount(db As Isam, p As Number, c As Number)
     Seek(IxFh(db), IxPagePos(p) + 1)
-    PutNum(IxFh(db), c)
+    IsamWrNum(IxFh(db), c)
 
 Def PgLink(db As Isam, p As Number) As Number
     Seek(IxFh(db), IxPagePos(p) + 9)
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def SetPgLink(db As Isam, p As Number, v As Number)
     Seek(IxFh(db), IxPagePos(p) + 9)
-    PutNum(IxFh(db), v)
+    IsamWrNum(IxFh(db), v)
 
 Def WrPgHdr(db As Isam, p As Number, isLeaf As Boolean, cnt As Number, lnk As Number)
     Seek(IxFh(db), IxPagePos(p))
-    PutBool(IxFh(db), isLeaf)
-    PutNum(IxFh(db), cnt)
-    PutNum(IxFh(db), lnk)
+    IsamWrFlag(IxFh(db), isLeaf)
+    IsamWrNum(IxFh(db), cnt)
+    IsamWrNum(IxFh(db), lnk)
 
 Def IxNPages(db As Isam) As Number
     Floor((BSize(IxFh(db)) - IxHdr()) / IxPageSize())
@@ -169,18 +189,18 @@ Def IxNPages(db As Isam) As Number
 Def NewPage(db As Isam, isLeaf As Boolean, lnk As Number) As Number
     Let p = IxNPages(db) + 1
     Seek(IxFh(db), IxPagePos(p) + IxPageSize() - 1)
-    PutBool(IxFh(db), False)        ' claim the page's last byte so BSize grows
+    IsamWrFlag(IxFh(db), False)        ' claim the page's last byte so BSize grows
     WrPgHdr(db, p, isLeaf, 0, lnk)
     p
 
 Def IxInit(db As Isam)
     Seek(IxFh(db), 1)
-    PutNum(IxFh(db), 1)             ' root = page 1
-    PutNum(IxFh(db), 0)             ' live count
-    PutNum(IxFh(db), 0)             ' free-list head
+    IsamWrNum(IxFh(db), 1)             ' root = page 1
+    IsamWrNum(IxFh(db), 0)             ' live count
+    IsamWrNum(IxFh(db), 0)             ' free-list head
     WrPgHdr(db, 1, True, 0, 0)      ' page 1: empty leaf
     Seek(IxFh(db), IxPagePos(1) + IxPageSize() - 1)
-    PutBool(IxFh(db), False)
+    IsamWrFlag(IxFh(db), False)
 
 Rem ---- raw slot i/o and key derivation ------------------------------------
 
@@ -190,7 +210,7 @@ Def ReadRec(db As Isam, n As Number) As t
 
 Def WriteSlot(db As Isam, n As Number, rec As t)
     Seek(Fh(db), SlotPos(n, RecSize(db)))
-    PutBool(Fh(db), True)
+    IsamWrFlag(Fh(db), True)
     Call(Wr(db), Fh(db), rec)
 
 Def KeyAt(db As Isam, n As Number) As k
@@ -200,16 +220,16 @@ Rem ---- index entries: (a, b) number pairs ----------------------------------
 
 Def EntA(db As Isam, p As Number, i As Number) As Number
     Seek(IxFh(db), IxEntPos(p, i))
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def EntB(db As Isam, p As Number, i As Number) As Number
     Seek(IxFh(db), IxEntPos(p, i) + 8)
-    GetNum(IxFh(db))
+    IsamRdNum(IxFh(db))
 
 Def WrEnt(db As Isam, p As Number, i As Number, a As Number, b As Number)
     Seek(IxFh(db), IxEntPos(p, i))
-    PutNum(IxFh(db), a)
-    PutNum(IxFh(db), b)
+    IsamWrNum(IxFh(db), a)
+    IsamWrNum(IxFh(db), b)
 
 Def ShiftRight(db As Isam, p As Number, src As Number, pos As Number)
     If src >= pos Then
@@ -297,14 +317,14 @@ Def TakeSlot(db As Isam) As Number
         NSlots(Fh(db), RecSize(db)) + 1
     Else
         Seek(Fh(db), SlotPos(n, RecSize(db)) + 1)
-        SetIxFree(db, GetNum(Fh(db)))
+        SetIxFree(db, IsamRdNum(Fh(db)))
         n
 
 Def FreeSlot(db As Isam, n As Number)
     Seek(Fh(db), SlotPos(n, RecSize(db)))
-    PutBool(Fh(db), False)
+    IsamWrFlag(Fh(db), False)
     If RecSize(db) >= 8 Then        ' payload too small for a next pointer: leak it
-        PutNum(Fh(db), IxFree(db))
+        IsamWrNum(Fh(db), IxFree(db))
         SetIxFree(db, n)
 
 Rem ---- insertion: proactive splits on the way down ----------------------------
@@ -315,7 +335,7 @@ Def CopySep(db As Isam, n As Number) As Number
     Let rec = ReadRec(db, n)
     Let img = NSlots(Fh(db), RecSize(db)) + 1
     Seek(Fh(db), SlotPos(img, RecSize(db)))
-    PutBool(Fh(db), False)
+    IsamWrFlag(Fh(db), False)
     Call(Wr(db), Fh(db), rec)
     img
 
@@ -370,7 +390,7 @@ Rem ---- open: O(1) header read; full scan only to adopt an index-less file ----
 Def RebuildScan(db As Isam, n As Number, total As Number)
     If n <= total Then
         Seek(Fh(db), SlotPos(n, RecSize(db)))
-        If GetBool(Fh(db)) Then
+        If IsamRdFlag(Fh(db)) Then
             IxAdd(db, Call(KeyOf(db), Call(Rd(db), Fh(db))), n)
         Else
             FreeSlot(db, n)

@@ -9,10 +9,15 @@ Rem codes (Gray, BCD, parity, Hamming), the logic gates the operators do
 Rem not supply, truth tables, and Quine–McCluskey minimisation. Every
 Rem word and type is prefixed Bool.
 Rem
-Rem THERE ARE NO BITWISE BUILTINS. And/Or/Not are Boolean operators
-Rem only; there is no integer AND, no XOR, no shift, no rotate and no
-Rem way to reach a double's bits. Everything below is Mod and 2 ^ n, and
-Rem this machine is why a program needs none of it by hand.
+Rem THERE ARE BIT BUILTINS, AND STILL NO BITWISE OPERATORS. The runtime
+Rem does AND, OR and XOR on whole numbers, and counts the bits that are
+Rem 1, as the builtins BitAnd, BitOr, BitXor and BitCount. They are
+Rem documented below. And/Or/Not are Boolean operators only: there is no
+Rem integer & or |, no shift operator, no rotate and no way to reach a
+Rem double's bits. Every word here checks its arguments under its own
+Rem name and then calls a builtin where one does the work. The rest is
+Rem Mod and 2 ^ n, and this machine is why a program needs none of it by
+Rem hand.
 Rem
 Rem Conventions, all of them load-bearing:
 Rem
@@ -68,6 +73,32 @@ Rem ==================================================================
 Include "seq.shoddy"
 Include "sinq.shoddy"
 Include "str.shoddy"
+
+Rem ---- the bit builtins this machine documents -------------------------
+Rem
+Rem NOT Defs. The engine dispatches these, so they are callable from any
+Rem program with no Include. Each takes whole numbers from 0 to
+Rem 2 ^ 53 - 1, the whole numbers a Number holds exactly, and stops the
+Rem program on anything else: a negative, a fraction, a number of 2 ^ 53
+Rem or more, an infinity or a value that is not a number. Nothing is cut
+Rem to fit. Negative zero is 0. The message names the builtin, so a
+Rem program that wants Bool's own message calls the Bool word.
+Rem
+Rem BitAnd(a As Number, b As Number) As Number           ( a b -- c )
+Rem     The bits that are 1 in both. BitAnd(12, 10) is 8.
+Rem
+Rem BitOr(a As Number, b As Number) As Number            ( a b -- c )
+Rem     The bits that are 1 in either. BitOr(12, 10) is 14.
+Rem
+Rem BitXor(a As Number, b As Number) As Number           ( a b -- c )
+Rem     The bits that are 1 in one and not the other. BitXor(12, 10)
+Rem     is 6.
+Rem
+Rem BitCount(a As Number) As Number                      ( a -- n )
+Rem     How many bits of a are 1. BitCount(255) is 8.
+Rem
+Rem Shifts are arithmetic and need no builtin: BoolShr is a divide and a
+Rem Floor, and BoolShl drops the high bits before it multiplies.
 
 Rem ---- constants -------------------------------------------------------
 Rem Zero-arg Defs, not top-level Lets: a machine constant is private to
@@ -196,18 +227,11 @@ Def BoolTopBitGo(a As Number, k As Number) As Number
 
 Rem Internal. The index of the highest set bit as a raw Number, 0 for 0.
 Rem The public word is BoolHighBit, which returns an Option; this exists
-Rem because the fold bounds in BoolBitAnd and friends need a number, and
-Rem Max over two Options is not a thing. Not on the docs page.
+Rem because BoolLeadZeros, BoolLog2Floor, BoolBitList and BoolNextPow2
+Rem need a number, and arithmetic on an Option is not a thing. Not on
+Rem the docs page.
 Def BoolTopBit(a As Number) As Number
     BoolTopBitGo(a, 0)
-
-Rem The one bit walk, written once. Every width-free bit operation is
-Rem this fold over a different two-bit function, bounded by the higher of
-Rem the two top bits — beyond that both inputs are zero and every
-Rem width-free function of (0, 0) is 0.
-Def BoolBitOp(a As Number, b As Number, f As [ Number Number -- Number ]) As Number
-    Fold(Range(0, Max(BoolTopBit(a), BoolTopBit(b))), 0,
-         Fn(acc, k) => acc + Call(f, BoolBitRaw(a, k), BoolBitRaw(b, k)) * 2 ^ k)
 
 Rem ======================================================================
 Rem BASES AND RENDERING
@@ -323,23 +347,25 @@ Rem ======================================================================
 Rem BIT OPERATIONS
 Rem ======================================================================
 
-Rem The three width-free words. AND is bitwise multiply, OR is bitwise
-Rem Max and XOR is bitwise sum mod 2, which is why all three are the one
-Rem fold over three operators the language already has.
+Rem The three width-free words. Each checks its arguments under its own
+Rem name first, so a bad one is refused with Bool's message, and then the
+Rem runtime does the work: BitAnd, BitOr and BitXor. The builtins take
+Rem the same domain as BoolChk, so a checked value is never refused by
+Rem the builtin.
 Def BoolBitAnd(a As Number, b As Number) As Number
     Let aa = BoolChk("BOOLBITAND", a)
     Let bb = BoolChk("BOOLBITAND", b)
-    BoolBitOp(aa, bb, *)
+    BitAnd(aa, bb)
 
 Def BoolBitOr(a As Number, b As Number) As Number
     Let aa = BoolChk("BOOLBITOR", a)
     Let bb = BoolChk("BOOLBITOR", b)
-    BoolBitOp(aa, bb, Max)
+    BitOr(aa, bb)
 
 Def BoolBitXor(a As Number, b As Number) As Number
     Let aa = BoolChk("BOOLBITXOR", a)
     Let bb = BoolChk("BOOLBITXOR", b)
-    BoolBitOp(aa, bb, Fn(x, y) => (x + y) Mod 2)
+    BitXor(aa, bb)
 
 Rem Complement within the width — every other bit operation that has to
 Rem know where the word ends takes one for this reason.
@@ -350,17 +376,17 @@ Def BoolBitNot(a As Number, width As Number) As Number
 Def BoolBitNand(a As Number, b As Number, width As Number) As Number
     Let aa = BoolChkFit("BOOLBITNAND", a, width)
     Let bb = BoolChkFit("BOOLBITNAND", b, width)
-    2 ^ width - 1 - BoolBitOp(aa, bb, *)
+    2 ^ width - 1 - BitAnd(aa, bb)
 
 Def BoolBitNor(a As Number, b As Number, width As Number) As Number
     Let aa = BoolChkFit("BOOLBITNOR", a, width)
     Let bb = BoolChkFit("BOOLBITNOR", b, width)
-    2 ^ width - 1 - BoolBitOp(aa, bb, Max)
+    2 ^ width - 1 - BitOr(aa, bb)
 
 Def BoolBitXnor(a As Number, b As Number, width As Number) As Number
     Let aa = BoolChkFit("BOOLBITXNOR", a, width)
     Let bb = BoolChkFit("BOOLBITXNOR", b, width)
-    2 ^ width - 1 - BoolBitOp(aa, bb, Fn(x, y) => (x + y) Mod 2)
+    2 ^ width - 1 - BitXor(aa, bb)
 
 Rem Left shift, bits above the width falling off. The doomed bits are
 Rem dropped BEFORE the multiply, not after: (a * 2 ^ n) Mod 2 ^ width
@@ -506,10 +532,10 @@ Def BoolSetBit(a As Number, k As Number, on As Boolean) As Number
     Ifte(on, BoolSet(aa, 2 ^ kk), BoolClear(aa, 2 ^ kk))
 
 Rem The count of set bits. Exists precisely because Fold(bits, 0, +) over
-Rem a list of Booleans is not a thing.
+Rem a list of Booleans is not a thing. Checked here, counted by BitCount.
 Def BoolPopCount(a As Number) As Number
     Let aa = BoolChk("BOOLPOPCOUNT", a)
-    CountIf(Range(0, BoolTopBit(aa)), Fn(k) => BoolBitRaw(aa, k) = 1)
+    BitCount(aa)
 
 Def BoolLowBitGo(a As Number, k As Number) As Number
     If (a Mod 2) = 1 Then

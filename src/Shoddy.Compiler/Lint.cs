@@ -804,6 +804,8 @@ public static class Lint
             "+", "-", "*", "/", "MOD", "WRAP", "NEGATE", "ABS", "SGN", "MIN", "MAX",
             "SQR", "FLOOR", "CEIL", "ROUND", "FIX", "^", "SIN", "COS", "TAN", "ATN",
             "ATN2", "ASIN", "ACOS", "TANH", "EXP", "LOG", "LOG10",
+            "BITAND", "BITOR", "BITXOR", "BITCOUNT", "BYTESOFNUM",
+            "COLOR", "COLORA", "REDOF", "GREENOF", "BLUEOF", "ALPHAOF",
             "<", ">", "<=", ">=",
         };
         static readonly HashSet<string> BoolConsumers = new() { "AND", "OR", "NOT" };

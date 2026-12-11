@@ -1,0 +1,187 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-mem.shoddy - the memory image, and the words that read and
+Rem write it.
+Rem
+Rem Memory is one Bytes value of 65,536 bytes. A read is ByteAt and a
+Rem write is BytesSet, which copies one block of 4,096 bytes and the
+Rem list of blocks. Positions in a Bytes value count from 1, so address
+Rem A is position A + 1, and every word here takes an ADDRESS. Nothing
+Rem above &8000 can be written: the ROM is zeros except its version
+Rem byte, and a poke there changes nothing.
+Rem
+Rem THE LAYOUT is the ROM's, so that indirection sees what a real
+Rem machine shows. The zero page holds the interpreter's pointers, and
+Rem every one of them lives HERE and not in the state record: a program
+Rem that pokes &18 moves PAGE, as it did on the machine.
+Rem
+Rem   &0000 LOMEM      &0002 heap top   &0004 BASIC stack pointer
+Rem   &0006 HIMEM      &0008 ERL        &000A statement pointer
+Rem   &000D RND seed, five bytes        &0012 TOP
+Rem   &0014 the ON ERROR statement's line
+Rem   &0016 ON ERROR pointer (0 none)   &0018 PAGE, high byte only
+Rem   &0019 the line being run (0 at the prompt)
+Rem   &001B DATA pointer                &001E COUNT    &001F LISTO
+Rem   &0020 TRACE (0 off, else the highest line traced)   &0023 WIDTH
+Rem   &0024 FOR depth  &0025 REPEAT depth  &0026 GOSUB depth
+Rem   &0400 @% then A% to Z%, four bytes each, to &046B
+Rem   &0480 the variable list heads, two bytes a head, one for each
+Rem         first character from @ to z; PROC heads at &04F6, FN at &04F8
+Rem   &0500 the FOR stack, ten entries of 15 bytes
+Rem   &05A0 the REPEAT stack, twenty entries of 2 bytes
+Rem   &05CC the GOSUB stack, twenty-six entries of 2 bytes
+Rem   &0600 the string buffer and CALL parameter block
+Rem   &0700 the input line
+Rem   &0E00 PAGE: the program, to TOP; variables from LOMEM; the BASIC
+Rem         stack down from HIMEM; the screen from HIMEM to &7FFF
+Rem   &8008 the BASIC II version byte, 1
+Rem ==================================================================
+
+Let memSize = 65536
+Let romStart = 32768
+
+Let zpLomem = 0
+Let zpVarTop = 2
+Let zpStack = 4
+Let zpHimem = 6
+Let zpErl = 8
+Let zpPtrA = 10
+Let zpSeed = 13
+Let zpTop = 18
+Let zpOnErrorLine = 20
+Let zpOnError = 22
+Let zpPage = 24
+Let zpCurLine = 25
+Let zpData = 27
+Let zpCount = 30
+Let zpListo = 31
+Let zpTrace = 32
+Let zpWidth = 35
+Let zpForDepth = 36
+Let zpRepeatDepth = 37
+Let zpGosubDepth = 38
+
+Let residents = 1024
+Let listHeads = 1152
+Let procHead = 1270
+Let fnHead = 1272
+Let forStack = 1280
+Let forEntry = 15
+Let forMax = 10
+Let repeatStack = 1440
+Let repeatMax = 20
+Let gosubStack = 1484
+Let gosubMax = 26
+Let stringBuffer = 1536
+Let lineBuffer = 1792
+Let defaultPage = 3584
+Let defaultHimem = 31744
+Let romVersionAddr = 32776
+
+Rem ---- bytes and words -------------------------------------------------
+
+Def MemAt(m As Bytes, a As Number) As Number
+    ByteAt(m, a + 1)
+
+Rem A write at or above &8000 changes nothing.
+Def MemPut(m As Bytes, a As Number, v As Number) As Bytes
+    If a >= romStart Then
+        m
+    Else
+        BytesSet(m, a + 1, v)
+
+Def Mem16(m As Bytes, a As Number) As Number
+    MemAt(m, a) + 256 * MemAt(m, a + 1)
+
+Def Put16(m As Bytes, a As Number, v As Number) As Bytes
+    Let u = Wrap(v, 65536)
+    MemPut(MemPut(m, a, u Mod 256), a + 1, Floor(u / 256))
+
+Rem A 32-bit two's complement integer, low byte first, read signed.
+Def Mem32(m As Bytes, a As Number) As Number
+    Let u = MemAt(m, a) + 256 * MemAt(m, a + 1) + 65536 * MemAt(m, a + 2) + 16777216 * MemAt(m, a + 3)
+    Ifte(u >= 2147483648, u - 4294967296, u)
+
+Def Put32(m As Bytes, a As Number, v As Number) As Bytes
+    Let u = Wrap(v, 4294967296)
+    MemPut(MemPut(MemPut(MemPut(m, a, u Mod 256), a + 1, Floor(u / 256) Mod 256), a + 2, Floor(u / 65536) Mod 256), a + 3, Floor(u / 16777216))
+
+Rem ---- the five-byte real ----------------------------------------------
+Rem Byte 1 is the exponent with an excess of 128, and 0 for zero. Bytes 2
+Rem to 5 are the 32-bit mantissa, high byte first, normalised so that its
+Rem top bit is 1; that bit is replaced by the sign, 1 for negative. The
+Rem rounding to 32 bits is Mant32 in sophie-num.shoddy.
+
+Def MemReal(m As Bytes, a As Number) As Number
+    Let e = MemAt(m, a)
+    If e = 0 Then
+        0
+    Else
+        Let top = MemAt(m, a + 1)
+        Let mantissa = BitOr(top, 128) * 16777216 + MemAt(m, a + 2) * 65536 + MemAt(m, a + 3) * 256 + MemAt(m, a + 4)
+        Ifte(top >= 128, -1, 1) * mantissa / 4294967296 * 2 ^ (e - 128)
+
+Rem x must fit: RealFits in sophie-num.shoddy says whether it does. A
+Rem value too small for the format is stored as zero.
+Def PutReal(m As Bytes, a As Number, x As Number) As Bytes
+    If x = 0 Then
+        PutPart(m, a, BytesNew(5, 0))
+    Else
+        Let n = Mant32(Abs(x))
+        If Expo(n) + 128 < 1 Then
+            PutPart(m, a, BytesNew(5, 0))
+        Else
+            Let mantissa = Mant(n)
+            Let top = Floor(mantissa / 16777216)
+            Let signed = Ifte(x < 0, top, top - 128)
+            PutPart(m, a, BytesOf({ Expo(n) + 128, signed, Floor(mantissa / 65536) Mod 256, Floor(mantissa / 256) Mod 256, mantissa Mod 256 }))
+
+Rem ---- runs of bytes and strings ---------------------------------------
+
+Def MemPart(m As Bytes, a As Number, n As Number) As Bytes
+    BytesPart(m, a + 1, n)
+
+Rem A run that starts in the ROM is not written; one that reaches into it
+Rem is cut at &8000.
+Def PutPart(m As Bytes, a As Number, b As Bytes) As Bytes
+    If a >= romStart Then
+        m
+    Else
+        If a + BytesLen(b) > romStart Then
+            BytesPut(m, a + 1, BytesPart(b, 1, romStart - a))
+        Else
+            BytesPut(m, a + 1, b)
+
+Rem The bytes from a up to a carriage return, at most 255 of them.
+Def MemStr(m As Bytes, a As Number) As Bytes
+    MemPart(m, a, StrLenAt(m, a, 0))
+
+Def StrLenAt(m As Bytes, a As Number, n As Number) As Number
+    If n = 255 Or a + n >= memSize Or MemAt(m, a + n) = 13 Then
+        n
+    Else
+        StrLenAt(m, a, n + 1)
+
+Rem The bytes and a carriage return after them.
+Def PutText(m As Bytes, a As Number, b As Bytes) As Bytes
+    PutPart(m, a, BytesJoin(b, BytesOf({ 13 })))
+
+Rem ---- the fresh image -------------------------------------------------
+
+Rem Zeros, the version byte, and the pointers of a fresh start: PAGE
+Rem &0E00, HIMEM &7C00 as a 32K machine's MODE 7 left it, an empty
+Rem program, LOMEM at TOP, @% at &90A and the RND seed. Nothing above
+Rem HIMEM is a screen.
+Def FreshMem() As Bytes
+    Let m0 = BytesSet(BytesNew(memSize, 0), romVersionAddr + 1, 1)
+    Let m1 = PutPart(m0, defaultPage, BytesOf({ 13, 255 }))
+    Let m2 = MemPut(m1, zpPage, Floor(defaultPage / 256))
+    Let m3 = Put16(m2, zpTop, defaultPage + 2)
+    Let m4 = Put16(m3, zpLomem, defaultPage + 2)
+    Let m5 = Put16(m4, zpVarTop, defaultPage + 2)
+    Let m6 = Put16(m5, zpHimem, defaultHimem)
+    Let m7 = Put16(m6, zpStack, defaultHimem)
+    Let m8 = Put32(m7, residents, 2314)
+    PutPart(m8, zpSeed, BytesOf({ 1, 0, 0, 0, 64 }))

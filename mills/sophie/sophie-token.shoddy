@@ -1,0 +1,454 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-token.shoddy - the keyword table in ROM order, the tokeniser,
+Rem the lister, line-number coding and the stored program.
+Rem
+Rem A program line in memory is 0D, the line number high byte then low,
+Rem the length of the whole line counted from the 0D, then the tokenised
+Rem text. The program ends with 0D FF. TOP is the address after that FF.
+Rem
+Rem A keyword is tokenised when it is spelt in upper case in full, or as
+Rem an abbreviation of one letter or more followed by a point, and the
+Rem first keyword in the table that fits wins. That is why P. is PRINT
+Rem and PRO. is PROC. The table order is the ROM's, and the capture of
+Rem S0.7 checks it. Five words have a second token at the start of a
+Rem statement, &40 above the first: PAGE, PTR, TIME, LOMEM and HIMEM on
+Rem the left of an equals sign.
+Rem
+Rem Flags: 1 the keyword is taken only when no letter follows it, so
+Rem TOP and ANDY stay variables; 8 the name after it is copied as it is
+Rem (FN, PROC); 16 a line number may follow and is coded as 8D and three
+Rem bytes; 32 the rest of the line is copied as it is (REM, DATA); 64 the
+Rem statement-start token is &40 higher.
+Rem ==================================================================
+
+Type Kw
+    KwName As String
+    KwTok As Number
+    KwFlags As Number
+
+Let fCond = 1
+Let fName = 8
+Let fLine = 16
+Let fRem = 32
+Let fPseudo = 64
+
+Let keywords = {
+    Kw("AND", 128, 1), Kw("ABS", 148, 0), Kw("ACS", 149, 0), Kw("ADVAL", 150, 0),
+    Kw("ASC", 151, 0), Kw("ASN", 152, 0), Kw("ATN", 153, 0), Kw("AUTO", 198, 16),
+    Kw("BGET", 154, 1), Kw("BPUT", 213, 1), Kw("COLOUR", 251, 0), Kw("CALL", 214, 0),
+    Kw("CHAIN", 215, 0), Kw("CHR$", 189, 0), Kw("CLEAR", 216, 1), Kw("CLOSE", 217, 1),
+    Kw("CLG", 218, 1), Kw("CLS", 219, 1), Kw("COS", 155, 0), Kw("COUNT", 156, 1),
+    Kw("DATA", 220, 32), Kw("DEG", 157, 0), Kw("DEF", 221, 0), Kw("DELETE", 199, 16),
+    Kw("DIV", 129, 1), Kw("DIM", 222, 0), Kw("DRAW", 223, 0), Kw("ENDPROC", 225, 1),
+    Kw("END", 224, 1), Kw("ENVELOPE", 226, 0), Kw("ELSE", 139, 17), Kw("EVAL", 160, 0),
+    Kw("ERL", 158, 1), Kw("ERROR", 133, 1), Kw("EOF", 197, 1), Kw("EOR", 130, 1),
+    Kw("ERR", 159, 1), Kw("EXP", 161, 0), Kw("EXT", 162, 1), Kw("FOR", 227, 0),
+    Kw("FALSE", 163, 1), Kw("FN", 164, 8), Kw("GOTO", 229, 16), Kw("GET$", 190, 0),
+    Kw("GET", 165, 0), Kw("GOSUB", 228, 16), Kw("GCOL", 230, 0), Kw("HIMEM", 147, 65),
+    Kw("INPUT", 232, 0), Kw("IF", 231, 0), Kw("INKEY$", 191, 0), Kw("INKEY", 166, 0),
+    Kw("INT", 168, 0), Kw("INSTR(", 167, 0), Kw("LIST", 201, 16), Kw("LINE", 134, 1),
+    Kw("LOAD", 200, 0), Kw("LOMEM", 146, 65), Kw("LOCAL", 234, 0), Kw("LEFT$(", 192, 0),
+    Kw("LEN", 169, 0), Kw("LET", 233, 0), Kw("LOG", 171, 0), Kw("LN", 170, 0),
+    Kw("MID$(", 193, 0), Kw("MODE", 235, 0), Kw("MOD", 131, 1), Kw("MOVE", 236, 0),
+    Kw("NEXT", 237, 0), Kw("NEW", 202, 1), Kw("NOT", 172, 0), Kw("OLD", 203, 1),
+    Kw("ON", 238, 1), Kw("OFF", 135, 1), Kw("OR", 132, 1), Kw("OPENIN", 142, 0),
+    Kw("OPENOUT", 174, 0), Kw("OPENUP", 173, 0), Kw("OSCLI", 255, 0), Kw("PRINT", 241, 0),
+    Kw("PAGE", 144, 65), Kw("PTR", 143, 65), Kw("PI", 175, 1), Kw("PLOT", 240, 0),
+    Kw("POINT(", 176, 0), Kw("PROC", 242, 8), Kw("POS", 177, 1), Kw("RETURN", 248, 1),
+    Kw("REPEAT", 245, 0), Kw("REPORT", 246, 1), Kw("READ", 243, 0), Kw("REM", 244, 32),
+    Kw("RUN", 249, 1), Kw("RAD", 178, 0), Kw("RESTORE", 247, 16), Kw("RIGHT$(", 194, 0),
+    Kw("RND", 179, 1), Kw("RENUMBER", 204, 16), Kw("STEP", 136, 1), Kw("SAVE", 205, 0),
+    Kw("SGN", 180, 0), Kw("SIN", 181, 0), Kw("SQR", 182, 0), Kw("SPC", 137, 0),
+    Kw("STR$", 195, 0), Kw("STRING$(", 196, 0), Kw("SOUND", 212, 0), Kw("STOP", 250, 1),
+    Kw("TAN", 183, 0), Kw("THEN", 140, 17), Kw("TO", 184, 1), Kw("TAB(", 138, 0),
+    Kw("TRACE", 252, 16), Kw("TIME", 145, 65), Kw("TRUE", 185, 1), Kw("UNTIL", 253, 0),
+    Kw("USR", 186, 0), Kw("VDU", 239, 0), Kw("VAL", 187, 0), Kw("VPOS", 188, 1),
+    Kw("WIDTH", 254, 0) }
+
+Rem The tokens the statements read by name.
+Let tkAnd = 128
+Let tkDiv = 129
+Let tkEor = 130
+Let tkMod = 131
+Let tkOr = 132
+Let tkError = 133
+Let tkLine = 134
+Let tkOff = 135
+Let tkStep = 136
+Let tkSpc = 137
+Let tkTab = 138
+Let tkElse = 139
+Let tkThen = 140
+Let tkLineNo = 141
+Let tkOpenin = 142
+Let tkPtr = 143
+Let tkPage = 144
+Let tkTime = 145
+Let tkLomem = 146
+Let tkHimem = 147
+Let tkFn = 164
+Let tkTo = 184
+Let tkPtrSet = 207
+Let tkPageSet = 208
+Let tkTimeSet = 209
+Let tkLomemSet = 210
+Let tkHimemSet = 211
+Let tkRem = 244
+Let tkData = 220
+Let tkDef = 221
+Let tkProc = 242
+Let tkFor = 227
+Let tkNext = 237
+Let tkRepeat = 245
+Let tkUntil = 253
+
+Rem ---- character classes -----------------------------------------------
+
+Def IsUpperByte(c As Number) As Boolean
+    c >= 65 And c <= 90
+
+Def IsLowerByte(c As Number) As Boolean
+    c >= 97 And c <= 122
+
+Def IsLetterByte(c As Number) As Boolean
+    IsUpperByte(c) Or IsLowerByte(c) Or c = 95
+
+Def IsNameByte(c As Number) As Boolean
+    IsLetterByte(c) Or IsDigitByte(c)
+
+Rem ---- the keyword table -----------------------------------------------
+
+Rem Which keyword, if any, the source spells at position p: the whole
+Rem name, or one letter or more of it followed by a point. The answer
+Rem gives the keyword and the number of source bytes it took.
+Type KwHit = KwFound(Which, Took) | KwNone
+
+Def MatchKeyword(src As Bytes, p As Number) As KwHit
+    MatchFrom(src, p, keywords)
+
+Def MatchFrom(src As Bytes, p As Number, table As List Of Kw) As KwHit
+    If IsEmpty(table) Then
+        KwNone()
+    Else
+        Let k = First(table)
+        Let took = MatchOne(src, p, KwName(k), 1)
+        If took = 0 Then
+            MatchFrom(src, p, Rest(table))
+        Else
+            If (BitAnd(KwFlags(k), fCond) = 1) And IsLetterByte(ByteOr0(src, p + took)) And (ByteOr0(src, p + took - 1) <> 46) Then
+                MatchFrom(src, p, Rest(table))
+            Else
+                KwFound(k, took)
+
+Rem How many source bytes the keyword name takes at p, counting a closing
+Rem point, or 0 when it does not fit. k counts the name's characters
+Rem matched so far, from 1.
+Def MatchOne(src As Bytes, p As Number, name As String, k As Number) As Number
+    If k > Len(name) Then
+        Len(name)
+    Else
+        Let c = ByteOr0(src, p + k - 1)
+        If c = CodeAt(name, k) Then
+            MatchOne(src, p, name, k + 1)
+        Else
+            If c = 46 And k > 1 Then
+                k
+            Else
+                0
+
+Rem The keyword a token stands for, the statement-start tokens included.
+Def KeywordOf(t As Number) As String
+    KeywordIn(t, keywords)
+
+Def KeywordIn(t As Number, table As List Of Kw) As String
+    If IsEmpty(table) Then
+        "?"
+    Else
+        Let k = First(table)
+        If KwTok(k) = t Or (BitAnd(KwFlags(k), fPseudo) = fPseudo And KwTok(k) + 64 = t) Then
+            KwName(k)
+        Else
+            KeywordIn(t, Rest(table))
+
+Rem ---- line numbers in the text ----------------------------------------
+
+Rem The three bytes that follow 8D for a line number n.
+Def LineBytes(n As Number) As List Of Number
+    Let lo = n Mod 256
+    Let hi = Floor(n / 256) Mod 256
+    { BitXor(BitOr(Floor(BitAnd(lo, 192) / 4), Floor(BitAnd(hi, 192) / 16)), 84), BitOr(BitAnd(lo, 63), 64), BitOr(BitAnd(hi, 63), 64) }
+
+Rem The line number the three bytes at p spell.
+Def LineFromBytes(b As Bytes, p As Number) As Number
+    Let x = BitXor(ByteOr0(b, p), 84)
+    Let lo = BitOr(BitAnd(x, 48) * 4, BitAnd(ByteOr0(b, p + 1), 63))
+    Let hi = BitOr(BitAnd(x, 12) * 16, BitAnd(ByteOr0(b, p + 2), 63))
+    hi * 256 + lo
+
+Rem ---- the tokeniser ---------------------------------------------------
+Rem The source is the typed line as bytes, its line number already taken
+Rem off. The answer is the tokenised text.
+
+Def Tokenise(src As Bytes) As Bytes
+    BytesOf(Reverse(Tok(src, 1, { }, True, False)))
+
+Rem An expression's text, as EVAL takes it: no statement is starting, so
+Rem PAGE and its kin keep their function tokens.
+Def TokeniseExpr(src As Bytes) As Bytes
+    BytesOf(Reverse(Tok(src, 1, { }, False, False)))
+
+Rem p is the position read next, acc the output so far in reverse, start
+Rem whether a statement is starting, and lineMode whether a line number
+Rem may follow.
+Def Tok(src As Bytes, p As Number, acc As List Of Number, start As Boolean, lineMode As Boolean) As List Of Number
+    If p > BytesLen(src) Then
+        acc
+    Else
+        Let c = ByteAt(src, p)
+        If c = 34 Then
+            TokQuoted(src, p + 1, Prepend(34, acc), start, lineMode)
+        Else
+            If lineMode And IsDigitByte(c) Then
+                TokLineNumber(src, p, acc)
+            Else
+                If lineMode And (c = 32 Or c = 44) Then
+                    Tok(src, p + 1, Prepend(c, acc), start, True)
+                Else
+                    If c = 58 Then
+                        Tok(src, p + 1, Prepend(c, acc), True, False)
+                    Else
+                        If c = 42 And start Then
+                            TokRest(src, p, acc)
+                        Else
+                            If IsUpperByte(c) Then
+                                TokKeyword(src, p, acc, start, MatchKeyword(src, p))
+                            Else
+                                If IsLetterByte(c) Then
+                                    TokName(src, p, acc)
+                                Else
+                                    Tok(src, p + 1, Prepend(c, acc), start And c = 32, False)
+
+Rem Inside a string: bytes are copied up to and including the closing
+Rem quote, or to the end of the line.
+Def TokQuoted(src As Bytes, p As Number, acc As List Of Number, start As Boolean, lineMode As Boolean) As List Of Number
+    If p > BytesLen(src) Then
+        acc
+    Else
+        Let c = ByteAt(src, p)
+        If c = 34 Then
+            Tok(src, p + 1, Prepend(34, acc), False, lineMode)
+        Else
+            TokQuoted(src, p + 1, Prepend(c, acc), start, lineMode)
+
+Rem A line number after GOTO and its kind: 8D and three bytes.
+Def TokLineNumber(src As Bytes, p As Number, acc As List Of Number) As List Of Number
+    Let run = DigitsFrom(src, p, 0, 0)
+    Let n = DValue(run) Mod 65536
+    Tok(src, DAt(run), Concat(Reverse(LineBytes(n)), Prepend(141, acc)), False, True)
+
+Rem The rest of the line, as it is.
+Def TokRest(src As Bytes, p As Number, acc As List Of Number) As List Of Number
+    If p > BytesLen(src) Then
+        acc
+    Else
+        TokRest(src, p + 1, Prepend(ByteAt(src, p), acc))
+
+Rem A name that is not a keyword: letters, digits and underscores, then
+Rem an optional $ or %.
+Def TokName(src As Bytes, p As Number, acc As List Of Number) As List Of Number
+    If IsNameByte(ByteOr0(src, p)) Then
+        TokName(src, p + 1, Prepend(ByteAt(src, p), acc))
+    Else
+        If ByteOr0(src, p) = 36 Or ByteOr0(src, p) = 37 Then
+            Tok(src, p + 1, Prepend(ByteAt(src, p), acc), False, False)
+        Else
+            Tok(src, p, acc, False, False)
+
+Def TokKeyword(src As Bytes, p As Number, acc As List Of Number, start As Boolean, hit As KwHit) As List Of Number
+    Select Case hit
+        Case KwFound(k, took)
+            Let flags = KwFlags(k)
+            Let t = KwTok(k) + Ifte(start And BitAnd(flags, fPseudo) = fPseudo, 64, 0)
+            Let acc2 = Prepend(t, acc)
+            If BitAnd(flags, fRem) = fRem Then
+                TokRest(src, p + took, acc2)
+            Else
+                If BitAnd(flags, fName) = fName Then
+                    TokProcName(src, p + took, acc2)
+                Else
+                    Tok(src, p + took, acc2, t = tkThen Or t = tkElse Or t = tkRepeat, BitAnd(flags, fLine) = fLine)
+        Case Else
+            TokName(src, p, acc)
+
+Rem The name after FN or PROC is copied as it is, keywords and all.
+Def TokProcName(src As Bytes, p As Number, acc As List Of Number) As List Of Number
+    If IsNameByte(ByteOr0(src, p)) Then
+        TokProcName(src, p + 1, Prepend(ByteAt(src, p), acc))
+    Else
+        Tok(src, p, acc, False, False)
+
+Rem ---- the lister ------------------------------------------------------
+
+Rem The text of a tokenised line body: tokens become keywords, 8D and
+Rem three bytes become a line number, and quoted text is left alone.
+Def Detokenise(body As Bytes) As Bytes
+    BytesOf(Reverse(Detok(body, 1, { }, False)))
+
+Def Detok(body As Bytes, p As Number, acc As List Of Number, quoted As Boolean) As List Of Number
+    If p > BytesLen(body) Then
+        acc
+    Else
+        Let c = ByteAt(body, p)
+        If quoted Or c < 128 Then
+            Detok(body, p + 1, Prepend(c, acc), Ifte(c = 34, Not quoted, quoted))
+        Else
+            If c = tkLineNo Then
+                Detok(body, p + 4, Concat(Reverse(TextCodes(Str(LineFromBytes(body, p + 1)))), acc), False)
+            Else
+                Detok(body, p + 1, Concat(Reverse(TextCodes(KeywordOf(c))), acc), False)
+
+Rem The codes of a string's characters, as a list.
+Def TextCodes(s As String) As List Of Number
+    ToList(Codes(s))
+
+Rem ---- the stored program ----------------------------------------------
+
+Def PageOf(m As Bytes) As Number
+    MemAt(m, zpPage) * 256
+
+Def TopOf(m As Bytes) As Number
+    Mem16(m, zpTop)
+
+Rem The number of the line whose 0D is at a.
+Def LineNumberAt(m As Bytes, a As Number) As Number
+    MemAt(m, a + 1) * 256 + MemAt(m, a + 2)
+
+Def LineLengthAt(m As Bytes, a As Number) As Number
+    MemAt(m, a + 3)
+
+Rem Whether the line at a is the end marker, 0D FF.
+Def IsEndLine(m As Bytes, a As Number) As Boolean
+    MemAt(m, a + 1) = 255
+
+Rem The tokenised text of the line at a, as bytes.
+Def LineBodyAt(m As Bytes, a As Number) As Bytes
+    MemPart(m, a + 4, LineLengthAt(m, a) - 4)
+
+Rem The address of the first line whose number is n or more, which is the
+Rem end marker when there is none, and whether it is exactly n.
+Type LineFind
+    FoundAt As Number
+    Exact As Boolean
+
+Def FindLine(m As Bytes, n As Number) As LineFind
+    FindLineFrom(m, PageOf(m), n)
+
+Def FindLineFrom(m As Bytes, a As Number, n As Number) As LineFind
+    If IsEndLine(m, a) Or LineLengthAt(m, a) < 4 Then
+        LineFind(a, False)
+    Else
+        Let here = LineNumberAt(m, a)
+        If here >= n Then
+            LineFind(a, here = n)
+        Else
+            FindLineFrom(m, a + LineLengthAt(m, a), n)
+
+Rem The address of the line after the one at a.
+Def LineAfter(m As Bytes, a As Number) As Number
+    a + LineLengthAt(m, a)
+
+Rem Every line's address, in order, up to the end marker.
+Def LineAddresses(m As Bytes) As List Of Number
+    Reverse(LinesFrom(m, PageOf(m), { }))
+
+Def LinesFrom(m As Bytes, a As Number, acc As List Of Number) As List Of Number
+    If IsEndLine(m, a) Or LineLengthAt(m, a) < 4 Or a >= TopOf(m) Then
+        acc
+    Else
+        LinesFrom(m, LineAfter(m, a), Prepend(a, acc))
+
+Rem The program text from PAGE to TOP, the end marker included.
+Def ProgramBytes(m As Bytes) As Bytes
+    MemPart(m, PageOf(m), TopOf(m) - PageOf(m))
+
+Rem Memory with a program put at PAGE and TOP set after it. The caller
+Rem has checked the room.
+Def WithProgram(m As Bytes, prog As Bytes) As Bytes
+    Put16(PutPart(m, PageOf(m), prog), zpTop, PageOf(m) + BytesLen(prog))
+
+Rem The bytes of one stored line for number n and a tokenised body.
+Def LineRecord(n As Number, body As Bytes) As Bytes
+    BytesJoin(BytesOf({ 13, Floor(n / 256), n Mod 256, BytesLen(body) + 4 }), body)
+
+Rem The program with line n replaced by body, or inserted in order, or
+Rem removed when the body is empty. The answer is the new program text,
+Rem which the caller measures against HIMEM before storing.
+Def ProgramWithLine(m As Bytes, n As Number, body As Bytes) As Bytes
+    Let page = PageOf(m)
+    Let f = FindLine(m, n)
+    Let at = FoundAt(f)
+    Let before = MemPart(m, page, at - page)
+    Let afterStart = Ifte(Exact(f), LineAfter(m, at), at)
+    Let after = MemPart(m, afterStart, TopOf(m) - afterStart)
+    If BytesLen(body) = 0 Then
+        BytesJoin(before, after)
+    Else
+        BytesJoin(BytesJoin(before, LineRecord(n, body)), after)
+
+Rem The program without the lines from a to b.
+Def ProgramWithoutRange(m As Bytes, a As Number, b As Number) As Bytes
+    Let page = PageOf(m)
+    Let from = FoundAt(FindLine(m, a))
+    Let upTo = FoundAt(FindLine(m, b + 1))
+    BytesJoin(MemPart(m, page, from - page), MemPart(m, upTo, TopOf(m) - upTo))
+
+Rem An empty program.
+Def EmptyProgram() As Bytes
+    BytesOf({ 13, 255 })
+
+Rem The line number a typed line starts with, and where the rest starts:
+Rem digits after leading spaces. A line with no number answers 0 at the
+Rem first non-space. The spaces after the number belong to the line: the
+Rem capture of 1 December 2026 shows 10 PRINT A stored as 20 F1 20 41,
+Rem and 20  PRINT B listing with both its spaces.
+Type LineStart
+    LsNumber As Number
+    LsAt As Number
+    LsHasNumber As Boolean
+
+Def SplitLineNumber(src As Bytes) As LineStart
+    Let p = SkipSpaces(src, 1)
+    Let run = DigitsFrom(src, p, 0, 0)
+    If DCount(run) = 0 Then
+        LineStart(0, p, False)
+    Else
+        LineStart(DValue(run), DAt(run), True)
+
+Rem The text of a line as LIST shows it: the number in five columns, then
+Rem the body, with listo's space and indent. The space usually seen after
+Rem the number is the typed one, which the line keeps.
+Def ListedLine(n As Number, body As Bytes, indent As Number, listo As Number) As Bytes
+    Let num = TextBytes(PadNumber(n, 5))
+    Let gap = Ifte(BitAnd(listo, 1) = 1, BytesOf({ 32 }), BytesNew(0, 0))
+    BytesJoin(BytesJoin(BytesJoin(num, gap), BytesNew(indent, 32)), Detokenise(body))
+
+Def PadNumber(n As Number, width As Number) As String
+    Let s = Str(n)
+    Spaces(width - Len(s)) & s
+
+Def Spaces(n As Number) As String
+    If n <= 0 Then
+        ""
+    Else
+        " " & Spaces(n - 1)
+
+Rem How many FOR and NEXT, or REPEAT and UNTIL, tokens a body holds, as
+Rem the net change to the listing indent: opens minus closes.
+Def IndentChange(body As Bytes, open As Number, close As Number) As Number
+    Fold(BytesArray(body), 0, Fn(acc, c) => acc + Ifte(c = open, 1, 0) - Ifte(c = close, 1, 0))
+
+Def IndentCloses(body As Bytes, close As Number) As Number
+    Fold(BytesArray(body), 0, Fn(acc, c) => acc + Ifte(c = close, 1, 0))

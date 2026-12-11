@@ -1,0 +1,139 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie-out.shoddy - the output layer: every byte the interpreter
+Rem sends goes through OutByte here.
+Rem
+Rem The ROM sent its bytes to a VDU driver. Sophie has a terminal, so
+Rem the byte goes into the step's output list for the shell to show, and
+Rem this layer keeps only what BASIC can ask about: the column and row
+Rem for POS and VPOS, counted on a screen of 40 columns and 25 rows, and
+Rem COUNT, which lives at its ROM address and is kept by OutChar.
+Rem
+Rem THE CODES IT UNDERSTANDS are 8 (left), 9 (right), 10 (down), 12
+Rem (clear and home), 13 (start of row), 30 (home), 31 x y (position)
+Rem and 127 (left), and a printable byte moves the column on. Every
+Rem other control code is dropped with the parameter bytes it owns, so
+Rem that a VDU 19 or a VDU 23 never has its parameters read as text.
+Rem Row 24 is the last: a move below it keeps the row, as a scroll did.
+Rem ==================================================================
+
+Rem The screen the counts stand on.
+Let outCols = 40
+Let outRows = 25
+
+Rem HIMEM for MODE n, which MODE still sets, as it did on a 32K machine.
+Def ModeHimem(n As Number) As Number
+    Nth({ 12288, 12288, 12288, 16384, 22528, 22528, 24576, 31744 }, (n Mod 8) + 1)
+
+Rem How many parameter bytes a control code owns.
+Def VduParams(c As Number) As Number
+    Select Case c
+        Case 1, 17, 22
+            1
+        Case 18, 31
+            2
+        Case 28, 29
+            4
+        Case 19, 25
+            5
+        Case 24
+            8
+        Case 23
+            9
+        Case Else
+            0
+
+Rem ---- the byte --------------------------------------------------------
+
+Rem One byte out: into the step's output, and through the counts.
+Def OutByte(st As Sophie, c As Number) As Sophie
+    OutCounted(With(st, Vdu = Prepend(c, Vdu(st))), c)
+
+Def OutCounted(st As Sophie, c As Number) As Sophie
+    If VduNeed(st) > 0 Then
+        OutParam(st, c)
+    Else
+        If c < 32 Then
+            Ifte(VduParams(c) > 0, With(st, VduQ = { c }, VduNeed = VduParams(c)), OutControl(st, c, { }))
+        Else
+            Ifte(c = 127, OutMoved(st, TextX(st) - 1, TextY(st)), OutMoved(st, TextX(st) + 1, TextY(st)))
+
+Rem One more parameter of a pending code; the code acts when the last
+Rem arrives.
+Def OutParam(st As Sophie, c As Number) As Sophie
+    Let q = Append(VduQ(st), c)
+    If VduNeed(st) = 1 Then
+        OutControl(With(st, VduQ = { }, VduNeed = 0), First(q), Rest(q))
+    Else
+        With(st, VduQ = q, VduNeed = VduNeed(st) - 1)
+
+Def OutControl(st As Sophie, c As Number, params As List Of Number) As Sophie
+    Select Case c
+        Case 8
+            OutMoved(st, TextX(st) - 1, TextY(st))
+        Case 9
+            OutMoved(st, TextX(st) + 1, TextY(st))
+        Case 10
+            OutMoved(st, TextX(st), TextY(st) + 1)
+        Case 12
+            With(st, Mem = MemPut(Mem(st), zpCount, 0), TextX = 0, TextY = 0)
+        Case 13
+            With(st, TextX = 0)
+        Case 30
+            With(st, TextX = 0, TextY = 0)
+        Case 31
+            OutPlaced(st, First(params), Nth(params, 2))
+        Case Else
+            st
+
+Rem VDU 31 x,y on the screen; a position off it is ignored, as the MOS
+Rem ignored one outside its window.
+Def OutPlaced(st As Sophie, x As Number, y As Number) As Sophie
+    Ifte(x < outCols And y < outRows, With(st, TextX = x, TextY = y), st)
+
+Rem The cursor moved: past the right edge it wraps to the next row, past
+Rem the left to the end of the row above, above the top it stays on row
+Rem 0, and below the bottom it stays on the last row, which is a scroll.
+Def OutMoved(st As Sophie, x As Number, y As Number) As Sophie
+    If x < 0 Then
+        OutMoved(st, outCols - 1, y - 1)
+    Else
+        If x >= outCols Then
+            OutMoved(st, 0, y + 1)
+        Else
+            With(st, TextX = x, TextY = Min(Max(y, 0), outRows - 1))
+
+Rem ---- printing through COUNT and WIDTH --------------------------------
+Rem PRINT's characters count toward COUNT and wrap at WIDTH; VDU's do not.
+
+Def OutChar(st As Sophie, c As Number) As Sophie
+    Let st1 = OutByte(st, c)
+    Let count = Ifte(c = 13, 0, MemAt(Mem(st1), zpCount) + 1)
+    Let width = MemAt(Mem(st1), zpWidth)
+    If width > 0 And count >= width Then
+        OutNewline(st1)
+    Else
+        With(st1, Mem = MemPut(Mem(st1), zpCount, count Mod 256))
+
+Rem A new line is the MOS's: a line feed then a carriage return.
+Def OutNewline(st As Sophie) As Sophie
+    Let st1 = OutByte(OutByte(st, 10), 13)
+    With(st1, Mem = MemPut(Mem(st1), zpCount, 0))
+
+Def OutBytes(st As Sophie, b As Bytes) As Sophie
+    Fold(BytesArray(b), st, OutChar)
+
+Def OutText(st As Sophie, s As String) As Sophie
+    OutBytes(st, TextBytes(s))
+
+Def OutSpaces(st As Sophie, n As Number) As Sophie
+    If n <= 0 Then
+        st
+    Else
+        OutSpaces(OutChar(st, 32), n - 1)
+
+Rem The bytes produced this step, in order.
+Def VduOut(st As Sophie) As List Of Number
+    Reverse(Vdu(st))

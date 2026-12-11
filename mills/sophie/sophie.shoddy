@@ -1,0 +1,130 @@
+Rem Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
+Rem Licensed under the MIT License. See the LICENSE file in the project root.
+
+Rem ==================================================================
+Rem sophie.shoddy - the shell: BBC BASIC II at the terminal.
+Rem
+Rem     ./build.sh run                          (from this directory)
+Rem     ./build.sh run mills/sophie/sophie.shoddy  (from the repo root)
+Rem
+Rem Everything that touches the outside world is here and nothing else
+Rem is: the keyboard through InKey, the clock through Ticks, the
+Rem terminal through Write, the waiting through Sleep, and the files
+Rem through TryReadBytes and TryWriteBytes. Every decision about what a
+Rem typed line MEANS is in the core, which is pure and which test.shoddy
+Rem grades with no terminal or file anywhere near it.
+Rem
+Rem THE LOOP IS ONE DEF THAT CALLS ONLY ITSELF, in tail position, as the
+Rem house style asks. Each turn hands the core the keys typed since the
+Rem last turn, the clock in centiseconds and the answer to the file the
+Rem last turn asked for, writes the bytes the core produced, and reads
+Rem what the core needs next: nothing, so the next turn follows at once
+Rem and a program keeps running between keystrokes; a key or a time, so
+Rem the turn sleeps a little first; a file read or written, so the turn
+Rem does that and carries the answer into the next.
+Rem
+Rem THE OUTPUT is the stream of bytes the ROM sent its VDU, turned into
+Rem terminal text by Rendered in sophie-term.shoddy, which is pure and
+Rem which the suite checks.
+Rem
+Rem FILES. SAVE writes the program under the name given, with no
+Rem extension added, in the directory the shell was started from; LOAD
+Rem and CHAIN read from there. The core has already refused a name that
+Rem is not one to ten plain characters, so the name is used as it is.
+Rem
+Rem KEYS. Return is 13, Delete and Backspace are 127, the Escape key on
+Rem its own is 27, and a sequence that starts with Escape and goes on,
+Rem such as an arrow key, is dropped whole. Ctrl-D ends the session: a
+Rem terminal cannot tell the core that its input is over, so the shell
+Rem takes that one key for itself.
+Rem ==================================================================
+
+Include "sophie-core.shoddy"
+Include "sophie-term.shoddy"
+
+Rem ---- the clock -------------------------------------------------------
+
+Rem Centiseconds, which is what TIME counts, from the millisecond ticks.
+Def Centis(ms As Number) As Number
+    Floor(ms / 10)
+
+Rem ---- keys ------------------------------------------------------------
+
+Rem The codes one InKey answer sends the core. An escape sequence comes
+Rem as one string of several characters and is dropped whole.
+Def KeyCodes(k As String) As List Of Number
+    Let cs = ToList(Codes(k))
+    If Length(cs) > 1 And First(cs) = 27 Then
+        { }
+    Else
+        Filter(Map(cs, KeyCode), Fn(c) => c > 0)
+
+Rem One host code as the core's code, or 0 for one the core has no use
+Rem for. 4 is Ctrl-D, which the loop takes as the end.
+Def KeyCode(c As Number) As Number
+    Select Case c
+        Case 10, 13
+            13
+        Case 8, 127
+            127
+        Case 27, 4
+            c
+        Case Else
+            Ifte(c >= 32 And c <= 126, c, 0)
+
+Rem ---- the terminal ----------------------------------------------------
+
+Rem The output of one step, written at once. Nothing is written for none.
+Def Shown(bytes As List Of Number)
+    Let text = Rendered(bytes)
+    If text <> "" Then
+        Write(text)
+
+Rem ---- files -----------------------------------------------------------
+
+Rem The file the core asked for, or its absence.
+Def FileRead(name As String) As Reply
+    Select Case TryReadBytes(name)
+        Case Ok(b)
+            ReplyBytes(b)
+        Case Err(why, code)
+            ReplyMissing()
+
+Rem The program written under the name, or the failure to write it.
+Def FileWritten(name As String, bytes As Bytes) As Reply
+    Ifte(TryWriteBytes(name, bytes), ReplyWritten(), ReplyFailed())
+
+Rem ---- the loop --------------------------------------------------------
+
+Rem One turn. The keys typed since the last turn, the clock and the
+Rem answer to the last turn's file need go in, the output goes to the
+Rem terminal, and what the core needs says how the next turn starts: at
+Rem once while it runs, with the file's answer when it asked for one,
+Rem after a short sleep while it waits for a key or a time, and not at
+Rem all when it has ended.
+Def Loop(st As Sophie, start As Number, reply As Reply)
+    Let typed = KeyCodes(InKey())
+    If Contains(typed, 4) Then
+        Print("")
+    Else
+        Let r = SophieStep(st, StepIn(typed, Centis(Ticks() - start), reply))
+        Shown(OutVdu(r))
+        Select Case OutNeed(r)
+            Case NeedEnd
+                Print("")
+            Case NeedNone
+                Loop(OutSt(r), start, NoReply())
+            Case NeedLoad(name)
+                Loop(OutSt(r), start, FileRead(name))
+            Case NeedSave(name, bytes)
+                Loop(OutSt(r), start, FileWritten(name, bytes))
+            Case Else
+                Sleep(20)
+                Loop(OutSt(r), start, NoReply())
+
+Rem The machine boots with its banner and prompt already in its output,
+Rem which the first step would otherwise discard, so they are shown first.
+Def Main()
+    Let st = BootSophie()
+    Shown(VduOut(st))
+    Loop(With(st, Vdu = { }), Ticks(), NoReply())

@@ -4,6 +4,11 @@ name: Deploy docs to Pages
 # docs/ as the Pages site. Requires the repo's Pages source to be set to
 # "GitHub Actions" (Settings > Pages); the generated sitemap is a deploy
 # artifact and is never committed.
+#
+# Upload and deploy are separate jobs on purpose. In one job the deploy step
+# can list the run's artifacts before the upload is visible and fail with
+# "No artifacts named github-pages were found" (actions/deploy-pages#451).
+# This is the layout of GitHub's own Pages workflow templates.
 
 on:
   push:
@@ -24,11 +29,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,5 +41,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

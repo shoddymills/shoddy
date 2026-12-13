@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const launch = require('./launch');
 const check = require('./check');
+const route = require('./route');
 
 // This extension ships a mill under its own directory (see `build.sh
 // stage`), with the machine library in lib/ and the machine sources in
@@ -34,17 +35,10 @@ function bundledMill() {
     return fs.existsSync(dll) ? { cmd: 'dotnet', args: [dll], lib } : null;
 }
 
-/** How to launch the mill: the shoddy.millPath setting, else the mill a
- * workspace has built (where `dotnet build src/Shoddy.Mill -c Release`
- * puts it under artifacts/), else the bundled copy, else `mill` on
- * PATH. Returns {cmd, args, lib}: args is empty for every route but the
- * bundled `dotnet mill.dll` one, and lib is the folder of machine
- * sources that goes with that mill — a checkout's own machines/ for the
- * mill it built, the bundle's for the bundled mill — or null when the
- * route says nothing about one. */
-function millCommand() {
-    const configured = vscode.workspace.getConfiguration('shoddy').get('millPath');
-    if (configured) return { cmd: configured, args: [], lib: null };
+/** The mill a workspace has built (where `dotnet build src/Shoddy.Mill
+ * -c Release` puts it under artifacts/), with the checkout's own
+ * machines/ as its library, or null when no folder has one. */
+function builtMill() {
     for (const folder of vscode.workspace.workspaceFolders || []) {
         const root = folder.uri.fsPath;
         const candidate = path.join(root, 'artifacts', 'bin', 'Shoddy.Mill', 'release', 'mill');
@@ -54,7 +48,37 @@ function millCommand() {
         if (process.platform === 'win32' && fs.existsSync(candidate + '.exe'))
             return { cmd: candidate + '.exe', args: [], lib };
     }
-    return bundledMill() || { cmd: 'mill', args: [], lib: null };
+    return null;
+}
+
+/** How to launch the mill, or null when none may be started: in a
+ * workspace that is not trusted, none is. Otherwise it is the mill the
+ * user's own settings name in shoddy.millPath, else the mill a
+ * workspace has built, else the bundled copy, else `mill` on PATH. A
+ * shoddy.millPath written in the workspace's settings is never read:
+ * see route.js. Returns {cmd, args, lib}: args is empty for every route
+ * but the bundled `dotnet mill.dll` one, and lib is the folder of
+ * machine sources that goes with that mill — a checkout's own machines/
+ * for the mill it built, the bundle's for the bundled mill — or null
+ * when the route says nothing about one. */
+function millCommand() {
+    return route.millRoute({
+        trusted: vscode.workspace.isTrusted,
+        inspected: vscode.workspace.getConfiguration('shoddy').inspect('millPath'),
+        built: builtMill(),
+        bundled: bundledMill(),
+    });
+}
+
+/** The mill for something the user asked for, or null with a message
+ * that says why nothing was started. */
+function millFor(what) {
+    const mill = millCommand();
+    if (!mill) {
+        vscode.window.showWarningMessage(
+            `Shoddy: this workspace is not trusted, so ${what} is off. Trust the workspace to start the mill.`);
+    }
+    return mill;
 }
 
 /** The environment for a mill we spawn ourselves, or ask VS Code to.
@@ -66,8 +90,8 @@ function millCommand() {
  * checkout's library exactly as the checkout's build wrapper has it. A
  * SHODDYLIB the user set is theirs — we never override it. */
 function millEnv() {
-    const { lib } = millCommand();
-    return (lib && !process.env.SHODDYLIB) ? { SHODDYLIB: lib } : {};
+    const mill = millCommand();
+    return (mill && mill.lib && !process.env.SHODDYLIB) ? { SHODDYLIB: mill.lib } : {};
 }
 
 // A program runs from its own folder, wherever the workspace is opened,
@@ -102,6 +126,7 @@ async function activeFile() {
  * the same route as Run → Run Without Debugging, because that is how VS
  * Code opens a terminal window outside itself. */
 async function runFile() {
+    if (!millFor('Run File')) return;
     const file = await activeFile();
     if (!file) return;
     const uri = vscode.Uri.file(file);
@@ -116,6 +141,8 @@ async function runFile() {
 
 function millInTerminal(subcommand) {
     return async () => {
+        const mill = millFor(`mill ${subcommand}`);
+        if (!mill) return;
         const file = await activeFile();
         if (!file) return;
         const t = terminal(path.dirname(file));
@@ -123,7 +150,7 @@ function millInTerminal(subcommand) {
         // PowerShell needs the call operator to run a quoted path;
         // cmd and POSIX shells choke on it.
         const call = /powershell|pwsh/i.test(vscode.env.shell || '') ? '& ' : '';
-        const { cmd, args } = millCommand();
+        const { cmd, args } = mill;
         const lead = [cmd, ...args].map((a) => `"${a}"`).join(' ');
         t.sendText(`${call}${lead} ${subcommand} "${file}"`);
     };
@@ -131,9 +158,11 @@ function millInTerminal(subcommand) {
 
 /** mill gen: capture the generated C# and open it as a C# document. */
 async function showGenerated() {
+    const mill = millFor('Show Generated C#');
+    if (!mill) return;
     const file = await activeFile();
     if (!file) return;
-    const { cmd, args } = millCommand();
+    const { cmd, args } = mill;
     cp.execFile(cmd, [...args, 'gen', file],
         { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...millEnv() }, cwd: path.dirname(file) },
         async (err, stdout, stderr) => {
@@ -151,6 +180,8 @@ async function showGenerated() {
 // The type checker in the editor: each save runs `mill check` on the
 // file, and its messages fill the Problems panel at their file, line and
 // column, the same messages any build of the file would refuse it with.
+// In a workspace that is not trusted no check runs, and none is asked
+// for, so nothing is said: the check starts when trust is granted.
 const problems = new check.Problems();
 let diagnostics = null;
 let checkLog = null;
@@ -182,10 +213,12 @@ function show(changed) {
  *  one that fails) clears nothing and says why in the Shoddy log. */
 function checkDocument(doc) {
     if (doc.languageId !== 'shoddy' || doc.isUntitled || doc.uri.scheme !== 'file') return;
+    const mill = millCommand();
+    if (!mill) return;
     const source = doc.fileName;
     const mine = (generation.get(source) || 0) + 1;
     generation.set(source, mine);
-    const { cmd, args } = millCommand();
+    const { cmd, args } = mill;
     cp.execFile(cmd, [...args, 'check', source],
         { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...millEnv() }, cwd: path.dirname(source) },
         (err, stdout, stderr) => {
@@ -211,10 +244,14 @@ exports.activate = (ctx) => {
     // Terminals are launched by VS Code, not by us, so the terminal
     // commands get SHODDYLIB through the environment collection instead.
     // The collection is persisted across restarts — clear it when the
-    // user has their own SHODDYLIB, or a stale one would shadow it.
-    const lib = millEnv().SHODDYLIB;
-    if (lib) ctx.environmentVariableCollection.replace('SHODDYLIB', lib);
-    else ctx.environmentVariableCollection.delete('SHODDYLIB');
+    // user has their own SHODDYLIB, or a stale one would shadow it, and
+    // when the workspace is not trusted and no mill goes with it.
+    const libraryEnv = () => {
+        const lib = millEnv().SHODDYLIB;
+        if (lib) ctx.environmentVariableCollection.replace('SHODDYLIB', lib);
+        else ctx.environmentVariableCollection.delete('SHODDYLIB');
+    };
+    libraryEnv();
 
     diagnostics = vscode.languages.createDiagnosticCollection('shoddy');
     checkLog = vscode.window.createOutputChannel('Shoddy');
@@ -225,6 +262,12 @@ exports.activate = (ctx) => {
         checkLog,
         vscode.workspace.onDidSaveTextDocument(checkDocument),
         vscode.workspace.onDidOpenTextDocument(checkDocument),
+        // Trust granted: the mill may start, so the files already open
+        // get the check that opening them did not run.
+        vscode.workspace.onDidGrantWorkspaceTrust(() => {
+            libraryEnv();
+            for (const doc of vscode.workspace.textDocuments) checkDocument(doc);
+        }),
         vscode.commands.registerCommand('shoddy.run', runFile),
         vscode.commands.registerCommand('shoddy.weave', millInTerminal('weave')),
         vscode.commands.registerCommand('shoddy.machine', millInTerminal('machine')),
@@ -246,8 +289,9 @@ exports.activate = (ctx) => {
                         session.configuration.port,
                         session.configuration.host || '127.0.0.1');
                 }
-                const { cmd, args } = millCommand();
-                return new vscode.DebugAdapterExecutable(cmd, [...args, 'dap'], { env: millEnv() });
+                const mill = millFor('the debugger');
+                if (!mill) throw new Error('Shoddy: the workspace is not trusted, so no mill is started.');
+                return new vscode.DebugAdapterExecutable(mill.cmd, [...mill.args, 'dap'], { env: millEnv() });
             },
         }),
         // Zero-config F5: debug the current .shoddy file. We resolve

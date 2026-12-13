@@ -30,7 +30,9 @@ function statics(file, re) {
   return [...t.matchAll(re)].map(m => m[1]);
 }
 const msgs = [];
-msgs.push(...statics("src/Shoddy.Devil/Parser.cs", /Die\([^,]+, ?\$?"((?:[^"\\]|\\.)+)"/g));
+// A parser refusal names its line, and the token at fault when one is:
+// Die(l, "...") and Die(l, tok, "...") both carry a message.
+msgs.push(...statics("src/Shoddy.Devil/Parser.cs", /Die\([^,]+(?:, ?[\w.\[\]^]+)?, ?\$?"((?:[^"\\]|\\.)+)"/g));
 msgs.push(...statics("src/Shoddy.Devil/Lexer.cs", /ShoddyError\([^;]*?\$?"((?:[^"\\]|\\.)+)"/g));
 msgs.push(...statics("src/Shoddy.Runtime/Engine.cs", /Die\(line, ?\$?"((?:[^"\\]|\\.)+)"/g));
 msgs.push(...statics("src/Shoddy.Compiler/Machines.cs", /ShoddyError\([^;]*?\$?"((?:[^"\\]|\\.)+)"/g));

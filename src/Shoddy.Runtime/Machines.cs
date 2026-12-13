@@ -47,7 +47,7 @@ public sealed class ShoddyDefAttribute : Attribute
     public int Pushes { get; set; } = -1;
 
     /// <summary>The word's type as the checker found it, a stack effect
-    /// such as <c>[ List Of t1 -- Number ]</c>; empty when the checker
+    /// such as <c>[ List Of Any t1 -- Number ]</c>; empty when the checker
     /// could not type it.</summary>
     public string Type { get; set; } = "";
 

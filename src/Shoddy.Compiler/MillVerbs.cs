@@ -376,16 +376,37 @@ public static class MillVerbs
         try
         {
             (ShoddyProgram parsed, _, Lint.Result lint) = Read(file, opt, debug: false);
-            ms = lint.UnknownWords.Count > 0
-                ? lint.UnknownWords.Select(u => new TypeMessage(u.Item2 ?? main, u.Item3, 1, u.Item1)).ToList()
-                : TypeChecker.Check(parsed, main);
+            // Every unknown word, each at its own column, and every type
+            // message of the Defs the checker can still check: what a
+            // build of the file would print before it refused.
+            ms = TypeChecker.Problems(parsed, lint, main);
         }
         catch (ShoddyError e)
         {
-            ms = new() { new TypeMessage(e.File ?? main, Math.Max(e.Line, 1), 1, e.Message) };
+            // The place the parser refused: the token at fault, or the
+            // first token of the line when no one token is.
+            string at = e.File ?? main;
+            int line = Math.Max(e.Line, 1);
+            ms = new() { new TypeMessage(at, line, e.Col > 0 ? e.Col : FirstColumn(at, line), e.Message) };
         }
         foreach (TypeMessage m in ms) Console.Error.WriteLine(m);
         return ms.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>The column of the first token on a line of a file, counted
+    /// from 1, or 1 when the line cannot be read.</summary>
+    static int FirstColumn(string file, int line)
+    {
+        try
+        {
+            string? text = File.ReadLines(file).Skip(line - 1).FirstOrDefault();
+            if (text == null) return 1;
+            int k = 0;
+            while (k < text.Length && char.IsWhiteSpace(text[k])) k++;
+            return k < text.Length ? k + 1 : 1;
+        }
+        catch (IOException) { return 1; }
+        catch (UnauthorizedAccessException) { return 1; }
     }
 
     /// <summary>The mill's own pipeline: read with machine resolution,
@@ -393,8 +414,9 @@ public static class MillVerbs
     /// build, and stdout belongs to the program. Unknown words are
     /// errors: nothing legitimate survives resolution, and runtime would
     /// die at the same spot with less context. A checker message refuses
-    /// the build too. With <paramref name="debug"/>, every Include
-    /// resolves to its instrumented weave.</summary>
+    /// the build too, and every one of either kind is printed, as
+    /// <c>mill check</c> prints them. With <paramref name="debug"/>, every
+    /// Include resolves to its instrumented weave.</summary>
     public static (ShoddyProgram, MachineSet) ParseWithMachines(string file, Options opt, bool debug = false)
     {
         (ShoddyProgram parsed, MachineSet machines, Lint.Result lint) = Read(file, opt, debug);
@@ -417,15 +439,7 @@ public static class MillVerbs
                 $"lint: checked {lint.DefsChecked} of {lint.DefsTotal} Defs " +
                 "(the rest touch dynamic constructs and are skipped, not guessed)");
         }
-        if (lint.UnknownWords.Count > 0)
-        {
-            foreach ((string msg, string? f, int ln) in lint.UnknownWords)
-                Console.Error.WriteLine(
-                    $"{(f == null ? "?" : Path.GetFileName(f))}:{ln}: error: {msg}");
-            (string m0, string? f0, int l0) = lint.UnknownWords[0];
-            throw new ShoddyError(l0, f0, m0);
-        }
-        TypeChecker.Gate(parsed, Path.GetFullPath(file));
+        TypeChecker.Gate(parsed, lint, Path.GetFullPath(file));
         return (parsed, machines);
     }
 

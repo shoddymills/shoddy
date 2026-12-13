@@ -431,7 +431,7 @@ function Invoke-Check {
     # The VS Code extension's own logic (the debug launch and the checker's
     # messages), tested with no editor running.
     Write-Host '==> vscode-shoddy/test'
-    Native node --test vscode-shoddy/test/launch.test.js vscode-shoddy/test/check.test.js
+    Native node --test vscode-shoddy/test/launch.test.js vscode-shoddy/test/check.test.js vscode-shoddy/test/route.test.js
 }
 
 # An exact release number, as release.yml accepts it from a tag.

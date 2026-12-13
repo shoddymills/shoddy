@@ -156,7 +156,10 @@ public sealed class DebugBuild
 
         // The running program's surface: its machines' words and types
         // as it was woven against them, and its own Defs and types by the
-        // public members of its debug weave.
+        // public members of its debug weave. Each of its Defs carries the
+        // type the checker gave it, as a machine's word does, so the
+        // expression is checked against the program it is asked of.
+        if (!prog.Checked) TypeChecker.Check(prog, null);
         var seeded = new ShoddyProgram();
         foreach ((string name, string target) in prog.ExternalDefs) seeded.ExternalDefs[name] = target;
         foreach ((string name, ExternalType t) in prog.ExternalTypes) seeded.ExternalTypes[name] = t;
@@ -165,7 +168,10 @@ public sealed class DebugBuild
         foreach ((string name, (string, string?) advice) in prog.Unseeded) seeded.Unseeded[name] = advice;
         foreach ((string word, string field) in prog.Accessors) seeded.Accessors.TryAdd(word, field);
         foreach ((string name, string member) in defMembers)
+        {
             seeded.ExternalDefs[name] = $"global::Woven.{member}";
+            if (prog.DefTypes.TryGetValue(name, out string? type)) seeded.ExternalDefTypes[name] = type;
+        }
         foreach (TypeDef t in prog.Types)
             if (!Prelude.Declares(t.Name) && typeMembers.TryGetValue(t.Name, out string? field))
                 seeded.ExternalTypes[t.Name] = new ExternalType(t, $"global::Woven.{field}");
@@ -174,9 +180,9 @@ public sealed class DebugBuild
         try { parsed = Parser.Parse(lines, seeded); }
         catch (ShoddyError e) { throw new ShoddyError(0, e.Message); }
         Lint.Result lint = Lint.Run(parsed, lines);
-        if (lint.UnknownWords.Count > 0) throw new ShoddyError(0, lint.UnknownWords[0].Item1);
-        // An expression is checked as any program is, and refused alike.
-        List<TypeMessage> ms = TypeChecker.Check(parsed, file);
+        // An expression is checked as any program is, and refused alike:
+        // with the first problem a build would print.
+        List<TypeMessage> ms = TypeChecker.Problems(parsed, lint, file);
         if (ms.Count > 0) throw new ShoddyError(0, ms[0].Text);
 
         var gen = new CodeGen(parsed, "PerchEvaluation", debug: false, deps: machines);

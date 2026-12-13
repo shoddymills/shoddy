@@ -27,6 +27,12 @@ public sealed record TypeMessage(string? File, int Line, int Col, string Text)
 /// it. The first message inside a Def ends the check of that Def, so one
 /// mistake gives one message rather than a cascade.</para>
 ///
+/// <para>An annotation is held: a type variable written <c>Any name</c> on
+/// a Def stands for a type the body may assume nothing about, so a body
+/// that needs one type is refused where it needs it. No Def is left
+/// without a type unless a message says why: its own, or that of the Def
+/// or unknown word it rests on.</para>
+///
 /// <para>What it records on the program for code generation to read: the
 /// type each node leaves (<see cref="Node.TypeText"/>), the Type behind
 /// each accessor (<see cref="Node.AccessorType"/>), the List or array choice
@@ -40,8 +46,7 @@ public static class TypeChecker
     /// messages that belong to no line, such as a machine with no types.</summary>
     public static List<TypeMessage> Check(ShoddyProgram prog, string? mainFile = null)
     {
-        var c = new Checker(prog, mainFile);
-        c.Run();
+        Checker c = Run(prog, mainFile);
         prog.Checked = true;
         return c.Messages
             .Distinct()
@@ -50,25 +55,72 @@ public static class TypeChecker
             .ToList();
     }
 
-    /// <summary>The build's gate: check the program and, on any message,
-    /// print every one to stderr and refuse. Nothing is built from a
-    /// program the checker refuses; stdout stays the program's.</summary>
-    public static void Gate(ShoddyProgram prog, string? mainFile)
+    /// <summary>Every problem that refuses a build of the program: each
+    /// word nothing defines, at its own column, and every checker message,
+    /// in file, line and column order. The checker reports an unknown word
+    /// too, so one the linter also found is listed once. <c>mill check</c>
+    /// prints this list, and every build prints it before it refuses, so
+    /// the two cannot differ.</summary>
+    public static List<TypeMessage> Problems(ShoddyProgram prog, Lint.Result lint, string mainFile) =>
+        lint.UnknownWords
+            .Select(u => new TypeMessage(u.File ?? mainFile, u.Line, u.Col > 0 ? u.Col : 1, u.Msg))
+            .Concat(Check(prog, mainFile))
+            .Distinct()
+            .OrderBy(m => m.File ?? "", StringComparer.Ordinal)
+            .ThenBy(m => m.Line).ThenBy(m => m.Col)
+            .ToList();
+
+    /// <summary>The build's gate: print every problem to stderr and refuse,
+    /// with a last line that counts each kind. Nothing is built from a
+    /// program it refuses; stdout stays the program's.</summary>
+    public static void Gate(ShoddyProgram prog, Lint.Result lint, string mainFile)
     {
-        List<TypeMessage> ms = Check(prog, mainFile);
+        List<TypeMessage> ms = Problems(prog, lint, mainFile);
         if (ms.Count == 0) return;
         foreach (TypeMessage m in ms) Console.Error.WriteLine(m);
-        throw new ShoddyError(0, $"{ms.Count} type error{(ms.Count == 1 ? "" : "s")}: nothing was built");
+        throw new ShoddyError(0, Refusal(ms));
+    }
+
+    /// <summary>The last line of a refused build: how many words nothing
+    /// defines and how many type errors it printed, each by its own name,
+    /// as in <c>1 unknown word and 2 type errors: nothing was built</c>.</summary>
+    public static string Refusal(IReadOnlyCollection<TypeMessage> ms)
+    {
+        int words = ms.Count(m => m.Text.StartsWith("unknown word: ", StringComparison.Ordinal));
+        int types = ms.Count - words;
+        string text = "";
+        if (words > 0)
+            text += $"{words} unknown word{(words == 1 ? "" : "s")}";
+        if (words > 0 && types > 0)
+            text += " and ";
+        if (types > 0)
+            text += $"{types} type error{(types == 1 ? "" : "s")}";
+        text += ": nothing was built";
+        return text;
     }
 
     /// <summary>Defs the checker gave no type, and why, for the library
     /// survey: a Def left untyped with no message means the checker met
     /// something it does not model.</summary>
-    public static List<(string Def, string Why)> Untyped(ShoddyProgram prog, string? mainFile = null)
+    public static List<(string Def, string Why)> Untyped(ShoddyProgram prog, string? mainFile = null) =>
+        Run(prog, mainFile).Silent;
+
+    /// <summary>One run of the checker, begun again from the start each
+    /// time a field with no As is found to hold a value of its own Type:
+    /// the field is then of that Type everywhere.</summary>
+    static Checker Run(ShoddyProgram prog, string? mainFile)
     {
-        var c = new Checker(prog, mainFile);
-        c.Run();
-        return c.Silent;
+        var found = new Found();
+        while (true)
+        {
+            var c = new Checker(prog, mainFile, found);
+            try
+            {
+                c.Run();
+                return c;
+            }
+            catch (Restart) { }
+        }
     }
 
     /// <summary>The builtins whose type no single signature states: each
@@ -85,10 +137,10 @@ public static class TypeChecker
     };
 
     /// <summary>The type of every builtin but <see cref="Special"/>, as a
-    /// stack effect, bottom of the stack first. A lower-case name is a type
-    /// variable; one named ord… is a Number or a String; a lower-case name
-    /// before Of is a List or an array (Seq), each call settling which. A
-    /// test holds this table to <see cref="Engine.BuiltinWords"/>.</summary>
+    /// stack effect, bottom of the stack first. Any and a name is a type
+    /// variable; Any&lt; and a name is one that is a Number or a String; a
+    /// variable before Of is a List or an array (Seq), each call settling
+    /// which. A test holds this table to <see cref="Engine.BuiltinWords"/>.</summary>
     public static readonly Dictionary<string, string> Builtins = BuildTable();
 
     static Dictionary<string, string> BuildTable()
@@ -96,13 +148,13 @@ public static class TypeChecker
         var t = new Dictionary<string, string>();
         void Set(string effect, params string[] words) { foreach (string w in words) t[w] = effect; }
 
-        Set("[ a -- a a ]", "DUP");
-        Set("[ a -- ]", "DROP", "PRINT", "WRITE");
-        Set("[ a b -- b a ]", "SWAP");
-        Set("[ a b -- a b a ]", "OVER");
-        Set("[ a b c -- b c a ]", "ROT");
-        Set("[ a b -- b ]", "NIP");
-        Set("[ a b -- b a b ]", "TUCK");
+        Set("[ Any a -- Any a Any a ]", "DUP");
+        Set("[ Any a -- ]", "DROP", "PRINT", "WRITE");
+        Set("[ Any a Any b -- Any b Any a ]", "SWAP");
+        Set("[ Any a Any b -- Any a Any b Any a ]", "OVER");
+        Set("[ Any a Any b Any c -- Any b Any c Any a ]", "ROT");
+        Set("[ Any a Any b -- Any b ]", "NIP");
+        Set("[ Any a Any b -- Any b Any a Any b ]", "TUCK");
         Set("[ -- Number ]", "DEPTH", "PI", "RND", "TICKS");
         Set("[ Number Number -- Number ]", "+", "-", "*", "/", "MOD", "WRAP", "MIN", "MAX", "^",
             "ATN2", "GAMMAP", "BITAND", "BITOR", "BITXOR");
@@ -116,8 +168,8 @@ public static class TypeChecker
         Set("[ Boolean String -- ]", "ASSERT");
         Set("[ String String -- Number ]", "INSTR");
         Set("[ String String Number -- Number ]", "INSTRFROM");
-        Set("[ a a -- Boolean ]", "=", "<>");
-        Set("[ ord ord -- Boolean ]", "<", ">", "<=", ">=");
+        Set("[ Any a Any a -- Boolean ]", "=", "<>");
+        Set("[ Any< o Any< o -- Boolean ]", "<", ">", "<=", ">=");
         Set("[ Boolean Boolean -- Boolean ]", "AND", "OR");
         Set("[ Boolean -- Boolean ]", "NOT");
         Set("[ -- Boolean ]", "TRUE", "FALSE", "NETALLOWED");
@@ -129,9 +181,9 @@ public static class TypeChecker
         Set("[ String Number -- String ]", "LEFT", "RIGHT");
         Set("[ String Number Number -- String ]", "MID");
         Set("[ String -- Array Of Number ]", "CODES");
-        Set("[ s Of Number -- String ]", "FROMCODES");
+        Set("[ Any s Of Number -- String ]", "FROMCODES");
         Set("[ String -- String ]", "UPPER", "LOWER", "READFILE", "INPUT");
-        Set("[ s Of String String -- String ]", "JOIN");
+        Set("[ Any s Of String String -- String ]", "JOIN");
         Set("[ String String -- List Of String ]", "SPLIT");
         Set("[ String -- Result Of String ]", "TRYREADFILE");
         Set("[ String -- Result Of List Of String ]", "TRYREADLINES");
@@ -144,7 +196,7 @@ public static class TypeChecker
         Set("[ Number Bytes -- ]", "BWRITE", "TCPSENDBYTES");
         Set("[ Number String Number -- ]", "PUTSTR");
         Set("[ Number Number -- String ]", "GETSTR", "TCPRECV");
-        Set("[ s Of Number -- Bytes ]", "BYTESOF");
+        Set("[ Any s Of Number -- Bytes ]", "BYTESOF");
         Set("[ Bytes -- Array Of Number ]", "BYTESARRAY");
         Set("[ Bytes -- Number ]", "BYTESLEN", "NUMOFBYTES");
         Set("[ Bytes Number -- Number ]", "BYTEAT");
@@ -156,7 +208,7 @@ public static class TypeChecker
         Set("[ Bytes -- String ]", "BYTESTEXT");
         Set("[ Number -- Bytes ]", "BYTESOFNUM");
         Set("[ Bytes Bytes Number -- Bytes ]", "BYTESSPREAD");
-        Set("[ Bytes s Of Number -- Bytes ]", "BYTESPICK");
+        Set("[ Bytes Any s Of Number -- Bytes ]", "BYTESPICK");
         Set("[ Bytes Number -- Bytes ]", "BYTESTURN");
         Set("[ String -- Result Of Bytes ]", "TRYREADBYTES");
         Set("[ String Bytes -- ]", "WRITEBYTES", "APPENDBYTES");
@@ -166,7 +218,7 @@ public static class TypeChecker
         Set("[ Number Number [ Number Number -- Number ] -- Image ]", "IMAGEFROM");
         Set("[ Image Number Number Number Number -- Image ]", "IMAGEPART");
         Set("[ Image Boolean Boolean -- Image ]", "IMAGEFLIP");
-        Set("[ Image s Of Number -- Image ]", "IMAGECOLORED");
+        Set("[ Image Any s Of Number -- Image ]", "IMAGECOLORED");
         Set("[ Image -- Number ]", "IMAGEWIDTH", "IMAGEHEIGHT");
         Set("[ Image Number Number -- Number ]", "IMAGECOLOR");
         Set("[ Bytes Number Number String -- Image ]", "IMAGEOFBYTES");
@@ -181,25 +233,25 @@ public static class TypeChecker
         Set("[ String -- InputText ]", "INPUTLINE");
         Set("[ -- String ]", "INKEY");
         Set("[ -- List Of String ]", "ARGS");
-        Set("[ s Of t [ t -- u ] -- s Of u ]", "MAP");
-        Set("[ s Of t [ t -- Boolean ] -- s Of t ]", "FILTER");
-        Set("[ s Of t a [ a t -- a ] -- a ]", "FOLD");
+        Set("[ Any s Of Any t [ Any t -- Any u ] -- Any s Of Any u ]", "MAP");
+        Set("[ Any s Of Any t [ Any t -- Boolean ] -- Any s Of Any t ]", "FILTER");
+        Set("[ Any s Of Any t Any a [ Any a Any t -- Any a ] -- Any a ]", "FOLD");
         Set("[ Number Number -- List Of Number ]", "RANGE");
-        Set("[ s Of t -- Number ]", "LENGTH");
-        Set("[ s Of t -- s Of t ]", "REVERSE");
-        Set("[ s Of t s Of t -- s Of t ]", "CONCAT");
-        Set("[ s Of ord -- s Of ord ]", "SORT");
-        Set("[ s Of t -- Boolean ]", "ISEMPTY");
-        Set("[ s Of t -- t ]", "FIRST");
-        Set("[ s Of t Number -- t ]", "NTH");
-        Set("[ s Of t Number t -- s Of t ]", "SETNTH");
-        Set("[ Number t -- Array Of t ]", "DIM");
-        Set("[ s Of t -- Array Of t ]", "TOARRAY");
-        Set("[ s Of t -- List Of t ]", "TOLIST");
-        Set("[ List Of t -- List Of t ]", "REST", "SHUFFLE");
-        Set("[ t List Of t -- List Of t ]", "PREPEND");
-        Set("[ List Of t Number -- List Of t ]", "TAKEN", "DROPN", "DROPAT", "SAMPLE");
-        Set("[ s Of t r Of u [ t u -- v ] -- List Of v ]", "ZIPWITH");
+        Set("[ Any s Of Any t -- Number ]", "LENGTH");
+        Set("[ Any s Of Any t -- Any s Of Any t ]", "REVERSE");
+        Set("[ Any s Of Any t Any s Of Any t -- Any s Of Any t ]", "CONCAT");
+        Set("[ Any s Of Any< o -- Any s Of Any< o ]", "SORT");
+        Set("[ Any s Of Any t -- Boolean ]", "ISEMPTY");
+        Set("[ Any s Of Any t -- Any t ]", "FIRST");
+        Set("[ Any s Of Any t Number -- Any t ]", "NTH");
+        Set("[ Any s Of Any t Number Any t -- Any s Of Any t ]", "SETNTH");
+        Set("[ Number Any t -- Array Of Any t ]", "DIM");
+        Set("[ Any s Of Any t -- Array Of Any t ]", "TOARRAY");
+        Set("[ Any s Of Any t -- List Of Any t ]", "TOLIST");
+        Set("[ List Of Any t -- List Of Any t ]", "REST", "SHUFFLE");
+        Set("[ Any t List Of Any t -- List Of Any t ]", "PREPEND");
+        Set("[ List Of Any t Number -- List Of Any t ]", "TAKEN", "DROPN", "DROPAT", "SAMPLE");
+        Set("[ Any s Of Any t Any r Of Any u [ Any t Any u -- Any v ] -- List Of Any v ]", "ZIPWITH");
         Set("[ -- Array Of Number ]", "CLOCK");
         Set("[ Number Number -- Scribbler ]", "SCRIBBLEROPEN", "SCRIBBLERCANVAS");
         Set("[ Number Number -- Result Of Number ]", "TRYSCRIBBLEROPEN");
@@ -215,7 +267,7 @@ public static class TypeChecker
         Set("[ Scribbler Number -- Scribbler ]", "SCRIBBLERSETINTERVAL");
         Set("[ Scribbler Number Number -- Scribbler ]", "SCRIBBLERPLACE");
         Set("[ Scribbler Image Number Number Number Number -- Scribbler ]", "SCRIBBLERIMAGE");
-        Set("[ Scribbler Image Number Number Number Number s Of Number -- Scribbler ]", "SCRIBBLERINDEXED");
+        Set("[ Scribbler Image Number Number Number Number Any s Of Number -- Scribbler ]", "SCRIBBLERINDEXED");
         Set("[ Number Number Number -- ]", "SOUNDQUEUE");
         return t;
     }
@@ -265,12 +317,26 @@ abstract class Ty { }
 enum VarKind { Any, Ord, Seq }
 
 /// <summary>A type variable, bound once unification decides it. Ord
-/// limits it to Number or String; Seq to List or array.</summary>
+/// limits it to Number or String; Seq to List or array. A rigid one is a
+/// variable a Def's annotation wrote: while the Def's body is checked it
+/// is no type but itself, and the Def's callers get a copy that is free.
+/// Name is the name it was written with, empty for a bare Any, and null
+/// for a variable the checker made.</summary>
 sealed class TV : Ty
 {
     public Ty? Ref;
     public VarKind Kind;
+    public bool Rigid;
+    public string? Name;
     public TV(VarKind k = VarKind.Any) { Kind = k; }
+}
+
+/// <summary>A local bound by a Let to a lambda: used at a fresh copy of
+/// its type each time it is named.</summary>
+sealed class Poly : Ty
+{
+    public readonly Scheme S;
+    public Poly(Scheme s) { S = s; }
 }
 
 /// <summary>A named type and its arguments: a primitive, a Type's family
@@ -283,11 +349,14 @@ sealed class TC : Ty
 }
 
 /// <summary>A quotation's type: what it takes and what it leaves, bottom
-/// of the stack first. Div marks one that always ends in an error.</summary>
+/// of the stack first. Div marks one that always ends in an error. Wild
+/// marks one whose effect is not known because of something a message
+/// already reports: what follows it is checked on a stack of unknowns.</summary>
 sealed class TF : Ty
 {
     public readonly List<Ty> Ins, Outs;
     public bool Div;
+    public bool Wild;
     public TF(List<Ty> ins, List<Ty> outs, bool div = false) { Ins = ins; Outs = outs; Div = div; }
 }
 
@@ -308,11 +377,30 @@ sealed class Family
     public required string Disp;
     public readonly List<TypeDef> Ctors = new();
     public readonly List<string> Params = new();
+    /// <summary>The fields found to hold the Type itself: each one's
+    /// parameter name and its type, with <see cref="Found.Self"/> standing
+    /// for the Type.</summary>
+    public readonly Dictionary<string, Ty> Selfs = new();
+    /// <summary>The declaration behind the family: its UnionDef, or the
+    /// TypeDef of a record declared on its own.</summary>
+    public required object Owner;
     public bool Machine;
+}
+
+/// <summary>What one run of the checker hands the next: the fields with
+/// no As found to hold a value of their own Type, and the number each
+/// record's family goes by.</summary>
+sealed class Found
+{
+    public static readonly TC Self = new("@SELF");
+    public readonly Dictionary<(object Owner, string Param), Ty> SelfFields = new();
+    public readonly Dictionary<TypeDef, int> RecordIds = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<string, Lint.DefEffect>? Effects;
 }
 
 sealed class Mismatch : Exception { }
 sealed class Abort : Exception { }
+sealed class Restart : Exception { }
 
 // ===================================================================
 
@@ -321,6 +409,14 @@ sealed class Checker
     readonly ShoddyProgram prog;
     readonly string? mainFile;
     public readonly List<TypeMessage> Messages = new();
+    /// <summary>The families of the Types refused for their name. Each
+    /// stands for no type: what is built from one, or read from one, meets
+    /// any type, so the one message about the name is the only one.</summary>
+    readonly HashSet<string> refused = new();
+    /// <summary>The variable a comparison limits to Number or String, and
+    /// the type it was given, when that is why the last unification
+    /// failed.</summary>
+    (TV Var, Ty Given)? limited;
     public readonly List<(string Def, string Why)> Silent = new();
 
     static readonly TC Num = new("NUMBER"), Str = new("STRING"), Bool = new("BOOLEAN"),
@@ -335,10 +431,13 @@ sealed class Checker
 
     enum Mode { Source, Builtin, Manifest }
 
-    public Checker(ShoddyProgram prog, string? mainFile)
+    readonly Found found;
+
+    public Checker(ShoddyProgram prog, string? mainFile, Found found)
     {
         this.prog = prog;
         this.mainFile = mainFile;
+        this.found = found;
     }
 
     // ---- per-Def state -------------------------------------------------
@@ -355,6 +454,10 @@ sealed class Checker
     sealed class Ctx
     {
         public required string Name;
+        /// <summary>The Def's header, or null for a top-level Let.</summary>
+        public DefSig? Sig;
+        /// <summary>Where a top-level Let's value ends.</summary>
+        public Node? At;
         public readonly List<Deferred> Deferred = new();
         public readonly List<(SelectInfo Info, Ty Scrutinee)> Selects = new();
         public readonly List<(Node At, Ty Kind)> Seqs = new();
@@ -370,7 +473,23 @@ sealed class Checker
         public List<Ty> Stack = new();
         public readonly List<Ty> Below = new();
         public bool Div;
+        /// <summary>What is on the stack is not known, because of
+        /// something a message already reports: a pop gives an unknown.</summary>
+        public bool Wild;
+        /// <summary>The stack became unknown in this frame.</summary>
+        public bool WentWild;
+        /// <summary>The lambda the last step pushed, for a Let to
+        /// generalize.</summary>
+        public Ty? Lambda;
     }
+
+    static void GoWild(Frame f)
+    {
+        f.Wild = f.WentWild = true;
+        f.Stack.Clear();
+    }
+
+    static TF WildFn() => new(new List<Ty>(), new List<Ty>()) { Wild = true };
 
     // ---- the run -------------------------------------------------------
 
@@ -380,9 +499,11 @@ sealed class Checker
     readonly HashSet<string> inScc = new();
     readonly Dictionary<string, Scheme?> globalSchemes = new();
     readonly Dictionary<string, Ty> globalMono = new();
-    Dictionary<string, Lint.DefEffect>? effects;
+    /// <summary>The type a Def's header writes, for a Def whose body gave
+    /// it none, or null where the header does not say.</summary>
+    readonly Dictionary<string, Scheme?> headers = new();
 
-    Dictionary<string, Lint.DefEffect> Effects => effects ??= Lint.DefEffects(prog);
+    Dictionary<string, Lint.DefEffect> Effects => found.Effects ??= Lint.DefEffects(prog);
 
     public void Run()
     {
@@ -391,6 +512,17 @@ sealed class Checker
         foreach (string m in prog.UntypedMachines)
             Messages.Add(new TypeMessage(mainFile, 1, 1,
                 $"machine {m} has no types in its manifest. Rebuild it with mill machine"));
+
+        // A Type may not take a name an annotation already reads: the
+        // annotation would mean the language's type and the program's Type
+        // at once. The name as written decides, in any namespace.
+        foreach (TypeDef t in prog.Types)
+            if (t.File != null && TakesAnAnnotationName(t.Disp ?? t.Name, t.File, t.Line, t.Col) &&
+                t.Union == null && FamilyOf(t) is Family fam)
+                refused.Add(fam.Key);
+        foreach (UnionDef u in prog.Unions.Values)
+            if (u.File != null && TakesAnAnnotationName(u.Disp ?? u.Name, u.File, u.Line, u.Col))
+                refused.Add("P:" + u.Name);
 
         // An annotation on a Type's field names a Type the checker must find.
         foreach (TypeDef t in prog.Types)
@@ -430,13 +562,37 @@ sealed class Checker
             prog.DefTypes[name] = Show(s.Body, new Dictionary<TV, string>(), manifest: true);
         foreach (TypeDef t in prog.Types)
             prog.FieldTypeTexts[t.Name] = t.Fields.Select((_, i) =>
-                t.FieldType(i) is TypeExpr te ? Declared(te).Text() : "").ToArray();
+                t.FieldType(i) is TypeExpr te ? Declared(te).Text() : SelfText(t, "@" + t.Fields[i])).ToArray();
+    }
+
+    /// <summary>A field with no As that holds its own Type, as a manifest
+    /// carries it: that Type, written with its parameters. Empty for any
+    /// other field with no As.</summary>
+    string SelfText(TypeDef t, string param)
+    {
+        if (FamilyOf(t) is not Family fam || !fam.Selfs.ContainsKey(param)) return "";
+        Dictionary<string, Ty> map = Instantiate(fam, k => new TV { Name = fam.Params[k] }).Map;
+        return Show(map[param], new Dictionary<TV, string>(), manifest: true);
     }
 
     static readonly HashSet<string> Primitive = new()
     {
         "NUMBER", "STRING", "BOOLEAN", "BYTES", "IMAGE", "SCRIBBLER", "LIST", "ARRAY", "SEQ",
     };
+
+    /// <summary>The names an annotation gives a meaning of its own: the
+    /// language's types, and Any.</summary>
+    static readonly HashSet<string> AnnotationNames = new(Primitive) { "ANY" };
+
+    /// <summary>Whether a Type declared with <paramref name="written"/> as
+    /// its name takes one an annotation already reads, said where the
+    /// declaration names it.</summary>
+    bool TakesAnAnnotationName(string written, string file, int line, int col)
+    {
+        if (!AnnotationNames.Contains(written.ToUpperInvariant())) return false;
+        ReportAt(file, line, col, $"a Type cannot be named {written}, which an annotation already gives a meaning");
+        return true;
+    }
 
     /// <summary>An annotation as a manifest carries it: each Type it names
     /// written as that Type was declared, so a program that includes the
@@ -445,8 +601,8 @@ sealed class Checker
     TypeExpr Declared(TypeExpr e)
     {
         if (e.IsEffect)
-            return new TypeExpr { Ins = e.Ins!.Select(Declared).ToList(), Outs = e.Outs!.Select(Declared).ToList() };
-        var r = new TypeExpr { Name = e.Name, Disp = e.Disp, IsVar = e.IsVar, Args = e.Args?.Select(Declared).ToList() };
+            return new TypeExpr { Ins = e.Ins!.Select(Declared).ToList(), Outs = e.Outs!.Select(Declared).ToList(), Div = e.Div };
+        var r = new TypeExpr { Name = e.Name, Disp = e.Disp, IsVar = e.IsVar, Ord = e.Ord, Args = e.Args?.Select(Declared).ToList() };
         if (!e.IsVar && !Primitive.Contains(e.Name) && FamilyNamed(e.Name, e.File, Mode.Source) is Family f)
         {
             r.Name = f.Disp.ToUpperInvariant();
@@ -455,25 +611,53 @@ sealed class Checker
         return r;
     }
 
+    /// <summary>The Defs and top-level Lets a body names. A name the body
+    /// binds (a parameter, a Let, a Take, a pattern's binder) is a local
+    /// wherever it is in scope, as the check of the body reads it, and
+    /// names no Def: a parameter a is not a call to a Def named A.</summary>
     HashSet<string> Deps(IEnumerable<Node> items, Dictionary<string, List<Node>> segments)
     {
         var deps = new HashSet<string>();
-        void Walk(IEnumerable<Node> ns)
+        void Walk(IEnumerable<Node> ns, HashSet<string> locals)
         {
             foreach (Node n in ns)
             {
-                if (n.T == NType.Word)
+                switch (n.T)
                 {
-                    string name = prog.ResolveName(n.Str!, n.File);
-                    if (prog.Defs.ContainsKey(name)) deps.Add("D:" + name);
-                    if (segments.ContainsKey(name)) deps.Add("G:" + name);
+                    case NType.Word when !locals.Contains(n.Str!):
+                        string name = prog.ResolveName(n.Str!, n.File);
+                        if (prog.Defs.ContainsKey(name)) deps.Add("D:" + name);
+                        if (segments.ContainsKey(name)) deps.Add("G:" + name);
+                        break;
+                    case NType.Take:
+                        locals.UnionWith(n.Names);
+                        break;
+                    case NType.Bind:
+                        locals.UnionWith(n.Names);
+                        if (n.Names.Count == 0 && n.Str != null) locals.Add(n.Str);
+                        break;
+                    case NType.Pat:
+                        Binders(n.P!, locals);
+                        break;
                 }
-                if (n.Q != null) Walk(n.Q.Items);
-                if (n.ElseQ != null) Walk(n.ElseQ.Items);
+                // A quotation, a list item and each branch of an If see
+                // the names bound around them, and bind their own inside.
+                if (n.Q != null) Walk(n.Q.Items, new HashSet<string>(locals));
+                if (n.ElseQ != null) Walk(n.ElseQ.Items, new HashSet<string>(locals));
             }
         }
-        Walk(items);
+        Walk(items, new HashSet<string>());
         return deps;
+    }
+
+    /// <summary>The names a pattern binds, as the check of a match binds
+    /// them.</summary>
+    static void Binders(Pat p, HashSet<string> into)
+    {
+        if (p.List || p.Type != null)
+            foreach (Pat sub in p.Subs) Binders(sub, into);
+        else if (p.Name != null)
+            into.Add(p.Name);
     }
 
     /// <summary>Tarjan's strongly connected components, without recursion:
@@ -598,6 +782,10 @@ sealed class Checker
             }
         }
         foreach ((string d, Ty t) in types) defSchemes[d] = Generalize(t);
+        // A Def with a message keeps the type its header writes in full.
+        foreach (string m in scc)
+            if (m.StartsWith("D:") && !types.ContainsKey(m[2..]) && Written(m[2..], true) is Scheme w)
+                defSchemes[m[2..]] = w;
         foreach (string m in scc)
             if (m.StartsWith("G:"))
             {
@@ -620,15 +808,54 @@ sealed class Checker
         new(Enumerable.Range(0, ins).Select(_ => (Ty)new TV()).ToList(),
             Enumerable.Range(0, outs).Select(_ => (Ty)new TV()).ToList());
 
+    /// <summary>Whether an annotation says the whole of a type: no List,
+    /// array or Type left without its item, no bare Any, and no Seq, whose
+    /// kind a return takes from the body.</summary>
+    bool Whole(TypeExpr e, bool ret)
+    {
+        if (e.IsEffect) return e.Ins!.All(x => Whole(x, ret)) && e.Outs!.All(x => Whole(x, ret));
+        if (e.IsVar) return e.Name.Length > 0;
+        int args = e.Args?.Count ?? 0;
+        if (e.Args != null && !e.Args.All(x => Whole(x, ret))) return false;
+        switch (e.Name)
+        {
+            case "NUMBER": case "STRING": case "BOOLEAN": case "BYTES": case "IMAGE": case "SCRIBBLER": return true;
+            case "LIST": case "ARRAY": return args == 1;
+            case "SEQ": return !ret && args == 1;
+        }
+        return FamilyNamed(e.Name, e.File, Mode.Source) is Family fam && fam.Params.Count == args;
+    }
+
+    /// <summary>The type a Def's header writes. With <paramref name="whole"/>,
+    /// only when every parameter and the return is annotated in full;
+    /// otherwise what is written, the rest unknown, or null when the
+    /// header does not say how many values the Def leaves.</summary>
+    Scheme? Written(string name, bool whole)
+    {
+        if (!prog.DefSigs.TryGetValue(name, out DefSig? sig) || !sig.Applicative) return null;
+        bool full = sig.Return != null && Whole(sig.Return, true) &&
+                    sig.ParamTypes.All(p => p != null && Whole(p, false));
+        if (whole && !full) return null;
+        if (headers.TryGetValue(name, out Scheme? got)) return got;
+        var vars = new Dictionary<string, Ty>();
+        var ins = sig.ParamTypes.Select(p => p == null ? new TV() : Convert(p, vars, Mode.Source, false)).ToList();
+        List<Ty>? outs =
+            sig.Return != null ? new List<Ty> { Convert(sig.Return, vars, Mode.Source, false) }
+            : Effects.TryGetValue(name, out Lint.DefEffect e) ? Enumerable.Range(0, e.Pushes).Select(_ => (Ty)new TV()).ToList()
+            : null;
+        return headers[name] = outs == null ? null : Generalize(new TF(ins, outs));
+    }
+
     void CheckGlobal(string g, List<Node> seg)
     {
-        ctx = new Ctx { Name = g };
+        ctx = new Ctx { Name = g, At = seg[^1] };
         var f = new Frame();
         var env = new Dictionary<string, Ty>();
         try
         {
             for (int k = 0; k < seg.Count - 1; k++) Step(seg[k], f, env);
             Ty t = Pop(f);
+            if (f.Wild) throw new Abort();
             Finish();
             Expect(globalMono[g], t, seg[^1]);
         }
@@ -640,9 +867,10 @@ sealed class Checker
 
     TF? CheckDef(string name)
     {
-        ctx = new Ctx { Name = name };
         Quot body = prog.Defs[name];
         DefSig? sig = prog.DefSigs.GetValueOrDefault(name);
+        ctx = new Ctx { Name = name, Sig = sig };
+        placeholders.TryGetValue(name, out TF? ph);
         var env = new Dictionary<string, Ty>();
         var ann = new Dictionary<string, Ty>();
         var f = new Frame();
@@ -658,17 +886,33 @@ sealed class Checker
                 for (int k = 0; k < popped.Length; k++)
                 {
                     if (sig.ParamTypes[k] is TypeExpr te)
-                        ExpectAt(Convert(te, ann, Mode.Source, true), popped[k], te.File, te.Line, te.Col);
+                        ExpectAt(Convert(te, ann, Mode.Source, true, held: true), popped[k], te.File, te.Line, te.Col);
                     env[tk.Names[k]] = popped[k];
                 }
+                // A call the Def makes to itself is held to its
+                // parameters from the start, so a wrong argument is
+                // reported at the call.
+                if (ph != null && ph.Ins.Count == popped.Length)
+                    for (int k = 0; k < popped.Length; k++)
+                        ExpectAt(ph.Ins[k], popped[k], sig.File, sig.Line, sig.Col);
                 start = 1;
             }
+            Ty? declared = null;
+            if (sig?.Return is TypeExpr rt0)
+            {
+                declared = Convert(rt0, ann, Mode.Source, true, held: true, ret: true);
+                if (ph != null && ph.Outs.Count == 1 && start == 1)
+                    ExpectAt(ph.Outs[0], declared, rt0.File, rt0.Line, rt0.Col);
+            }
             for (int k = start; k < body.Items.Count; k++) Step(body.Items[k], f, env);
+            // The stack is not known: the cause has its message, and the
+            // Def is left to the type its header writes.
+            if (f.Wild) throw new Abort();
 
             var fn = new TF(Enumerable.Reverse(f.Below).ToList(), f.Stack, f.Div);
             if (sig?.Return is TypeExpr rt)
             {
-                Ty r = Convert(rt, ann, Mode.Source, true);
+                Ty r = declared!;
                 if (fn.Outs.Count == 1) ExpectAt(r, fn.Outs[0], rt.File, rt.Line, rt.Col);
                 else if (!fn.Div)
                 {
@@ -676,7 +920,7 @@ sealed class Checker
                     throw new Abort();
                 }
             }
-            if (placeholders.TryGetValue(name, out TF? ph) && sig != null)
+            if (ph != null && sig != null)
                 ExpectAt(ph, fn, sig.File, sig.Line, sig.Col);
             Finish();
             return fn;
@@ -718,12 +962,16 @@ sealed class Checker
         {
             if (info.HasElse) continue;
             if (Prune(s) is not TC c || !families.TryGetValue(c.Name, out Family? fam)) continue;
-            if (fam.Ctors.Count < 2) continue;
-            var covered = new HashSet<string>();
+            var rows = new List<List<Pat>>();
             foreach ((Pat? p, bool guarded) in info.Cases)
-                if (p is { Type: not null } && !guarded && p.Subs.All(Irrefutable))
-                    if (prog.FindType(p.Type) is TypeDef td) covered.Add(td.Name);
-            var missing = fam.Ctors.Where(t => !covered.Contains(t.Name)).Select(t => t.Disp ?? t.Name).ToList();
+                if (p != null && !guarded) rows.Add(new List<Pat> { p });
+            var missing = new List<string>();
+            foreach (TypeDef ctor in fam.Ctors)
+                if (Uncovered(ctor, fam, c, rows, new List<Ty>()) is List<string> w)
+                    missing.Add(w[0]);
+            // A Type with one constructor has no Case to miss but one
+            // inside a pattern.
+            if (fam.Ctors.Count < 2) missing.RemoveAll(m => !m.Contains('('));
             if (missing.Count == 0) continue;
             ReportAt(info.File, info.Line, info.Col,
                 $"Select Case on {fam.Disp} has no Case for {AndList(missing)} and no Case Else");
@@ -736,7 +984,60 @@ sealed class Checker
         foreach ((Node n, Ty t) in ctx.Texts) n.TypeText = Show(t);
     }
 
-    static bool Irrefutable(Pat p) => p.Type == null && !p.List;
+    static readonly Pat AnyPat = new() { Name = "_" };
+
+    /// <summary>A value no row matches, as one pattern per column, or
+    /// null when the rows cover every value. A column of a sum type is
+    /// taken constructor by constructor wherever a row names one, through
+    /// every nested pattern; any other column is covered by whatever is
+    /// written there.</summary>
+    List<string>? Unmatched(List<List<Pat>> rows, List<Ty> types)
+    {
+        if (types.Count == 0) return rows.Count == 0 ? new List<string>() : null;
+        List<Ty> rest = types.Skip(1).ToList();
+        Pat? named = rows.Select(r => r[0]).FirstOrDefault(p => p.Type != null);
+        Ty ty = Prune(types[0]);
+        Family? fam = ty is TC c && families.TryGetValue(c.Name, out Family? known) ? known
+            : named != null && prog.FindType(named.Type!) is TypeDef nt ? FamilyOf(nt) : null;
+        if (named == null || fam == null)
+        {
+            List<string>? sub = Unmatched(rows.Select(r => r.Skip(1).ToList()).ToList(), rest);
+            return sub == null ? null : sub.Prepend("_").ToList();
+        }
+        TC at = ty is TC tc && tc.Name == fam.Key ? tc : Instantiate(fam).Ty;
+        foreach (TypeDef ctor in fam.Ctors)
+            if (Uncovered(ctor, fam, at, rows, rest) is List<string> w) return w;
+        return null;
+    }
+
+    /// <summary>A value built by <paramref name="ctor"/> in the first
+    /// column that no row matches, or null.</summary>
+    List<string>? Uncovered(TypeDef ctor, Family fam, TC at, List<List<Pat>> rows, List<Ty> rest)
+    {
+        int arity = ctor.Fields.Count;
+        Dictionary<string, Ty> map = Instantiate(fam, k => k < at.Args.Length ? at.Args[k] : null).Map;
+        var types = new List<Ty>();
+        for (int i = 0; i < arity; i++) types.Add(FieldType(ctor, i, map));
+        types.AddRange(rest);
+        var spec = new List<List<Pat>>();
+        foreach (List<Pat> r in rows)
+        {
+            Pat p = r[0];
+            if (p.Type != null && prog.FindType(p.Type)?.Name != ctor.Name) continue;
+            var row = new List<Pat>();
+            for (int i = 0; i < arity; i++)
+                row.Add(p.Type != null && i < p.Subs.Count ? p.Subs[i] : AnyPat);
+            row.AddRange(r.Skip(1));
+            spec.Add(row);
+        }
+        List<string>? w = Unmatched(spec, types);
+        if (w == null) return null;
+        string name = ctor.Disp ?? ctor.Name;
+        List<string> inner = w.Take(arity).ToList();
+        var res = new List<string> { inner.All(x => x == "_") ? name : $"{name}({string.Join(", ", inner)})" };
+        res.AddRange(w.Skip(arity));
+        return res;
+    }
 
     static string AndList(IEnumerable<string> xs)
     {
@@ -752,30 +1053,88 @@ sealed class Checker
     void ReportAt(string? file, int line, int col, string text) =>
         Messages.Add(new TypeMessage(file, line, col > 0 ? col : 1, text));
 
-    void Silently(string why)
+    /// <summary>The Def cannot be given a type: say so at the Def, and end
+    /// its check.</summary>
+    void Untypable(string why)
     {
         Silent.Add((ctx.Name, why));
+        if (ctx.Sig is DefSig s)
+            ReportAt(s.File, s.Line, s.Col, $"cannot work out a type for Def {s.Disp ?? ctx.Name}");
+        else if (ctx.At is Node at)
+            Report(at, "cannot work out a type for this expression");
         throw new Abort();
     }
 
     void Expect(Ty expected, Ty found, Node at)
     {
+        limited = null;
         try { Unify(expected, found); }
         catch (Mismatch)
         {
-            Report(at, $"expected {Show(expected)}, found {Show(found)}");
+            Report(at, Mismatched(expected, found));
             throw new Abort();
         }
     }
 
     void ExpectAt(Ty expected, Ty found, string? file, int line, int col)
     {
+        limited = null;
         try { Unify(expected, found); }
         catch (Mismatch)
         {
-            ReportAt(file, line, col, $"expected {Show(expected)}, found {Show(found)}");
+            ReportAt(file, line, col, Mismatched(expected, found));
             throw new Abort();
         }
+    }
+
+    /// <summary>The message for a failed unification. Where a quotation
+    /// was refused because a comparison in it takes Numbers or Strings and
+    /// was given something else, it says that, as a call made directly
+    /// would: <c>expected Number or String, found Boolean</c>.</summary>
+    string Mismatched(Ty expected, Ty found) =>
+        limited is (TV v, Ty given) && Prune(expected) is TF && Prune(found) is TF
+            ? Wrong(v, given)
+            : Wrong(expected, found);
+
+    /// <summary>expected T, found U, both written with one set of names. A
+    /// variable of the checker's own that is a Number or a String is
+    /// written as the two types it may be.</summary>
+    string Wrong(Ty expected, Ty found)
+    {
+        var ords = new HashSet<TV>();
+        var names = new Dictionary<TV, string>();
+        void Walk(Ty x, bool wanted)
+        {
+            x = Prune(x);
+            switch (x)
+            {
+                case TV v:
+                    if (wanted && v.Kind == VarKind.Ord && !v.Rigid) ords.Add(v);
+                    // A variable the Def's own header wrote keeps its name.
+                    if (v.Rigid && !string.IsNullOrEmpty(v.Name) && !names.ContainsKey(v) && !Taken(names, v.Name))
+                        names[v] = v.Name;
+                    break;
+                case TC c: foreach (Ty a in c.Args) Walk(a, wanted); break;
+                case TF f:
+                    foreach (Ty a in f.Ins) Walk(a, wanted);
+                    foreach (Ty a in f.Outs) Walk(a, wanted);
+                    break;
+            }
+        }
+        Walk(expected, true);
+        Walk(found, false);
+        string exp;
+        if (ords.Count == 1)
+        {
+            TV o = ords.First();
+            names[o] = "\u0001Number";
+            exp = Show(expected, names, false);
+            names[o] = "\u0001String";
+            exp += " or " + Show(expected, names, false);
+            names.Remove(o);
+        }
+        else exp = Show(expected, names, false);
+        return $"expected {exp}, found {Show(found, names, false)}";
     }
 
     // ---- the stack -----------------------------------------------------
@@ -789,7 +1148,7 @@ sealed class Checker
             return t;
         }
         var v = new TV();
-        f.Below.Add(v);
+        if (!f.Wild) f.Below.Add(v);
         return v;
     }
 
@@ -801,7 +1160,12 @@ sealed class Checker
 
     void Apply(TF fn, Frame f, Node n)
     {
-        for (int i = fn.Ins.Count - 1; i >= 0; i--) Expect(fn.Ins[i], Pop(f), n);
+        if (fn.Wild) { GoWild(f); return; }
+        // The first argument is held to its parameter first, so a later
+        // one that disagrees is the one reported.
+        var args = new Ty[fn.Ins.Count];
+        for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop(f);
+        for (int i = 0; i < args.Length; i++) Expect(fn.Ins[i], args[i], n);
         foreach (Ty o in fn.Outs) Push(f, o);
         if (fn.Div) f.Div = true;
     }
@@ -810,11 +1174,13 @@ sealed class Checker
     {
         Node? saved = cur;
         cur = n.T is NType.Word or NType.Num or NType.Str or NType.Bool or NType.Quot or NType.List ? n : null;
-        try { StepCore(n, f, env); }
+        Ty? lam = f.Lambda;
+        f.Lambda = null;
+        try { StepCore(n, f, env, lam); }
         finally { cur = saved; }
     }
 
-    void StepCore(Node n, Frame f, Dictionary<string, Ty> env)
+    void StepCore(Node n, Frame f, Dictionary<string, Ty> env, Ty? lam)
     {
         switch (n.T)
         {
@@ -822,7 +1188,14 @@ sealed class Checker
             case NType.Str: Push(f, Str); return;
             case NType.Bool: Push(f, Bool); return;
             case NType.Val: Push(f, ValueType(n.Val!)); return;
-            case NType.Quot: Push(f, QuotType(n.Q!, env)); return;
+            case NType.Quot:
+            {
+                int waiting = ctx.Deferred.Count;
+                TF q = QuotType(n.Q!, env);
+                Push(f, q);
+                if (!q.Wild && ctx.Deferred.Count == waiting) f.Lambda = q;
+                return;
+            }
             case NType.List:
             {
                 var el = new TV();
@@ -834,6 +1207,13 @@ sealed class Checker
             {
                 var popped = new Ty[n.Names.Count];
                 for (int k = popped.Length - 1; k >= 0; k--) popped[k] = Pop(f);
+                // A lambda a Let binds is general in what nothing around
+                // it holds, worked out before the name is in scope.
+                if (n.Select == null && popped.Length == 1 && lam != null && ReferenceEquals(popped[0], lam))
+                {
+                    env[n.Names[0]] = new Poly(LocalScheme(lam, env, f));
+                    return;
+                }
                 for (int k = 0; k < popped.Length; k++) env[n.Names[k]] = popped[k];
                 if (n.Select != null && popped.Length == 1) ctx.Selects.Add((n.Select, popped[0]));
                 return;
@@ -856,7 +1236,7 @@ sealed class Checker
             }
             case NType.If: If(n, f, env); return;
             case NType.Word: Word(n, f, env); return;
-            default: Silently($"node {n.T}"); return;
+            default: Untypable($"node {n.T}"); return;
         }
     }
 
@@ -877,6 +1257,7 @@ sealed class Checker
         var g = new Frame();
         var inner = new Dictionary<string, Ty>(env);
         foreach (Node n in q.Items) Step(n, g, inner);
+        if (g.Wild) return WildFn();
         return new TF(Enumerable.Reverse(g.Below).ToList(), g.Stack, g.Div);
     }
 
@@ -885,6 +1266,7 @@ sealed class Checker
         var g = new Frame();
         var inner = new Dictionary<string, Ty>(env);
         foreach (Node n in q.Items) Step(n, g, inner);
+        if (g.Wild) return new TV();
         if (g.Div && g.Stack.Count == 0) return new TV();
         if (g.Below.Count > 0 || g.Stack.Count != 1)
         {
@@ -897,13 +1279,14 @@ sealed class Checker
     void If(Node n, Frame f, Dictionary<string, Ty> env)
     {
         Expect(Bool, Pop(f), n);
-        var a = new Frame { Stack = new List<Ty>(f.Stack) };
-        var b = new Frame { Stack = new List<Ty>(f.Stack) };
+        var a = new Frame { Stack = new List<Ty>(f.Stack), Wild = f.Wild };
+        var b = new Frame { Stack = new List<Ty>(f.Stack), Wild = f.Wild };
         var ea = new Dictionary<string, Ty>(env);
         foreach (Node x in n.Q!.Items) Step(x, a, ea);
         var eb = new Dictionary<string, Ty>(env);
         if (n.ElseQ != null) foreach (Node x in n.ElseQ.Items) Step(x, b, eb);
 
+        if (a.WentWild || b.WentWild) { GoWild(f); return; }
         if (a.Div && b.Div) { Adopt(f, a); f.Div = true; return; }
         if (a.Div) { Adopt(f, b); return; }
         if (b.Div) { Adopt(f, a); return; }
@@ -940,8 +1323,12 @@ sealed class Checker
     void Word(Node n, Frame f, Dictionary<string, Ty> env)
     {
         string written = n.Str!;
-        if (env.TryGetValue(written, out Ty? local)) { Push(f, local); return; }
-        if (prog.Ambiguity(written, n.File) != null) Silently($"ambiguous word {written}");
+        if (env.TryGetValue(written, out Ty? local))
+        {
+            Push(f, local is Poly p ? Instantiate(p.S) : local);
+            return;
+        }
+        if (prog.Ambiguity(written, n.File) != null) Untypable($"ambiguous word {written}");
         string name = prog.ResolveName(written, n.File);
 
         if (globalMono.ContainsKey(name))
@@ -960,20 +1347,29 @@ sealed class Checker
             Access(fld ?? name, f, n);
             return;
         }
-        Silently($"unknown word {written}");
+        // A word nothing defines: the message is the unknown word's own,
+        // and what follows it is checked on a stack of unknowns.
+        Report(n, Lint.Unknown(prog, name, written));
+        GoWild(f);
     }
 
+    /// <summary>The type a call to a Def has. A Def in the group being
+    /// checked has the type its header writes in full, or its placeholder.
+    /// A Def checked before has its type, or, where a message left it
+    /// none, what its header writes. A Def with neither has a message of
+    /// its own or rests on one that has, and the call's effect is unknown.</summary>
     TF DefFn(string name)
     {
         if (inScc.Contains(name))
         {
+            if (Written(name, true) is Scheme w) return (TF)Instantiate(w);
             if (placeholders.TryGetValue(name, out TF? ph)) return ph;
-            Silently($"recursive Def {name} of unknown effect");
+            Untypable($"recursive Def {name} of unknown effect");
         }
         if (defSchemes.TryGetValue(name, out Scheme? s)) return (TF)Instantiate(s);
+        if (Written(name, false) is Scheme h) return (TF)Instantiate(h);
         if (Effects.TryGetValue(name, out Lint.DefEffect e)) return FreshFn(e.Pops, e.Pushes);
-        Silently($"calls {name}, which has no type");
-        return null!;
+        return WildFn();
     }
 
     readonly Dictionary<string, Scheme> externals = new();
@@ -991,14 +1387,14 @@ sealed class Checker
         }
         if (s != null && Instantiate(s) is TF fn) return fn;
         if (prog.ExternalEffects.TryGetValue(name, out (int Pops, int Pushes) e)) return FreshFn(e.Pops, e.Pushes);
-        Silently($"machine word {name} has no type");
+        Untypable($"machine word {name} has no type");
         return null!;
     }
 
     void Construct(TypeDef td, Frame f, Node n)
     {
         Family? fam = FamilyOf(td);
-        if (fam == null) { Silently($"no family for {td.Name}"); return; }
+        if (fam == null) { Untypable($"no family for {td.Name}"); return; }
         (TC ty, Dictionary<string, Ty> map) = Instantiate(fam);
         var fields = new List<Ty>();
         for (int i = 0; i < td.Fields.Count; i++) fields.Add(FieldType(td, i, map));
@@ -1016,19 +1412,20 @@ sealed class Checker
             case "TIMES": Times(f, n); return;
             case "EACH": Each(f, n); return;
         }
-        if (!TypeChecker.Builtins.TryGetValue(name, out string? text)) { Silently($"builtin {name} has no type"); return; }
+        if (!TypeChecker.Builtins.TryGetValue(name, out string? text)) { Untypable($"builtin {name} has no type"); return; }
         if (!builtinExprs.TryGetValue(name, out TypeExpr? te))
             builtinExprs[name] = te = TypeExpr.Parse(text);
         var map = new Dictionary<string, Ty>();
         var fn = (TF)Convert(te, map, Mode.Builtin, false);
         if (name == "ERROR") fn.Div = true;
         Apply(fn, f, n);
-        if (map.TryGetValue("s", out Ty? k)) ctx.Seqs.Add((n, k));
+        if (map.TryGetValue("S", out Ty? k)) ctx.Seqs.Add((n, k));
     }
 
     void Call(Frame f, Node n)
     {
         Ty q = Prune(Pop(f));
+        if (q is TV && f.Wild) { GoWild(f); return; }
         if (q is TV v)
         {
             if (n.CallArgs is int k && k >= 1)
@@ -1059,6 +1456,7 @@ sealed class Checker
     {
         Ty fq = Prune(Pop(f)), tq = Prune(Pop(f));
         Expect(Bool, Pop(f), n);
+        if (tq is TV && fq is TV && f.Wild) { GoWild(f); return; }
         if (tq is TV && fq is TV)
         {
             Report(n, "cannot work out a type for this expression");
@@ -1087,6 +1485,7 @@ sealed class Checker
     {
         var item = new TV();
         TF q = AsFn(Pop(f), n, new TF(new List<Ty> { item }, new List<Ty>()));
+        if (q.Wild) { GoWild(f); return; }
         var kind = new TV(VarKind.Seq);
         Expect(Seq(kind, item), Pop(f), n);
         ctx.Seqs.Add((n, kind));
@@ -1144,7 +1543,7 @@ sealed class Checker
     void Access(string field, Frame f, Node n)
     {
         List<Family> cands = FieldFamilies(field);
-        if (cands.Count == 0) Silently($"field {field} of no Type");
+        if (cands.Count == 0) Untypable($"field {field} of no Type");
         Ty arg = Pop(f);
         Family? fam = Owner(arg, cands, n);
         if (fam != null)
@@ -1169,7 +1568,7 @@ sealed class Checker
         Ty rec = Pop(f);
         List<Family> cands = FieldFamilies(n.Names[0])
             .Where(fm => n.Names.All(nm => fm.Ctors.Any(c => c.FieldIndex(nm) >= 0))).ToList();
-        if (cands.Count == 0) Silently($"With on fields of no Type");
+        if (cands.Count == 0) Untypable($"With on fields of no Type");
         void Act(Family fam)
         {
             (TC ty, Dictionary<string, Ty> map) = Instantiate(fam);
@@ -1206,7 +1605,7 @@ sealed class Checker
         {
             TypeDef? td = prog.FindType(p.Type);
             Family? fam = td == null ? null : FamilyOf(td);
-            if (td == null || fam == null) { Silently($"pattern on {p.Type}"); return; }
+            if (td == null || fam == null) { Untypable($"pattern on {p.Type}"); return; }
             (TC ty, Dictionary<string, Ty> map) = Instantiate(fam);
             Expect(ty, s, at);
             for (int i = 0; i < p.Subs.Count && i < td.Fields.Count; i++)
@@ -1220,7 +1619,6 @@ sealed class Checker
 
     readonly Dictionary<string, Family> families = new();
     readonly Dictionary<TypeDef, Family> ctorFamily = new(ReferenceEqualityComparer.Instance);
-    int recordCounter;
 
     bool IsProgramType(TypeDef td) => prog.Types.Any(t => ReferenceEquals(t, td));
 
@@ -1235,7 +1633,8 @@ sealed class Checker
             if (!own && prog.KnownUnions.TryGetValue(td.Union, out UnionDef? k))
                 return UnionFamily("M:" + k.Name, k, v => prog.KnownShapes.GetValueOrDefault(v) ?? FindExternal(v), true);
         }
-        var fam = new Family { Key = $"R:{td.Name}#{recordCounter++}", Disp = td.Disp ?? td.Name, Machine = !own };
+        if (!found.RecordIds.TryGetValue(td, out int id)) found.RecordIds[td] = id = found.RecordIds.Count;
+        var fam = new Family { Key = $"R:{td.Name}#{id}", Disp = td.Disp ?? td.Name, Machine = !own, Owner = td };
         fam.Ctors.Add(td);
         Finalize(fam);
         return fam;
@@ -1247,7 +1646,7 @@ sealed class Checker
     Family UnionFamily(string key, UnionDef u, Func<string, TypeDef?> ctorOf, bool machine)
     {
         if (families.TryGetValue(key, out Family? f)) return f;
-        f = new Family { Key = key, Disp = u.Disp ?? u.Name, Machine = machine };
+        f = new Family { Key = key, Disp = u.Disp ?? u.Name, Machine = machine, Owner = u };
         foreach (string v in u.Variants)
             if (ctorOf(v) is TypeDef td) f.Ctors.Add(td);
         Finalize(f);
@@ -1263,8 +1662,11 @@ sealed class Checker
             for (int i = 0; i < c.Fields.Count; i++)
             {
                 TypeExpr? te = c.FieldType(i);
-                if (te == null) AddParam(f, "@" + c.Fields[i]);
-                else foreach (string v in VarNames(te)) AddParam(f, v);
+                foreach (string p in te == null ? new[] { "@" + c.Fields[i] } : VarNames(te))
+                {
+                    if (found.SelfFields.TryGetValue((f.Owner, p), out Ty? shape)) f.Selfs[p] = shape;
+                    else AddParam(f, p);
+                }
             }
         }
     }
@@ -1294,7 +1696,70 @@ sealed class Checker
             args[k] = argOf?.Invoke(k) ?? new TV();
             map[fam.Params[k]] = args[k];
         }
-        return (new TC(fam.Key, args), map);
+        var ty = new TC(fam.Key, args);
+        foreach ((string p, Ty shape) in fam.Selfs) map[p] = InPlaceOfSelf(shape, ty);
+        return (ty, map);
+    }
+
+    static Ty InPlaceOfSelf(Ty shape, Ty self) => shape switch
+    {
+        TC c when ReferenceEquals(c, Found.Self) => self,
+        TC c => c.Args.Length == 0 ? c : new TC(c.Name, c.Args.Select(a => InPlaceOfSelf(a, self)).ToArray()),
+        TF f => new TF(f.Ins.Select(a => InPlaceOfSelf(a, self)).ToList(),
+                       f.Outs.Select(a => InPlaceOfSelf(a, self)).ToList(), f.Div),
+        _ => shape,
+    };
+
+    /// <summary>A variable met inside the type it is to become. Where the
+    /// variable is the parameter of a Type's field with no As, and the
+    /// type is built from that same value of the Type, the field holds its
+    /// own Type: record it and begin the check again.</summary>
+    void NoteSelf(TV v, Ty t)
+    {
+        TC? at = null;
+        Family? of = null;
+        int which = -1;
+        void Find(Ty x)
+        {
+            x = Prune(x);
+            if (at != null) return;
+            switch (x)
+            {
+                case TC c:
+                    if (families.TryGetValue(c.Name, out Family? fam) && !fam.Machine)
+                        for (int k = 0; k < c.Args.Length && k < fam.Params.Count; k++)
+                            if (ReferenceEquals(Prune(c.Args[k]), v) && fam.Params[k].StartsWith('@'))
+                            {
+                                (at, of, which) = (c, fam, k);
+                                return;
+                            }
+                    foreach (Ty a in c.Args) Find(a);
+                    break;
+                case TF f:
+                    foreach (Ty a in f.Ins) Find(a);
+                    foreach (Ty a in f.Outs) Find(a);
+                    break;
+            }
+        }
+        Find(t);
+        if (at == null || of == null) return;
+        bool closed = true;
+        Ty Shape(Ty x)
+        {
+            x = Prune(x);
+            if (ReferenceEquals(x, at)) return Found.Self;
+            switch (x)
+            {
+                case TV: closed = false; return x;
+                case TC c: return c.Args.Length == 0 ? c : new TC(c.Name, c.Args.Select(Shape).ToArray());
+                case TF f: return new TF(f.Ins.Select(Shape).ToList(), f.Outs.Select(Shape).ToList(), f.Div);
+            }
+            return x;
+        }
+        Ty shape = Shape(t);
+        if (!closed) return;
+        found.SelfFields[(of.Owner, of.Params[which])] = shape;
+        throw new Restart();
     }
 
     Ty FieldType(TypeDef ctor, int i, Dictionary<string, Ty> map)
@@ -1328,18 +1793,35 @@ sealed class Checker
 
     readonly HashSet<(string?, int, int)> reportedTypes = new();
 
-    Ty Convert(TypeExpr e, Dictionary<string, Ty> vars, Mode mode, bool report)
+    /// <summary>An annotation as a type. With <paramref name="held"/>, for
+    /// a Def's own header while its body is checked, each type variable is
+    /// rigid. With <paramref name="ret"/>, for a return, a bare Any and
+    /// the kind of a Seq are left for the body to settle.</summary>
+    Ty Convert(TypeExpr e, Dictionary<string, Ty> vars, Mode mode, bool report, bool held = false, bool ret = false)
     {
         if (e.IsEffect)
-            return new TF(e.Ins!.Select(x => Convert(x, vars, mode, report)).ToList(),
-                          e.Outs!.Select(x => Convert(x, vars, mode, report)).ToList());
-        Ty ArgOr(int k) => e.Args != null && k < e.Args.Count ? Convert(e.Args[k], vars, mode, report) : new TV();
+            return new TF(e.Ins!.Select(x => Convert(x, vars, mode, report, held, ret)).ToList(),
+                          e.Outs!.Select(x => Convert(x, vars, mode, report, held, ret)).ToList(), e.Div);
+        Ty ArgOr(int k) => e.Args != null && k < e.Args.Count
+            ? Convert(e.Args[k], vars, mode, report, held, ret) : new TV();
         if (e.IsVar)
         {
+            if (e.Name.Length == 0) return new TV { Rigid = held && !ret, Name = "" };
+            if (mode == Mode.Source && !e.Name.StartsWith('@') &&
+                (Primitive.Contains(e.Name) || FamilyNamed(e.Name, e.File, mode) != null))
+            {
+                if (report && reportedTypes.Add((e.File, e.Line, e.Col)))
+                    ReportAt(e.File, e.Line, e.Col,
+                        $"a type variable cannot be named {e.Disp ?? e.Name}, which is a Type");
+                return new TV();
+            }
             if (!vars.TryGetValue(e.Name, out Ty? v))
             {
-                v = new TV(mode != Mode.Source && e.Name.StartsWith("ord", StringComparison.Ordinal)
-                    ? VarKind.Ord : VarKind.Any);
+                v = new TV(e.Ord ? VarKind.Ord : VarKind.Any)
+                {
+                    Rigid = held,
+                    Name = mode == Mode.Builtin ? null : e.Disp ?? e.Name,
+                };
                 vars[e.Name] = v;
             }
             if (e.Args is { Count: > 0 })
@@ -1359,7 +1841,7 @@ sealed class Checker
             case "SCRIBBLER": return Scrib;
             case "LIST": return Seq(ListK, ArgOr(0));
             case "ARRAY": return Seq(ArrayK, ArgOr(0));
-            case "SEQ": return Seq(new TV(VarKind.Seq), ArgOr(0));
+            case "SEQ": return Seq(new TV(VarKind.Seq) { Rigid = held && !ret }, ArgOr(0));
         }
         Family? fam = FamilyNamed(e.Name, e.File, mode);
         if (fam != null)
@@ -1375,6 +1857,7 @@ sealed class Checker
             }
             else if (TypeChecker.MachineTypeIndex().TryGetValue(e.Name, out string? src))
                 text += $". It is declared in {src}. Add: Include \"{src}\"";
+            else text += $". For a type variable, write Any {disp}";
             ReportAt(e.File, e.Line, e.Col, text);
         }
         return new TV();
@@ -1393,8 +1876,11 @@ sealed class Checker
         a = Prune(a);
         b = Prune(b);
         if (ReferenceEquals(a, b)) return;
-        if (a is TV va) { Bind(va, b); return; }
-        if (b is TV vb) { Bind(vb, a); return; }
+        if (a is TV { Rigid: false } va) { Bind(va, b); return; }
+        if (b is TV { Rigid: false } vb) { Bind(vb, a); return; }
+        if ((a is TC ra && refused.Contains(ra.Name)) || (b is TC rb && refused.Contains(rb.Name))) return;
+        // A rigid variable is no type but itself.
+        if (a is TV || b is TV) throw new Mismatch();
         if (a is TC ca && b is TC cb)
         {
             if (ca.Name != cb.Name || ca.Args.Length != cb.Args.Length) throw new Mismatch();
@@ -1411,6 +1897,7 @@ sealed class Checker
     /// both sides. One that always ends in an error agrees with any.</summary>
     void UnifyFn(TF a, TF b)
     {
+        if (a.Wild || b.Wild) return;
         if (a.Div || b.Div)
         {
             int n = Math.Min(a.Ins.Count, b.Ins.Count);
@@ -1433,7 +1920,9 @@ sealed class Checker
         return (extra.Concat(ins).ToList(), extra.Concat(outs).ToList());
     }
 
-    static void Bind(TV v, Ty t)
+    /// <summary>A rigid variable may be what a free one becomes, and a
+    /// comparison limits it to Number or String as it would a free one.</summary>
+    void Bind(TV v, Ty t)
     {
         if (t is TV w)
         {
@@ -1441,8 +1930,16 @@ sealed class Checker
             v.Ref = w;
             return;
         }
-        if (Occurs(v, t)) throw new Mismatch();
-        if (v.Kind == VarKind.Ord && !(t is TC { Name: "NUMBER" or "STRING" })) throw new Mismatch();
+        if (Occurs(v, t))
+        {
+            NoteSelf(v, t);
+            throw new Mismatch();
+        }
+        if (v.Kind == VarKind.Ord && !(t is TC { Name: "NUMBER" or "STRING" }))
+        {
+            limited = (v, t);
+            throw new Mismatch();
+        }
         if (v.Kind == VarKind.Seq && !(t is TC { Name: "@LIST" or "@ARRAY" })) throw new Mismatch();
         v.Ref = t;
     }
@@ -1495,7 +1992,7 @@ sealed class Checker
             {
                 case TV v:
                     if (!s.Generic.Contains(v)) return v;
-                    if (!map.TryGetValue(v, out TV? n)) map[v] = n = new TV(v.Kind);
+                    if (!map.TryGetValue(v, out TV? n)) map[v] = n = new TV(v.Kind) { Name = v.Name };
                     return n;
                 case TC c:
                     return c.Args.Length == 0 ? c : new TC(c.Name, c.Args.Select(Copy).ToArray());
@@ -1507,17 +2004,52 @@ sealed class Checker
         return Copy(s.Body);
     }
 
+    /// <summary>The scheme of a lambda a Let binds inside a Def: general
+    /// in every variable that nothing around it holds.</summary>
+    Scheme LocalScheme(Ty t, Dictionary<string, Ty> env, Frame f)
+    {
+        Scheme s = Generalize(t);
+        var held = new HashSet<TV>();
+        void Walk(Ty x)
+        {
+            x = Prune(x);
+            switch (x)
+            {
+                case TV v: held.Add(v); break;
+                case TC c: foreach (Ty a in c.Args) Walk(a); break;
+                case TF q: foreach (Ty a in q.Ins) Walk(a); foreach (Ty a in q.Outs) Walk(a); break;
+                case Poly p: Walk(p.S.Body); break;
+            }
+        }
+        foreach (Ty x in env.Values) Walk(x);
+        foreach (TF ph in placeholders.Values) Walk(ph);
+        foreach ((string g, Ty x) in globalMono)
+            if (!globalSchemes.ContainsKey(g)) Walk(x);
+        foreach (Ty x in f.Stack) Walk(x);
+        foreach (Ty x in f.Below) Walk(x);
+        s.Generic.ExceptWith(held);
+        s.Generic.RemoveWhere(v => v.Rigid);
+        return s;
+    }
+
     // ---- showing a type ------------------------------------------------
 
     string Show(Ty t) => Show(t, new Dictionary<TV, string>(), manifest: false);
 
+    static bool Taken(Dictionary<TV, string> names, string name) =>
+        names.Values.Any(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
+
     string ShowSeq(List<Ty> ts) =>
         ts.Count == 0 ? "nothing" : string.Join(" ", ts.Select(x => Show(x)));
 
-    /// <summary>A type as an annotation writes it. For a manifest, a List
-    /// or array left open keeps its variable's name, so two that must be
-    /// the same kind stay so, and <see cref="TypeExpr.Parse"/> reads it
-    /// back; elsewhere it reads Seq, as an annotation writes it.</summary>
+    /// <summary>A type as an annotation writes it: a variable is Any and
+    /// its name, the name it was written with or one the checker gives it.
+    /// For a manifest, a List or array left open keeps its variable's name,
+    /// so two that must be the same kind stay so, a variable that is a
+    /// Number or a String is marked, a quotation that always ends in an
+    /// error is marked, and <see cref="TypeExpr.Parse"/> reads it back;
+    /// elsewhere an open List or array reads Seq, as an annotation writes
+    /// it.</summary>
     string Show(Ty t, Dictionary<TV, string> names, bool manifest)
     {
         t = Prune(t);
@@ -1526,11 +2058,19 @@ sealed class Checker
             case TV v:
                 if (!names.TryGetValue(v, out string? nm))
                 {
-                    string prefix = v.Kind switch { VarKind.Ord => "ord", VarKind.Seq => "s", _ => "t" };
-                    nm = prefix + (names.Count + 1);
+                    if (v.Name == "" && !manifest) nm = "";
+                    else if (!string.IsNullOrEmpty(v.Name) && !Taken(names, v.Name)) nm = v.Name;
+                    else
+                    {
+                        string prefix = v.Kind == VarKind.Seq ? "s" : "t";
+                        int k = 1;
+                        do nm = prefix + k++; while (Taken(names, nm));
+                    }
                     names[v] = nm;
                 }
-                return nm;
+                if (nm.StartsWith('\u0001')) return nm[1..];
+                if (nm.Length == 0) return "Any";
+                return (manifest && v.Kind == VarKind.Ord ? "Any< " : "Any ") + nm;
             case TC c:
                 if (PrimDisp.TryGetValue(c.Name, out string? p)) return p;
                 if (c.Name == "@SEQ")
@@ -1547,7 +2087,7 @@ sealed class Checker
             case TF f:
                 var parts = new List<string> { "[" };
                 parts.AddRange(f.Ins.Select(x => Show(x, names, manifest)));
-                parts.Add("--");
+                parts.Add(manifest && f.Div ? "--!" : "--");
                 parts.AddRange(f.Outs.Select(x => Show(x, names, manifest)));
                 parts.Add("]");
                 return string.Join(" ", parts);

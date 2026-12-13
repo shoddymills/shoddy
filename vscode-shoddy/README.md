@@ -60,14 +60,19 @@ clone, no build, no `SHODDYLIB`. All it needs on the machine is the
 [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 (the runtime, not the SDK).
 
-The extension finds the mill via the `shoddy.millPath` setting; when
-unset, it uses the mill the workspace has built
+The extension finds the mill via the `shoddy.millPath` setting, read
+from your own User settings only: a value in a workspace's settings is
+not used. When unset, it uses the mill the workspace has built
 (`artifacts/bin/Shoddy.Mill/release/mill`) if present, then its own
 bundled copy, else `mill` on your PATH. The bundled copy is portable
 .NET: on Windows it runs `mill.exe`, and everywhere else it runs
 `dotnet mill.dll` through the runtime you installed above. A workspace that builds its own
 mill therefore keeps using it — which is what you want when the mill is
 what you're changing.
+
+In a workspace you have not trusted the extension starts no mill:
+highlighting and snippets work, and the check on open and save, the
+mill commands and the debugger stay off until you trust it.
 
 Includes resolve the same way: beside the file first, then `SHODDYLIB`,
 then the `machines/` beside the mill. When you haven't set `SHODDYLIB`

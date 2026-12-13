@@ -59,7 +59,7 @@ public sealed class Node
     /// <summary>A field accessor word: the Type whose field it reads.</summary>
     public string? AccessorType;
     /// <summary>A builtin that takes a List or an array: LIST or ARRAY,
-    /// whichever the argument is, or SEQ inside a Def over Seq Of t,
+    /// whichever the argument is, or SEQ inside a Def over Seq Of Any t,
     /// where each call settles it.</summary>
     public string? SeqChoice;
 
@@ -83,6 +83,10 @@ public sealed class TypeDef
     /// <summary>The sum type this constructor belongs to, folded, or null
     /// for a record declared on its own.</summary>
     public string? Union;
+    /// <summary>Where the declaration writes the name, for a message about
+    /// the name. Null File for a Type the language or a machine declares.</summary>
+    public string? File;
+    public int Line, Col;
 
     public int FieldIndex(string f) => Fields.IndexOf(f);
 
@@ -97,20 +101,31 @@ public sealed class UnionDef
     public string Name = "";            // folded
     public string? Disp;
     public readonly List<string> Variants = new();   // the constructors' TypeDef names
+    /// <summary>Where the declaration writes the name, as on TypeDef.</summary>
+    public string? File;
+    public int Line, Col;
 }
 
-/// <summary>A type annotation as written: a type name, `X Of t`, a type
-/// variable (a name written in lower case), or a stack effect
-/// `[ a b -- c ]`. Parsed from source by the parser and from a machine's
-/// manifest by <see cref="Parse"/>, and written back by <see cref="Text"/>,
-/// which is the form a manifest carries.</summary>
+/// <summary>A type annotation as written: a type name, `X Of T`, a type
+/// variable `Any name`, a bare `Any`, or a stack effect `[ a b -- c ]`.
+/// Names are read without regard to case. Parsed from source by the parser
+/// and from a machine's manifest by <see cref="Parse"/>, and written back
+/// by <see cref="Text"/>, which is the form a manifest carries. A manifest
+/// and the builtin table write three things source cannot: `Any&lt; name`, a
+/// variable limited to Number or String; `Any name Of T`, a variable
+/// limited to List or array, applied to its item; and `--!` in a stack
+/// effect that always ends in an error.</summary>
 public sealed class TypeExpr
 {
-    /// <summary>A name, folded; a type variable keeps its lower-case
-    /// spelling.</summary>
+    /// <summary>A name, folded. A type variable's is the name after Any,
+    /// and empty for a bare Any.</summary>
     public string Name = "";
     public string? Disp;
     public bool IsVar;
+    /// <summary>A type variable limited to Number or String.</summary>
+    public bool Ord;
+    /// <summary>A stack effect that always ends in an error.</summary>
+    public bool Div;
     /// <summary>The arguments of `X Of t`, or of `X Of ( t u )`, the form
     /// a manifest writes for a Type with more than one parameter.</summary>
     public List<TypeExpr>? Args;
@@ -134,11 +149,12 @@ public sealed class TypeExpr
         {
             var sb = new System.Text.StringBuilder("[ ");
             foreach (TypeExpr t in Ins) sb.Append(t.Text()).Append(' ');
-            sb.Append("--");
+            sb.Append(Div ? "--!" : "--");
             foreach (TypeExpr t in Outs!) sb.Append(' ').Append(t.Text());
             return sb.Append(" ]").ToString();
         }
-        string head = IsVar ? Name : Disp ?? Name;
+        string head = !IsVar ? Disp ?? Name
+            : (Ord ? "Any<" : "Any") + (Name.Length == 0 ? "" : " " + (Disp ?? Name));
         if (Args == null || Args.Count == 0) return head;
         if (Args.Count == 1) return head + " Of " + Args[0].Text();
         return head + " Of ( " + string.Join(" ", Args.Select(a => a.Text())) + " )";
@@ -169,17 +185,29 @@ public sealed class TypeExpr
             {
                 if (pos >= toks.Length) throw new FormatException("missing ]");
                 if (toks[pos] == "]") { pos++; break; }
-                if (toks[pos] == "--") { pos++; into = t.Outs; continue; }
+                if (toks[pos] == "--" || toks[pos] == "--!")
+                {
+                    t.Div = toks[pos] == "--!";
+                    pos++;
+                    into = t.Outs;
+                    continue;
+                }
                 into.Add(ParseOne(toks, ref pos));
             }
             return t;
         }
-        var n = new TypeExpr
+        TypeExpr n;
+        if (IsAny(tok))
         {
-            IsVar = char.IsLower(tok[0]),
-            Name = char.IsLower(tok[0]) ? tok : tok.ToUpperInvariant(),
-            Disp = tok,
-        };
+            n = new TypeExpr { IsVar = true, Ord = tok.EndsWith('<') };
+            if (pos < toks.Length && IsVarName(toks[pos]))
+            {
+                n.Disp = toks[pos];
+                n.Name = toks[pos].ToUpperInvariant();
+                pos++;
+            }
+        }
+        else n = new TypeExpr { Name = tok.ToUpperInvariant(), Disp = tok };
         if (pos < toks.Length && string.Equals(toks[pos], "Of", StringComparison.OrdinalIgnoreCase))
         {
             pos++;
@@ -198,6 +226,13 @@ public sealed class TypeExpr
         }
         return n;
     }
+
+    static bool IsAny(string tok) =>
+        string.Equals(tok, "Any", StringComparison.OrdinalIgnoreCase) || tok == "Any<";
+
+    static bool IsVarName(string tok) =>
+        tok is not ("[" or "]" or "(" or ")" or "--" or "--!") && !IsAny(tok) &&
+        !string.Equals(tok, "Of", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Every type name the annotation mentions, folded.</summary>
     public IEnumerable<TypeExpr> Names()
@@ -222,6 +257,8 @@ public sealed class DefSig
     public readonly List<TypeExpr?> ParamTypes = new();
     public TypeExpr? Return;
     public bool Applicative;
+    /// <summary>The Def's name as written, for a message.</summary>
+    public string? Disp;
     public string? File;
     public int Line, Col;
 }
@@ -636,8 +673,8 @@ public static class Prelude
     static Prelude()
     {
         static TypeExpr N(string s) => TypeExpr.Parse(s);
-        Some.FieldTypes.Add(N("t"));
-        Ok.FieldTypes.Add(N("t"));
+        Some.FieldTypes.Add(N("Any t"));
+        Ok.FieldTypes.Add(N("Any t"));
         Err.FieldTypes.Add(N("String"));
         Err.FieldTypes.Add(N("Number"));
         Some.Union = None.Union = "OPTION";

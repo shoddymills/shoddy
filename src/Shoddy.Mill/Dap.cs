@@ -100,21 +100,16 @@ public static class DapServer
             // happened to reach them — a debugger that launches a
             // program the runner rejects is the wrong way round.
             Lint.Result lint = Lint.Run(parsed, lines);
-            if (lint.UnknownWords.Count > 0)
-            {
-                (string msg, string? f, int ln) = lint.UnknownWords[0];
-                throw new ShoddyError(ln, f, msg);
-            }
             // And check it: a program the build refuses is not launched.
-            // The editor shows the launch error, so it names the first
-            // message; mill check lists them all.
-            List<TypeMessage> ms = TypeChecker.Check(parsed, program);
+            // The editor shows the launch error, so it names the first of
+            // the problems a build would print; mill check lists them all.
+            List<TypeMessage> ms = TypeChecker.Problems(parsed, lint, program);
             if (ms.Count > 0)
             {
                 TypeMessage m = ms[0];
                 throw new ShoddyError(m.Line, m.File, ms.Count == 1
                     ? m.Text
-                    : $"{m.Text} (and {ms.Count - 1} more: mill check lists them)");
+                    : $"{m.Text} (and {ms.Count - 1} more: mill check lists them)") { Col = m.Col };
             }
             // The build carries the evaluator too: the Debug Console,
             // watches, hovers, breakpoint conditions, logpoint messages

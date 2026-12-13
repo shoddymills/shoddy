@@ -128,6 +128,7 @@ public class TypeCheckerTests
     {
         // Reckon is no word, so the lint knows no effect for Again or
         // Advance and Again stays untyped; Advance is typed all the same.
+        // The unknown word is the one message.
         var (prog, ms, _) = Check(J(
             "Def Again(n As Number)",
             "    If Reckon(n) Then",
@@ -141,7 +142,7 @@ public class TypeCheckerTests
             "",
             "Def Main()",
             "    Advance(0)"));
-        Assert.Empty(ms);
+        Assert.Equal("unknown word: RECKON", Assert.Single(ms).Text);
         Assert.False(prog.DefTypes.ContainsKey("AGAIN"));
         Assert.Equal("[ Number -- ]", prog.DefTypes["ADVANCE"]);
     }
@@ -185,9 +186,9 @@ public class TypeCheckerTests
             "    Print(OrElse(Some(3), 4))",
             "    Print(Why(Ok(1)))"));
         Assert.Empty(ms);
-        Assert.Equal("[ List Of t1 -- Number ]", prog.DefTypes["SIZE"]);
-        Assert.Equal("[ Option Of t1 t1 -- t1 ]", prog.DefTypes["ORELSE"]);
-        Assert.Equal("[ Result Of t1 -- String ]", prog.DefTypes["WHY"]);
+        Assert.Equal("[ List Of Any t1 -- Number ]", prog.DefTypes["SIZE"]);
+        Assert.Equal("[ Option Of Any t1 Any t1 -- Any t1 ]", prog.DefTypes["ORELSE"]);
+        Assert.Equal("[ Result Of Any t1 -- String ]", prog.DefTypes["WHY"]);
     }
 
     [Fact]
@@ -303,10 +304,10 @@ public class TypeCheckerTests
     public void S1_8_ACallOnAnAnnotatedQuotationHasItsResultType()
     {
         var (prog, ms, _) = Check(J(
-            "Def Test(p As [ t -- Boolean ], x As t)",
+            "Def Test(p As [ Any t -- Boolean ], x As Any t)",
             "    Call(p, x)"));
         Assert.Empty(ms);
-        Assert.Equal("[ [ t1 -- Boolean ] t1 -- Boolean ]", prog.DefTypes["TEST"]);
+        Assert.Equal("[ [ Any t -- Boolean ] Any t -- Boolean ]", prog.DefTypes["TEST"]);
         Assert.Equal("Boolean", Assert.Single(Words(prog, "TEST", "CALL")).TypeText);
     }
 
@@ -356,14 +357,14 @@ public class TypeCheckerTests
     public void S1_12_ASeqDefTakesAListAndAnArrayAndEachCallSettlesTheChoice()
     {
         var (prog, ms, _) = Check(J(
-            "Def Twice(xs As Seq Of t) As Number",
+            "Def Twice(xs As Seq Of Any t) As Number",
             "    Length(xs) * 2",
             "",
             "Def Main()",
             "    Print(Twice({ 1, 2 }))",
             "    Print(Twice(Dim(3, 0)))"));
         Assert.Empty(ms);
-        Assert.Equal("[ s1 Of t2 -- Number ]", prog.DefTypes["TWICE"]);
+        Assert.Equal("[ Any s1 Of Any t -- Number ]", prog.DefTypes["TWICE"]);
         Assert.Equal("SEQ", Assert.Single(Words(prog, "TWICE", "LENGTH")).SeqChoice);
     }
 
@@ -371,7 +372,7 @@ public class TypeCheckerTests
     public void S1_13_AStringOrBytesWhereSeqIsAnnotatedIsReported()
     {
         var (_, ms, file) = Check(J(
-            "Def Twice(xs As Seq Of t) As Number",
+            "Def Twice(xs As Seq Of Any t) As Number",
             "    Length(xs) * 2",
             "",
             "Def Main()",
@@ -380,8 +381,8 @@ public class TypeCheckerTests
             "Def Other()",
             "    Print(Twice(BytesNew(2, 0)))"));
         Assert.Equal(2, ms.Count);
-        Assert.Equal((file, 5, 11, "expected Seq Of t1, found String"), (ms[0].File, ms[0].Line, ms[0].Col, ms[0].Text));
-        Assert.Equal((file, 8, 11, "expected Seq Of t1, found Bytes"), (ms[1].File, ms[1].Line, ms[1].Col, ms[1].Text));
+        Assert.Equal((file, 5, 11, "expected Seq Of Any t, found String"), (ms[0].File, ms[0].Line, ms[0].Col, ms[0].Text));
+        Assert.Equal((file, 8, 11, "expected Seq Of Any t, found Bytes"), (ms[1].File, ms[1].Line, ms[1].Col, ms[1].Text));
     }
 
     [Fact]
@@ -397,7 +398,7 @@ public class TypeCheckerTests
         Assert.Equal((file, 1, 17), (ms[0].File, ms[0].Line, ms[0].Col));
         Assert.Equal("unknown type: Point. It is declared in scribbler.shoddy. Add: Include \"scribbler.shoddy\"", ms[0].Text);
         Assert.Equal((file, 4, 18), (ms[1].File, ms[1].Line, ms[1].Col));
-        Assert.Equal("unknown type: Nonesuch", ms[1].Text);
+        Assert.Equal("unknown type: Nonesuch. For a type variable, write Any Nonesuch", ms[1].Text);
     }
 
     [Fact]
@@ -415,17 +416,21 @@ public class TypeCheckerTests
     /// <summary>A machine woven to its own assembly, as mill machine does,
     /// and a program in the same folder that includes it. Each test names its
     /// own machine: assemblies load by path but resolve by simple name.</summary>
-    static (string Dll, string Dir) WeaveCrate(string name)
+    static (string Dll, string Dir) WeaveCrate(string name) => WeaveSource(name, J(
+        "Type " + name + "Crate",
+        "    Weight As Number",
+        "",
+        "Def " + name + "Label(c As " + name + "Crate, tag As String) As String",
+        "    tag & Str(Weight(c))"));
+
+    /// <summary>A machine of the given source, woven as mill machine weaves
+    /// it, in a folder of its own.</summary>
+    static (string Dll, string Dir) WeaveSource(string name, string src)
     {
         string dir = Path.Combine(Path.GetTempPath(), "shoddy-tc-machine", Guid.NewGuid().ToString("N"), "machines");
         Directory.CreateDirectory(dir);
         string sb = Path.Combine(dir, name.ToLowerInvariant() + ".shoddy");
-        File.WriteAllText(sb, J(
-            "Type " + name + "Crate",
-            "    Weight As Number",
-            "",
-            "Def " + name + "Label(c As " + name + "Crate, tag As String) As String",
-            "    tag & Str(Weight(c))"));
+        File.WriteAllText(sb, src);
         var built = new MachineSet();
         ShoddyProgram mprog = Parser.Parse(Lexer.ReadProgram(sb, built.TryResolve));
         string dll = Weaver.WeaveMachine(mprog, sb, MillVerbs.MachineOut(sb, null, false), built.Machines);
@@ -483,6 +488,506 @@ public class TypeCheckerTests
             "    Print(OldBox(1))"));
         Assert.Contains(r.Messages, m =>
             m.Text == "machine oldbox.shoddy has no types in its manifest. Rebuild it with mill machine");
+    }
+
+    [Fact]
+    public void S1_18_ABodyThatNeedsOneTypeIsRefusedAndTheDefKeepsTheTypeAsWritten()
+    {
+        var (prog, ms, file) = Check(J(
+            "Def Inc(x As Any t) As Any t",
+            "    x + 1",
+            "",
+            "Def Main()",
+            "    Print(Inc(\"a\") & \"b\")"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 2, 7), (m.File, m.Line, m.Col));
+        Assert.Equal("expected Number, found Any t", m.Text);
+        Assert.Equal("[ Any t -- Any t ]", prog.DefTypes["INC"]);
+    }
+
+    [Fact]
+    public void S1_18_AComparisonLimitsAnAnnotatedVariableToNumberOrString()
+    {
+        var (prog, ms, file) = Check(J(
+            "Def Lesser(a As Any t, b As Any t) As Any t",
+            "    If a < b Then",
+            "        a",
+            "    Else",
+            "        b",
+            "",
+            "Def Main()",
+            "    Print(Lesser(1, 2))",
+            "    Print(Lesser(\"a\", \"b\"))",
+            "",
+            "Def Other()",
+            "    Print(Lesser(True, False))"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 12, 11), (m.File, m.Line, m.Col));
+        Assert.Equal("expected Number or String, found Boolean", m.Text);
+        Assert.Equal("[ Any< t Any< t -- Any< t ]", prog.DefTypes["LESSER"]);
+    }
+
+    [Fact]
+    public void S1_19_AListOnlyBuiltinOnASeqParameterIsReportedAtTheBuiltin()
+    {
+        var (_, ms, file) = Check(J(
+            "Def Tail(xs As Seq Of Any t)",
+            "    Rest(xs)",
+            "",
+            "Def Main()",
+            "    Print(Length(Tail(Dim(2, 0))))"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 2, 5), (m.File, m.Line, m.Col));
+        Assert.Equal("expected List Of Any t1, found Seq Of Any t", m.Text);
+    }
+
+    [Fact]
+    public void S1_19_ASeqInAReturnTakesItsKindFromTheBody()
+    {
+        var (prog, ms, _) = Check(J(
+            "Def Doubled(xs As Seq Of Number) As Seq Of Number",
+            "    Map(xs, Fn(x) => x * 2)",
+            "",
+            "Def Main()",
+            "    Print(Length(Doubled({ 1, 2 })))",
+            "    Print(Length(Doubled(Dim(2, 0))))"));
+        Assert.Empty(ms);
+        Assert.Equal("[ Any s1 Of Number -- Any s1 Of Number ]", prog.DefTypes["DOUBLED"]);
+    }
+
+    [Fact]
+    public void S1_20_ADefWithNoTypeHasAMessageAndItsCallersAreStillChecked()
+    {
+        var (prog, ms, file) = Check(J(
+            "Def Spin",
+            "    Spin CALL",
+            "",
+            "Def Main()",
+            "    Spin()",
+            "    Print(1 + \"a\")"));
+        Assert.Equal(2, ms.Count);
+        Assert.Equal((file, 1, 5, "cannot work out a type for Def Spin"), (ms[0].File, ms[0].Line, ms[0].Col, ms[0].Text));
+        Assert.Equal((file, 6, 13, "expected Number, found String"), (ms[1].File, ms[1].Line, ms[1].Col, ms[1].Text));
+        Assert.False(prog.DefTypes.ContainsKey("SPIN"));
+    }
+
+    const string UnknownBesideACall =
+        "Def Run2(q)\n" +
+        "    Call(q)\n" +
+        "    Nowhere(1)\n" +
+        "\n" +
+        "Def Main()\n" +
+        "    Run2([ \"x\" PRINT ])\n";
+
+    [Fact]
+    public void S1_21_AnUnknownWordBesideACallOfUnknownEffectIsReportedAndNothingIsBuilt()
+    {
+        var (_, ms, file) = Check(UnknownBesideACall);
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 3, 5, "unknown word: NOWHERE"), (m.File, m.Line, m.Col, m.Text));
+
+        string f = Write(UnknownBesideACall);
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal(1, code);
+        Assert.Equal($"{f}:3:5: error: unknown word: NOWHERE", Lines(err).Single());
+
+        string outDir = Path.Combine(Path.GetDirectoryName(f)!, "out");
+        (int built, _, string said) = Mill("weave", f, "-o", outDir);
+        Assert.Equal(1, built);
+        Assert.Contains("unknown word: NOWHERE", said);
+        Assert.False(Directory.Exists(outDir), $"weave wrote {outDir}");
+    }
+
+    [Fact]
+    public void S1_22_AWrongArgumentInACallADefMakesToItselfIsReportedAtTheCall()
+    {
+        var (_, ms, file) = Check(J(
+            "Def Count(n As Number) As Number",
+            "    If n > 0 Then",
+            "        Count(\"a\")",
+            "    Else",
+            "        0"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 3, 9, "expected Number, found String"), (m.File, m.Line, m.Col, m.Text));
+    }
+
+    [Fact]
+    public void S1_22_AWrongArgumentToAnUnannotatedReturnIsReportedAtTheCall()
+    {
+        var (_, ms, file) = Check(J(
+            "Def Down(n As Number)",
+            "    If n > 0 Then",
+            "        Down(\"a\")"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 3, 9, "expected Number, found String"), (m.File, m.Line, m.Col, m.Text));
+    }
+
+    [Fact]
+    public void S1_23_ACaseValueOfTheWrongTypeIsReportedAtTheValue()
+    {
+        var (_, ms, file) = Check(J(
+            "Def Rank(s As String) As Number",
+            "    Select Case s",
+            "        Case \"a\"",
+            "            1",
+            "        Case 2",
+            "            2",
+            "        Case Else",
+            "            0"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 5, 14, "expected String, found Number"), (m.File, m.Line, m.Col, m.Text));
+    }
+
+    [Fact]
+    public void S1_24_AComparisonOfBooleansNamesTheTypesTheOperatorTakes()
+    {
+        var (_, ms, file) = Check(J(
+            "Def Main()",
+            "    Print(True < False)"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 2, 16, "expected Number or String, found Boolean"), (m.File, m.Line, m.Col, m.Text));
+
+        var nested = Check(J(
+            "Def Main()",
+            "    Print(Length(Sort({ True, False })))"));
+        Assert.Equal("expected List Of Number or List Of String, found List Of Boolean",
+            Assert.Single(nested.Messages).Text);
+    }
+
+    const string StopProgram =
+        "Include \"tcstop.shoddy\"\n" +
+        "\n" +
+        "Def Pick(n As Number) As Number\n" +
+        "    If n > 0 Then\n" +
+        "        n\n" +
+        "    Else\n" +
+        "        TcstopHalt(\"negative\")\n";
+
+    [Fact]
+    public void S1_25_AMachineWordThatAlwaysEndsInErrorIsOneBranchOfAnIf()
+    {
+        (string dll, string dir) = WeaveSource("Tcstop", J(
+            "Def TcstopHalt(why As String)",
+            "    Error(\"halt: \" & why)"));
+        var woven = CheckWith(new MachineSet(false, new[] { dll }), dir, StopProgram);
+        Assert.Empty(woven.Messages);
+        Assert.Equal("[ String --! ]", woven.Prog.ExternalDefTypes["TCSTOPHALT"]);
+        // And as when the machine is included as source.
+        var spliced = CheckWith(new MachineSet(), dir, StopProgram);
+        Assert.Empty(spliced.Messages);
+    }
+
+    /// <summary>The pages that describe the checker say where a message's
+    /// column points and which names are type variables, as the checker
+    /// has them: the criteria above hold each placement, and no page
+    /// still gives the rule by case.</summary>
+    [Fact]
+    public void S1_26_ThePagesStateTheColumnAndTheTypeVariableRuleAsTheCheckerHasThem()
+    {
+        string docs = Path.Combine(RepoRoot.Dir, "docs");
+        string Page(string name) => WebUtility.HtmlDecode(
+            Regex.Replace(File.ReadAllText(Path.Combine(docs, name)), "<[^>]+>", ""));
+        string errors = Page("errors.html"), spec = Page("spec.html"), quick = Page("quickref.html");
+
+        foreach (string page in new[] { errors, spec, quick })
+        {
+            Assert.Contains("A type variable is written Any and a name", page);
+            Assert.Contains("A bare Any is a type of its own each time it is written", page);
+            Assert.Contains("read without regard to case", page);
+        }
+        foreach (string file in Directory.GetFiles(docs, "*.html", SearchOption.AllDirectories))
+            Assert.DoesNotMatch("(?i)type variables?[^.]{0,80}lower-?case", File.ReadAllText(file));
+
+        // Where the column points, each as a criterion above holds it.
+        Assert.Contains("A wrong argument is placed at the word it is passed to", errors);
+        Assert.Contains("A wrong value in an operator's place is placed at the operator", errors);
+        Assert.Contains("A Case value of the wrong type is placed at the value", errors);
+        Assert.Contains("A missing Case is placed at Select", errors);
+        Assert.Contains("A Def that cannot be given a type is placed at the Def's name", errors);
+        Assert.Contains("An annotation that cannot be read, an unknown type, and a type variable named for a Type are placed at the annotation", errors);
+        Assert.Contains("A body that does not give what the return annotation says is placed at the return annotation", errors);
+    }
+
+    [Fact]
+    public void S1_27_ATypeNameInAnyCaseIsThatType()
+    {
+        var (prog, ms, _) = Check(J(
+            "Type Gauge",
+            "    Level As number",
+            "",
+            "Def Shout(s As string) As STRING",
+            "    s & \"!\"",
+            "",
+            "Def Total(xs As LIST Of number) As Number",
+            "    Fold(xs, 0, Fn(a, x) => a + x)",
+            "",
+            "Def Reading(g As gauge) As NUMBER",
+            "    Level(g)",
+            "",
+            "Def Declared(s As String, xs As List Of Number, g As Gauge) As Number",
+            "    Len(Shout(s)) + Total(xs) + Reading(g)"));
+        Assert.Empty(ms);
+        Assert.Equal("[ String -- String ]", prog.DefTypes["SHOUT"]);
+        Assert.Equal("[ List Of Number -- Number ]", prog.DefTypes["TOTAL"]);
+        Assert.Equal("[ Gauge -- Number ]", prog.DefTypes["READING"]);
+    }
+
+    [Fact]
+    public void S1_28_AnyAndANameIsATypeVariableWhateverItsCase()
+    {
+        var (prog, ms, _) = Check(J(
+            "Def Head(xs As List Of Any item) As any ITEM",
+            "    First(xs)",
+            "",
+            "Def Main()",
+            "    Print(Head({ 1, 2 }) + 1)",
+            "    Print(Head({ \"a\" }) & \"b\")"));
+        Assert.Empty(ms);
+        Assert.Equal("[ List Of Any item -- Any item ]", prog.DefTypes["HEAD"]);
+
+        // Two names are two types.
+        var two = Check(J(
+            "Def Pick(a As Any x, b As Any y) As Any X",
+            "    b"));
+        Assert.Equal("expected Any x, found Any y", Assert.Single(two.Messages).Text);
+    }
+
+    [Fact]
+    public void S1_29_ABareUnknownNameIsAnUnknownTypeAndSaysToWriteAny()
+    {
+        var (_, ms, file) = Check(J(
+            "Def One(s As strng) As Number",
+            "    1",
+            "",
+            "Def Two(x As t) As Number",
+            "    2"));
+        Assert.Equal(2, ms.Count);
+        Assert.Equal((file, 1, 14, "unknown type: strng. For a type variable, write Any strng"),
+            (ms[0].File, ms[0].Line, ms[0].Col, ms[0].Text));
+        Assert.Equal((file, 4, 14, "unknown type: t. For a type variable, write Any t"),
+            (ms[1].File, ms[1].Line, ms[1].Col, ms[1].Text));
+    }
+
+    [Fact]
+    public void S1_30_EachBareAnyIsATypeOfItsOwn()
+    {
+        var (prog, ms, _) = Check(J(
+            "Def Both(a As Any, b As Any) As Number",
+            "    1",
+            "",
+            "Def Main()",
+            "    Print(Both(1, \"a\"))"));
+        Assert.Empty(ms);
+        Assert.Equal("[ Any t1 Any t2 -- Number ]", prog.DefTypes["BOTH"]);
+
+        // Held as a named variable is: one bare Any is not another.
+        var held = Check(J(
+            "Def Second(a As Any, b As Any) As Number",
+            "    If a = b Then",
+            "        1",
+            "    Else",
+            "        2"));
+        Assert.Equal("expected Any, found Any", Assert.Single(held.Messages).Text);
+    }
+
+    [Fact]
+    public void S1_31_AnyAndTheNameOfATypeIsRefused()
+    {
+        var (_, ms, file) = Check(J(
+            "Type Gauge",
+            "    Level As Number",
+            "",
+            "Def Bad(x As Any Number) As Number",
+            "    1",
+            "",
+            "Def Worse(g As Any gauge) As Number",
+            "    2"));
+        Assert.Equal(2, ms.Count);
+        Assert.Equal((file, 4, 14, "a type variable cannot be named Number, which is a Type"),
+            (ms[0].File, ms[0].Line, ms[0].Col, ms[0].Text));
+        Assert.Equal((file, 7, 16, "a type variable cannot be named gauge, which is a Type"),
+            (ms[1].File, ms[1].Line, ms[1].Col, ms[1].Text));
+    }
+
+    [Fact]
+    public void S1_32_AVariableInAMessageIsWrittenAnyAndAName()
+    {
+        var (_, ms, _) = Check(J(
+            "Def Keep(x As Any item, n As Number) As Number",
+            "    x + n",
+            "",
+            "Def Main()",
+            "    Print(Length(1))"));
+        Assert.Equal(2, ms.Count);
+        Assert.Equal("expected Number, found Any item", ms[0].Text);
+        Assert.Equal("expected Seq Of Any t1, found Number", ms[1].Text);
+    }
+
+    [Fact]
+    public void S1_33_TheWordAnyAndAnAnnotationsAnyDoNotMeet()
+    {
+        var (prog, ms, file) = Check(J(
+            "Include \"seq.shoddy\"",
+            "",
+            "Def Has(xs As List Of Any t, p As [ Any t -- Boolean ]) As Boolean",
+            "    Any(xs, p)",
+            "",
+            "Def Main()",
+            "    Print(Has({ 1, 2 }, Fn(x) => x > 1))"));
+        Assert.Empty(Own(ms, file));
+        Assert.Equal("[ List Of Any t [ Any t -- Boolean ] -- Boolean ]", prog.DefTypes["HAS"]);
+    }
+
+    [Fact]
+    public void S1_34_ASumTypeWhoseUnannotatedFieldsHoldItselfIsWalked()
+    {
+        var (prog, ms, _) = Check(J(
+            "Type Tree = Leaf | Node(L, V, R)",
+            "",
+            "Def Size(t)",
+            "    Select Case t",
+            "        Case Leaf",
+            "            0",
+            "        Case Node(l, v, r)",
+            "            Size(l) + 1 + Size(r)",
+            "",
+            "Def Main()",
+            "    Print(Size(Node(Node(Leaf(), 1, Leaf()), 2, Leaf())))"));
+        Assert.Empty(ms);
+        Assert.Equal("[ Tree Of Any t1 -- Number ]", prog.DefTypes["SIZE"]);
+    }
+
+    [Fact]
+    public void S1_35_ALambdaBoundByALetInADefIsUsedAtTwoTypes()
+    {
+        var (_, ms, _) = Check(J(
+            "Def Main()",
+            "    Let same = Fn(x) => x",
+            "    Print(Call(same, 1) + 1)",
+            "    Print(Call(same, \"a\") & \"b\")"));
+        Assert.Empty(ms);
+
+        // A lambda that holds a value of the Def is general only in what
+        // is its own.
+        var (_, held, file) = Check(J(
+            "Def Main()",
+            "    Let n = 1",
+            "    Let add = Fn(x) => x + n",
+            "    Print(Call(add, \"a\"))"));
+        TypeMessage m = Assert.Single(held);
+        Assert.Equal((file, 4, "expected Number, found String"), (m.File, m.Line, m.Text));
+    }
+
+    [Fact]
+    public void S1_36_ADefThatComparesPassedWhereBooleansGoIsReportedAtTheCall()
+    {
+        // The parameters a and b share their names with the Defs A and B,
+        // and a parameter is not a call to the Def of its name.
+        string[] lesser =
+        {
+            "Def Lesser(a, b)",
+            "    If a < b Then",
+            "        a",
+            "    Else",
+            "        b",
+            "",
+        };
+        var alone = Check(J(lesser));
+        Assert.Empty(alone.Messages);
+        var (prog, ms, file) = Check(J(lesser.Concat(new[]
+        {
+            "Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean",
+            "    Call(f, True, False)",
+            "",
+            "Def OnNumbers(f As [ Number Number -- Number ]) As Number",
+            "    Call(f, 1, 2)",
+            "",
+            "Def A()",
+            "    Print(OnBools(Lesser))",
+            "",
+            "Def B()",
+            "    Print(OnNumbers(Lesser))",
+        }).ToArray()));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 14, 11, "expected Number or String, found Boolean"), (m.File, m.Line, m.Col, m.Text));
+        Assert.Equal(alone.Prog.DefTypes["LESSER"], prog.DefTypes["LESSER"]);
+
+        // The same, for a Def whose header holds the variable.
+        string[] least =
+        {
+            "Def Least(x As Any t, y As Any t) As Any t",
+            "    If x < y Then",
+            "        x",
+            "    Else",
+            "        y",
+            "",
+        };
+        var leastAlone = Check(J(least));
+        Assert.Empty(leastAlone.Messages);
+        var held = Check(J(least.Concat(new[]
+        {
+            "Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean",
+            "    Call(f, True, False)",
+            "",
+            "Def Main()",
+            "    Print(OnBools(Least))",
+        }).ToArray()));
+        TypeMessage h = Assert.Single(held.Messages);
+        Assert.Equal((held.File, 11, 11, "expected Number or String, found Boolean"), (h.File, h.Line, h.Col, h.Text));
+        Assert.Equal(leastAlone.Prog.DefTypes["LEAST"], held.Prog.DefTypes["LEAST"]);
+    }
+
+    [Fact]
+    public void S1_37_ATypeCannotTakeANameAnAnnotationGivesAMeaning()
+    {
+        foreach (string name in new[] { "number", "STRING", "Boolean", "bytes", "IMAGE", "Scribbler", "list", "ARRAY", "seq", "any" })
+        {
+            var (_, ms, file) = Check(J(
+                $"Type {name}",
+                "    Inner As String",
+                "",
+                "Def Get(n As Number) As String",
+                "    Inner(n)",
+                "",
+                "Def Main()",
+                $"    Print(Get({name}(\"a\")))"));
+            TypeMessage m = Assert.Single(ms);
+            Assert.Equal((file, 1, 6, $"a Type cannot be named {name}, which an annotation already gives a meaning"),
+                (m.File, m.Line, m.Col, m.Text));
+        }
+
+        // A constructor of a sum type is a Type.
+        var ctor = Check(J(
+            "Type Shape = Circle(R As Number) | String(Words As String)",
+            "",
+            "Def Main()",
+            "    Print(Words(String(\"a\")))"));
+        TypeMessage c = Assert.Single(ctor.Messages);
+        Assert.Equal((ctor.File, 1, 36, "a Type cannot be named String, which an annotation already gives a meaning"),
+            (c.File, c.Line, c.Col, c.Text));
+
+        // The name as written decides, in a file included under a namespace.
+        string main = Write(J(
+            "Include \"kinds.shoddy\" As K",
+            "",
+            "Def Main()",
+            "    Print(1)"));
+        string kinds = Path.Combine(Path.GetDirectoryName(main)!, "kinds.shoddy");
+        File.WriteAllText(kinds, J("Type Seq", "    Inner As Number"));
+        List<TypeMessage> inc = TypeChecker.Check(Parser.Parse(Lexer.ReadProgram(main)), main);
+        TypeMessage k = Assert.Single(inc);
+        Assert.Equal((kinds, 1, 6, "a Type cannot be named Seq, which an annotation already gives a meaning"),
+            (k.File, k.Line, k.Col, k.Text));
+
+        // Option and Result are the language's own Types: a second
+        // declaration of either is a duplicate, placed at its name.
+        foreach (string decl in new[] { "Type Option = Yes | No", "Type result = Good | Bad" })
+        {
+            string p = Write(J(decl, "", "Def Main()", "    Print(1)"));
+            var e = Assert.Throws<ShoddyError>(() => Parser.Parse(Lexer.ReadProgram(p)));
+            Assert.StartsWith("duplicate definition of ", e.Message);
+            Assert.Equal((p, 1, 6), (e.File, e.Line, e.Col));
+        }
     }
 
     // ---- S2: a missing case in a match on a sum type ---------------------
@@ -550,6 +1055,46 @@ public class TypeCheckerTests
         TypeMessage m = Assert.Single(ms);
         Assert.Equal((file, 4, 5), (m.File, m.Line, m.Col));
         Assert.Equal("Select Case on Shape has no Case for Strip and no Case Else", m.Text);
+    }
+
+    [Fact]
+    public void S2_5_AMatchThroughANestedPatternThatHasEveryCaseHasNoMessage()
+    {
+        var (_, ms, _) = Check(J(
+            "Def Deep(o As Option Of Option Of Number) As Number",
+            "    Select Case o",
+            "        Case Some(Some(n))",
+            "            n",
+            "        Case Some(None())",
+            "            0",
+            "        Case None",
+            "            0 - 1"));
+        Assert.Empty(ms);
+    }
+
+    [Fact]
+    public void S2_6_ACaseMissingInsideAPatternIsReported()
+    {
+        var (_, ms, file) = Check(J(
+            "Type Holder",
+            "    Slot As Option Of Number",
+            "",
+            "Def Peek(h As Holder) As Number",
+            "    Select Case h",
+            "        Case Holder(Some(n))",
+            "            n"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 5, 5), (m.File, m.Line, m.Col));
+        Assert.Equal("Select Case on Holder has no Case for Holder(None) and no Case Else", m.Text);
+
+        // Inside a sum type's own case, beside a case missing whole.
+        var both = Check(J(
+            "Def Deep(o As Option Of Option Of Number) As Number",
+            "    Select Case o",
+            "        Case Some(Some(n))",
+            "            n"));
+        Assert.Equal("Select Case on Option has no Case for Some(None) and None and no Case Else",
+            Assert.Single(both.Messages).Text);
     }
 
     // ---- S5: a program with any checker message is refused at build -----
@@ -652,14 +1197,128 @@ public class TypeCheckerTests
     }
 
     [Fact]
-    public void S5_3_CheckGivesAnUnknownWordTheSameForm()
+    public void S5_5_CheckPrintsAnUnknownWordAtItsOwnLineAndColumn()
     {
         string f = Write(J(
             "Def Main()",
             "    Print(Nowhere(1))"));
         (int code, _, string err) = Mill("check", f);
         Assert.Equal(1, code);
-        Assert.StartsWith($"{f}:2:1: error: ", Lines(err).Single());
+        Assert.Equal($"{f}:2:11: error: unknown word: NOWHERE", Lines(err).Single());
+    }
+
+    [Fact]
+    public void S5_6_CheckPrintsAParseErrorAtTheLineAndColumnTheParserRefused()
+    {
+        // One token at fault: the message is at that token.
+        string f = Write(J(
+            "Def Main(1)",
+            "    Print(1)"));
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal(1, code);
+        Assert.Equal($"{f}:1:10: error: expected parameter name, got '1'", Lines(err).Single());
+
+        // No one token at fault: the first token of the line.
+        string g = Write(J(
+            "Def Main()",
+            "    Print(1)",
+            "  Let x = 2"));
+        (int code2, _, string err2) = Mill("check", g);
+        Assert.Equal(1, code2);
+        Assert.StartsWith($"{g}:3:3: error: ", Lines(err2).Single());
+    }
+
+    [Fact]
+    public void S5_7_CheckPrintsAnUnknownWordAndATypeMessageInOneFile()
+    {
+        string f = Write(J(
+            "Def One()",
+            "    Print(Nowhere(1))",
+            "",
+            "Def Two()",
+            "    Print(1 + \"a\")"));
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal(1, code);
+        Assert.Equal(new[]
+        {
+            $"{f}:2:11: error: unknown word: NOWHERE",
+            $"{f}:5:13: error: expected Number, found String",
+        }, Lines(err));
+    }
+
+    [Fact]
+    public void S5_8_CheckPrintsARefusalOfOneTokenAtThatToken()
+    {
+        void At(string src, int line, int col, string text)
+        {
+            string f = Write(src);
+            (int code, _, string err) = Mill("check", f);
+            Assert.Equal(1, code);
+            Assert.Equal($"{f}:{line}:{col}: error: {text}", Lines(err).Single());
+        }
+        // An unclosed bracket, at the end of the file and where the next
+        // Def begins.
+        At(J("Def Main()", "    Print(1 + 2"), 2, 10, "unclosed '('");
+        At(J("Def One()", "    Print(1 + 2", "Def Main()", "    One()"), 2, 10, "unclosed '('");
+        // An unterminated string, at its opening quote.
+        At(J("Def Main()", "    Print(\"abc)"), 2, 11, "unterminated string literal");
+        // A ] with no [.
+        At(J("Def Main", "    1 2 ] +"), 2, 9, "] without matching [");
+        // An unexpected token in an expression, on its own line and on a
+        // line a bracket continues.
+        At(J("Def Main()", "    Print(1 + )"), 2, 15, "unexpected ')' in expression");
+        At(J("Def Main()", "    Print(1 +", "        )"), 3, 9, "unexpected ')' in expression");
+
+        // A refusal in an included file is placed in that file.
+        string main = Write(J("Include \"shout.shoddy\"", "", "Def Main()", "    Shout()"));
+        string shout = Path.Combine(Path.GetDirectoryName(main)!, "shout.shoddy");
+        File.WriteAllText(shout, J("Def Shout()", "    Print(\"abc)"));
+        (int c2, _, string e2) = Mill("check", main);
+        Assert.Equal(1, c2);
+        Assert.Equal($"{shout}:2:11: error: unterminated string literal", Lines(e2).Single());
+    }
+
+    [Fact]
+    public void S5_9_ABuildPrintsAnUnknownWordAndATypeMessageAndBuildsNothing()
+    {
+        string f = Write(J(
+            "Def One()",
+            "    Print(Nowhere(1))",
+            "",
+            "Def Two()",
+            "    Print(1 + \"a\")"));
+        string[] both =
+        {
+            $"{f}:2:11: error: unknown word: NOWHERE",
+            $"{f}:5:13: error: expected Number, found String",
+        };
+        const string ending = "1 unknown word and 1 type error: nothing was built";
+        string[] Errors(string err) => Lines(err).Where(l => !l.Contains(": warning: ")).ToArray();
+        string dir = Path.GetDirectoryName(f)!;
+        foreach (string verb in new[] { "weave", "machine" })
+        {
+            string outDir = Path.Combine(dir, verb + "-out");
+            (int code, string output, string err) = Mill(verb, f, "-o", outDir);
+            Assert.Equal(1, code);
+            Assert.Equal("", output);
+            Assert.Equal(both.Append("ERROR: " + ending), Errors(err));
+            Assert.False(Directory.Exists(outDir), $"{verb} wrote {outDir}");
+        }
+        // mill run reads the program through the same gate, and runs
+        // nothing when it refuses.
+        TextWriter oldErr = Console.Error;
+        var e = new StringWriter();
+        Console.SetError(e);
+        ShoddyError x;
+        try { x = Assert.Throws<ShoddyError>(() => MillVerbs.ParseWithMachines(f, new MillVerbs.Options())); }
+        finally { Console.SetError(oldErr); }
+        Assert.Equal(both, Errors(e.ToString()));
+        Assert.Equal(ending, x.Message);
+        // So does a library built from the folder that holds it.
+        (int libCode, string libOut, string libErr) = Mill("gen", "--library", dir);
+        Assert.Equal(1, libCode);
+        Assert.Equal("", libOut);
+        Assert.Equal(both.Append("ERROR: " + ending), Errors(libErr));
     }
 
     [Fact]
@@ -970,12 +1629,10 @@ public class TypeCheckerTests
 
     // ---- S4.1: the library survey -----------------------------------------
 
-    /// <summary>Every Shoddy source the build compiles, checked one by one:
-    /// the count of clean files, every failure by kind, the Defs the
-    /// checker left untyped without a message, and the time the largest
-    /// sources take. Written to artifacts/f01-survey.txt.</summary>
-    [Fact]
-    public void S4_1_TheSurveyReportsCleanFilesAndEveryFailureByKind()
+    /// <summary>Every Shoddy source the build compiles: each machine and
+    /// seed, and each mill, tutorial and test source no other file
+    /// includes.</summary>
+    static List<string> BuildSources()
     {
         string root = RepoRoot.Dir;
         var machines = new List<string>();
@@ -1008,6 +1665,18 @@ public class TypeCheckerTests
             }
         var files = machines.Concat(others.Where(f => !included.Contains(Path.GetFullPath(f)))).ToList();
         files.Sort(StringComparer.Ordinal);
+        return files;
+    }
+
+    /// <summary>Every Shoddy source the build compiles, checked one by one:
+    /// the count of clean files, every failure by kind, the Defs the
+    /// checker left untyped without a message, and the time the largest
+    /// sources take. Written to artifacts/f01-survey.txt.</summary>
+    [Fact]
+    public void S4_1_TheSurveyReportsCleanFilesAndEveryFailureByKind()
+    {
+        string root = RepoRoot.Dir;
+        List<string> files = BuildSources();
 
         var all = new Dictionary<string, (string Text, string Entry)>(StringComparer.Ordinal);
         var untyped = new Dictionary<(string Def, string Why), string>();
@@ -1087,5 +1756,97 @@ public class TypeCheckerTests
         Directory.CreateDirectory(outDir);
         File.WriteAllText(Path.Combine(outDir, "f01-survey.txt"), sb.ToString());
         Assert.True(files.Count > 0);
+    }
+
+    // ---- S4.5: every type variable is written Any and a name --------------
+
+    /// <summary>The annotations in a piece of Shoddy that write a type
+    /// variable as a bare lower-case letter: after As or Of, or inside the
+    /// stack effect an As gives.</summary>
+    static List<string> BareVariables(string code)
+    {
+        var found = new List<string>();
+        foreach (Match m in Regex.Matches(code, @"\b(?:As|Of)[ \t]+[a-z](?=[ \t]*(?:[,)\]\r\n]|$|--))", RegexOptions.Multiline))
+            found.Add(m.Value);
+        foreach (Match m in Regex.Matches(code, @"\bAs[ \t]+\["))
+        {
+            int depth = 1, i = m.Index + m.Length, start = i;
+            while (i < code.Length && depth > 0 && code[i] != '\n')
+            {
+                if (code[i] == '[') depth++;
+                else if (code[i] == ']') depth--;
+                i++;
+            }
+            string inside = code[start..i];
+            if (!inside.Contains("--")) continue;
+            string[] toks = inside.Split(new[] { ' ', '\t', '[', ']' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int k = 0; k < toks.Length; k++)
+                if (Regex.IsMatch(toks[k], "^[a-z]$") && (k == 0 || !toks[k - 1].Equals("Any", StringComparison.OrdinalIgnoreCase)))
+                    found.Add(m.Value + inside);
+        }
+        return found;
+    }
+
+    /// <summary>Every source the build compiles passes with no message.
+    /// No Shoddy source, a Rem that gives a signature included, and no
+    /// example on any page writes a type variable without Any, and no
+    /// whole program on a page is refused for one. A Broken example on
+    /// the errors page shows the mistake on purpose.</summary>
+    [Fact]
+    public void S4_5_EveryTypeVariableIsWrittenAnyAndANameAndEverySourcePasses()
+    {
+        string root = RepoRoot.Dir;
+        string Rel(string p) => Path.GetRelativePath(root, p).Replace('\\', '/');
+        var wrong = new List<string>();
+
+        List<string> files = BuildSources();
+        foreach (string f in files)
+        {
+            try
+            {
+                foreach (TypeMessage m in TypeChecker.Check(Load(f), f))
+                    wrong.Add($"{Rel(m.File ?? f)}:{m.Line}:{m.Col}: {m.Text}");
+            }
+            catch (ShoddyError e) { wrong.Add($"{Rel(f)}: {e.Message}"); }
+        }
+
+        foreach (string dir in new[] { "machines", "mills", "tutorials", "tst" })
+        {
+            string d = Path.Combine(root, dir);
+            if (!Directory.Exists(d)) continue;
+            foreach (string f in Directory.GetFiles(d, "*.shoddy", SearchOption.AllDirectories))
+                foreach (string v in BareVariables(File.ReadAllText(f)))
+                    wrong.Add($"{Rel(f)}: {v}");
+        }
+
+        int examples = 0;
+        foreach (string page in Directory.GetFiles(Path.Combine(root, "docs"), "*.html", SearchOption.AllDirectories))
+        {
+            string html = Regex.Replace(File.ReadAllText(page), "<div class=\"bad\">.*?</div>", "", RegexOptions.Singleline);
+            foreach (Match c in Regex.Matches(html, "<code[^>]*>(.*?)</code>", RegexOptions.Singleline))
+            {
+                string code = WebUtility.HtmlDecode(Regex.Replace(c.Groups[1].Value, "<[^>]+>", ""));
+                foreach (string v in BareVariables(code)) wrong.Add($"{Rel(page)}: {v}");
+            }
+            foreach (Match p in Regex.Matches(html, "<pre[^>]*><code[^>]*>(.*?)</code></pre>", RegexOptions.Singleline))
+            {
+                examples++;
+                string src = WebUtility.HtmlDecode(Regex.Replace(p.Groups[1].Value, "<[^>]+>", "")) + "\n";
+                try
+                {
+                    var (ms, unknown) = CheckAsBuilt(src);
+                    if (unknown.Count > 0) continue;
+                    foreach (TypeMessage m in ms)
+                        if (Regex.IsMatch(m.Text, @"^unknown type: \w\. For a type variable") ||
+                            m.Text.StartsWith("a type variable cannot be named", StringComparison.Ordinal))
+                            wrong.Add($"{Rel(page)}: {m.Text}:\n{src}");
+                }
+                catch (ShoddyError) { }
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.True(files.Count > 100, $"only {files.Count} sources were checked");
+        Assert.True(examples > 100, $"only {examples} examples were read");
     }
 }

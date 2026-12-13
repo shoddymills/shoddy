@@ -77,9 +77,9 @@ Type Isam
     Fh      As Number               ' data file handle
     IxFh    As Number               ' index file handle (path & ".idx")
     RecSize As Number               ' payload bytes (excludes flag byte)
-    Rd      As [ Number -- t ]      ' reader, as in recio
-    Wr      As [ Number t -- ]      ' writer
-    KeyOf   As [ t -- k ]           ' record -> key
+    Rd      As [ Number -- Any t ]      ' reader, as in recio
+    Wr      As [ Number Any t -- ]      ' writer
+    KeyOf   As [ Any t -- Any k ]           ' record -> key
 
 Rem ---- data-file slot geometry (unchanged from the in-memory version) --
 
@@ -204,16 +204,16 @@ Def IxInit(db As Isam)
 
 Rem ---- raw slot i/o and key derivation ------------------------------------
 
-Def ReadRec(db As Isam, n As Number) As t
+Def ReadRec(db As Isam, n As Number) As Any t
     Seek(Fh(db), SlotPos(n, RecSize(db)) + 1)       ' skip the live flag
     Call(Rd(db), Fh(db))
 
-Def WriteSlot(db As Isam, n As Number, rec As t)
+Def WriteSlot(db As Isam, n As Number, rec As Any t)
     Seek(Fh(db), SlotPos(n, RecSize(db)))
     IsamWrFlag(Fh(db), True)
     Call(Wr(db), Fh(db), rec)
 
-Def KeyAt(db As Isam, n As Number) As k
+Def KeyAt(db As Isam, n As Number) As Any k
     Call(KeyOf(db), ReadRec(db, n))
 
 Rem ---- index entries: (a, b) number pairs ----------------------------------
@@ -254,7 +254,7 @@ Def InsEnt(db As Isam, p As Number, i As Number, a As Number, b As Number)
 Rem ---- descent -------------------------------------------------------------
 
 Rem largest entry index whose separator key is <= k, else 0 (take the link)
-Def ChildPos(db As Isam, p As Number, k As t, i As Number, n As Number) As Number
+Def ChildPos(db As Isam, p As Number, k As Any t, i As Number, n As Number) As Number
     If i > n Then
         i - 1
     Else
@@ -269,14 +269,14 @@ Def ChildAt(db As Isam, p As Number, pos As Number) As Number
     Else
         EntB(db, p, pos)
 
-Def FindLeaf(db As Isam, p As Number, k As t) As Number
+Def FindLeaf(db As Isam, p As Number, k As Any t) As Number
     If PgLeaf(db, p) Then
         p
     Else
         FindLeaf(db, ChildAt(db, p, ChildPos(db, p, k, 1, PgCount(db, p))), k)
 
 Rem entry index of the exact key in a leaf, 0 if absent
-Def LeafPosOf(db As Isam, p As Number, k As t, i As Number, n As Number) As Number
+Def LeafPosOf(db As Isam, p As Number, k As Any t, i As Number, n As Number) As Number
     If i > n Then
         0
     Else
@@ -286,7 +286,7 @@ Def LeafPosOf(db As Isam, p As Number, k As t, i As Number, n As Number) As Numb
             LeafPosOf(db, p, k, i + 1, n)
 
 Rem first entry index whose key is > k (where a new key belongs), else n + 1
-Def LeafPosFor(db As Isam, p As Number, k As t, i As Number, n As Number) As Number
+Def LeafPosFor(db As Isam, p As Number, k As Any t, i As Number, n As Number) As Number
     If i > n Then
         i
     Else
@@ -295,7 +295,7 @@ Def LeafPosFor(db As Isam, p As Number, k As t, i As Number, n As Number) As Num
         Else
             LeafPosFor(db, p, k, i + 1, n)
 
-Def FindSlot(db As Isam, k As t) As Number
+Def FindSlot(db As Isam, k As Any t) As Number
     Let p = FindLeaf(db, IxRoot(db), k)
     Let i = LeafPosOf(db, p, k, 1, PgCount(db, p))
     If i = 0 Then
@@ -365,7 +365,7 @@ Def GrowRoot(db As Isam)
         SplitChild(db, nr, 0, r)
         SetIxRoot(db, nr)
 
-Def InsDescend(db As Isam, p As Number, k As t, n As Number)
+Def InsDescend(db As Isam, p As Number, k As Any t, n As Number)
     If PgLeaf(db, p) Then
         InsEnt(db, p, LeafPosFor(db, p, k, 1, PgCount(db, p)), n, 0)
     Else
@@ -380,7 +380,7 @@ Def InsDescend(db As Isam, p As Number, k As t, n As Number)
         Else
             InsDescend(db, c, k, n)
 
-Def IxAdd(db As Isam, k As t, n As Number)
+Def IxAdd(db As Isam, k As Any t, n As Number)
     GrowRoot(db)
     InsDescend(db, IxRoot(db), k, n)
     SetIxCount(db, IxCount(db) + 1)
@@ -396,7 +396,7 @@ Def RebuildScan(db As Isam, n As Number, total As Number)
             FreeSlot(db, n)
         RebuildScan(db, n + 1, total)
 
-Def IsamOpen(path As String, size As Number, rd0 As [ Number -- t ], wr0 As [ Number t -- ], keyof0 As [ t -- k ]) As Isam
+Def IsamOpen(path As String, size As Number, rd0 As [ Number -- Any t ], wr0 As [ Number Any t -- ], keyof0 As [ Any t -- Any k ]) As Isam
     Let h = BOpen(path)
     If BSize(h) = 0 And FileExists(path & ".idx") Then
         DeleteFile(path & ".idx")   ' stale index left beside a fresh data file
@@ -413,20 +413,20 @@ Def IsamClose(db As Isam)
 
 Rem ---- lookups -----------------------------------------------------------
 
-Def IsamHas(db As Isam, k As t) As Boolean
+Def IsamHas(db As Isam, k As Any t) As Boolean
     FindSlot(db, k) <> 0
 
 Def IsamCount(db As Isam) As Number
     IxCount(db)
 
-Def IsamGet(db As Isam, k As t) As u
+Def IsamGet(db As Isam, k As Any t) As Any u
     Let n = FindSlot(db, k)
     If n = 0 Then
         Error("ISAMGET: KEY NOT FOUND")
     Else
         ReadRec(db, n)
 
-Def IsamGetOr(db As Isam, k As t, dflt As u) As u
+Def IsamGetOr(db As Isam, k As Any t, dflt As Any u) As Any u
     If IsamHas(db, k) Then
         IsamGet(db, k)
     Else
@@ -434,7 +434,7 @@ Def IsamGetOr(db As Isam, k As t, dflt As u) As u
 
 Rem ---- mutation: each still returns the (now unchanged) handle -------------
 
-Def IsamInsert(db As Isam, rec As t) As Isam
+Def IsamInsert(db As Isam, rec As Any t) As Isam
     Let k = Call(KeyOf(db), rec)
     If IsamHas(db, k) Then
         Error("ISAMINSERT: DUPLICATE KEY")
@@ -444,7 +444,7 @@ Def IsamInsert(db As Isam, rec As t) As Isam
         IxAdd(db, k, n)
         db
 
-Def IsamUpdate(db As Isam, rec As t) As Isam
+Def IsamUpdate(db As Isam, rec As Any t) As Isam
     Let n = FindSlot(db, Call(KeyOf(db), rec))
     If n = 0 Then
         Error("ISAMUPDATE: KEY NOT FOUND")
@@ -452,7 +452,7 @@ Def IsamUpdate(db As Isam, rec As t) As Isam
         WriteSlot(db, n, rec)
         db
 
-Def IsamDelete(db As Isam, k As t) As Isam
+Def IsamDelete(db As Isam, k As Any t) As Isam
     Let p = FindLeaf(db, IxRoot(db), k)
     Let i = LeafPosOf(db, p, k, 1, PgCount(db, p))
     If i = 0 Then
@@ -466,7 +466,7 @@ Def IsamDelete(db As Isam, k As t) As Isam
 
 Rem ---- sequential access (in key order, cursorless) -----------------------
 
-Def LeafRecs(db As Isam, p As Number, i As Number) As List Of t
+Def LeafRecs(db As Isam, p As Number, i As Number) As List Of Any t
     If p = 0 Then
         { }
     Else
@@ -475,11 +475,11 @@ Def LeafRecs(db As Isam, p As Number, i As Number) As List Of t
         Else
             Prepend(ReadRec(db, EntA(db, p, i)), LeafRecs(db, p, i + 1))
 
-Def IsamAll(db As Isam) As List Of t
+Def IsamAll(db As Isam) As List Of Any t
     LeafRecs(db, LeftLeaf(db, IxRoot(db)), 1)
 
 Rem first entry index in leaf p whose key is >= lo, else count + 1
-Def RangePos(db As Isam, p As Number, lo As k, i As Number, n As Number) As Number
+Def RangePos(db As Isam, p As Number, lo As Any k, i As Number, n As Number) As Number
     If i > n Then
         i
     Else
@@ -488,7 +488,7 @@ Def RangePos(db As Isam, p As Number, lo As k, i As Number, n As Number) As Numb
         Else
             i
 
-Def RangeRecs(db As Isam, p As Number, i As Number, hi As k) As List Of t
+Def RangeRecs(db As Isam, p As Number, i As Number, hi As Any k) As List Of Any t
     If p = 0 Then
         { }
     Else
@@ -500,7 +500,7 @@ Def RangeRecs(db As Isam, p As Number, i As Number, hi As k) As List Of t
             Else
                 Prepend(ReadRec(db, EntA(db, p, i)), RangeRecs(db, p, i + 1, hi))
 
-Def IsamRange(db As Isam, lo As k, hi As k) As List Of t
+Def IsamRange(db As Isam, lo As Any k, hi As Any k) As List Of Any t
     Let p = FindLeaf(db, IxRoot(db), lo)
     RangeRecs(db, p, RangePos(db, p, lo, 1, PgCount(db, p)), hi)
 
@@ -513,7 +513,7 @@ Def FirstLive(db As Isam, p As Number) As Number
         Else
             EntA(db, p, 1)
 
-Def IsamFirst(db As Isam) As t
+Def IsamFirst(db As Isam) As Any t
     If IsamCount(db) = 0 Then
         Error("ISAMFIRST: EMPTY FILE")
     Else
@@ -530,13 +530,13 @@ Def LastLive(db As Isam, p As Number, best As Number) As Number
         Else
             LastLive(db, PgLink(db, p), EntA(db, p, PgCount(db, p)))
 
-Def IsamLast(db As Isam) As t
+Def IsamLast(db As Isam) As Any t
     If IsamCount(db) = 0 Then
         Error("ISAMLAST: EMPTY FILE")
     Else
         ReadRec(db, LastLive(db, LeftLeaf(db, IxRoot(db)), 0))
 
-Def NextSlotFor(db As Isam, p As Number, k As t, i As Number) As Number
+Def NextSlotFor(db As Isam, p As Number, k As Any t, i As Number) As Number
     If p = 0 Then
         0
     Else
@@ -548,7 +548,7 @@ Def NextSlotFor(db As Isam, p As Number, k As t, i As Number) As Number
             Else
                 NextSlotFor(db, p, k, i + 1)
 
-Def IsamNext(db As Isam, k As t) As u
+Def IsamNext(db As Isam, k As Any t) As Any u
     Let n = NextSlotFor(db, FindLeaf(db, IxRoot(db), k), k, 1)
     If n = 0 Then
         Error("ISAMNEXT: NO NEXT KEY")
@@ -556,7 +556,7 @@ Def IsamNext(db As Isam, k As t) As u
         ReadRec(db, n)
 
 Rem keys ascend along the chain, so scan from the left and stop at k
-Def PrevSlotFor(db As Isam, p As Number, k As t, i As Number, best As Number) As Number
+Def PrevSlotFor(db As Isam, p As Number, k As Any t, i As Number, best As Number) As Number
     If p = 0 Then
         best
     Else
@@ -568,7 +568,7 @@ Def PrevSlotFor(db As Isam, p As Number, k As t, i As Number, best As Number) As
             Else
                 best
 
-Def IsamPrev(db As Isam, k As t) As u
+Def IsamPrev(db As Isam, k As Any t) As Any u
     Let n = PrevSlotFor(db, LeftLeaf(db, IxRoot(db)), k, 1, 0)
     If n = 0 Then
         Error("ISAMPREV: NO PREVIOUS KEY")

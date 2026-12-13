@@ -103,26 +103,27 @@ public static class Lexer
         for (int lineno = 1; lineno <= raw.Length; lineno++)
         {
             var toks = new List<Token>();
-            var open = new Stack<(char C, int Line)>();
+            var open = new Stack<(char C, int Line, int Col)>();
             int start = lineno;
-            int indent = TokenizeLine(raw[lineno - 1], lineno, toks, open);
+            int indent = TokenizeLine(raw[lineno - 1], lineno, path, toks, open);
             if (toks.Count == 0) continue;
 
             // An unclosed bracket pulls the following physical lines into
-            // this logical line; their indentation is not significant.
+            // this logical line; their indentation is not significant. One
+            // never closed is reported at the innermost bracket still open.
             while (open.Count > 0)
             {
-                (char c, int at) = open.Peek();
+                (char c, int at, int atCol) = open.Peek();
                 if (lineno >= raw.Length)
-                    throw new ShoddyError(at, $"unclosed '{c}'");
+                    throw new ShoddyError(at, path, $"unclosed '{c}'") { Col = atCol };
                 int before = toks.Count;
-                int contIndent = TokenizeLine(raw[lineno], lineno + 1, toks, open);
+                int contIndent = TokenizeLine(raw[lineno], lineno + 1, path, toks, open);
                 lineno++;
                 // A margin-level Def mid-continuation is a missing close
                 // bracket eating the next function, not a continuation.
                 if (toks.Count > before && contIndent == 0 && !toks[before].IsStr &&
                     (toks[before].Text == "DEF" || toks[before].Text == "REDEF"))
-                    throw new ShoddyError(at, $"unclosed '{c}'");
+                    throw new ShoddyError(at, path, $"unclosed '{c}'") { Col = atCol };
             }
 
             // INCLUDE "FILE" [AS Q] — splice another source file in, right
@@ -152,9 +153,9 @@ public static class Lexer
                 // debugger (which then spliced every machine).
                 string? sub = qualified ? toks[3].Text : null;
                 if (qualified && !IsPlainWord(toks[3].Text))
-                    throw new ShoddyError(start, path,
+                    throw new ShoddyError(toks[3].Line, path,
                         $"'{toks[3].Orig}' is not usable as a namespace. "
-                        + "A namespace is a plain word");
+                        + "A namespace is a plain word") { Col = toks[3].Col };
                 string cand = ResolveInclude(path, name);
                 if (!File.Exists(cand))
                     foreach (string dir in LibDirs())
@@ -265,9 +266,10 @@ public static class Lexer
 
     /// <summary>Tokenize one physical line, appending to <paramref name="toks"/>
     /// and maintaining the open-bracket stack that drives line continuation.
-    /// Returns the line's indent (spaces; a tab counts 4).</summary>
-    static int TokenizeLine(string src, int lineno, List<Token> toks,
-                            Stack<(char C, int Line)> open)
+    /// Returns the line's indent (spaces; a tab counts 4). A refusal is
+    /// placed in <paramref name="path"/> at the token at fault.</summary>
+    static int TokenizeLine(string src, int lineno, string path, List<Token> toks,
+                            Stack<(char C, int Line, int Col)> open)
     {
         int i = 0, indent = 0;
         while (i < src.Length && (src[i] == ' ' || src[i] == '\t'))
@@ -295,7 +297,7 @@ public static class Lexer
                     else sb.Append(src[i++]);
                 }
                 if (i >= src.Length)
-                    throw new ShoddyError(lineno, "unterminated string literal");
+                    throw new ShoddyError(lineno, path, "unterminated string literal") { Col = col };
                 i++;
                 string s = sb.ToString();
                 toks.Add(new Token(true, s, s, lineno, col));
@@ -303,7 +305,7 @@ public static class Lexer
             else if (SelfDelim.Contains(c))
             {
                 i++;
-                if (Openers.Contains(c)) open.Push((c, lineno));
+                if (Openers.Contains(c)) open.Push((c, lineno, i));
                 else if (Closers.Contains(c) && open.Count > 0)
                     open.Pop();                  // mismatches are the parser's
                 toks.Add(new Token(false, c.ToString(), c.ToString(), lineno, i));
@@ -320,15 +322,15 @@ public static class Lexer
                 // All BASIC type sigils are reserved: types live in
                 // declarations, not names. Predicates use the IS prefix.
                 if (tok.IndexOfAny(['!', '%', '#', '$', '?']) >= 0)
-                    throw new ShoddyError(lineno,
-                        $"'{tok}': the characters ! % # $ ? are reserved and may not appear in words");
+                    throw new ShoddyError(lineno, path,
+                        $"'{tok}': the characters ! % # $ ? are reserved and may not appear in words") { Col = start + 1 };
                 // Nothing in the language spells ; or \, so they are out of
                 // words outright, exactly as the sigils are. A string
                 // literal's \ escape never reaches here — it was consumed
                 // by the quoted branch above.
                 if (tok.IndexOfAny([';', '\\']) >= 0)
-                    throw new ShoddyError(lineno,
-                        $"'{tok}': the characters ; \\ are reserved and may not appear in words");
+                    throw new ShoddyError(lineno, path,
+                        $"'{tok}': the characters ; \\ are reserved and may not appear in words") { Col = start + 1 };
                 // An operator written hard against a name — count+1, x>y —
                 // is a single word to a lexer that splits only on
                 // whitespace, and dies much later as an undefined word,
@@ -339,8 +341,8 @@ public static class Lexer
                 // it — the one legitimate word that mixes the two.
                 int op = tok.IndexOfAny(OperatorChars);
                 if (op >= 0 && HasAlnum(tok) && !IsNumber(tok, out _))
-                    throw new ShoddyError(lineno,
-                        $"'{tok}': '{tok[op]}' is an operator and must be spaced away from the name, as in 'count + 1'");
+                    throw new ShoddyError(lineno, path,
+                        $"'{tok}': '{tok[op]}' is an operator and must be spaced away from the name, as in 'count + 1'") { Col = start + 1 };
                 // -N is unary minus on N (but -3 is a number literal and
                 // -- belongs to stack-effect signatures)
                 int col = start + 1;
@@ -374,8 +376,8 @@ public static class Lexer
             if (toks[k].IsStr || toks[k].Text != "IN") continue;
             Token nm = toks[k - 1], q = toks[k + 1];
             if (nm.IsStr || q.IsStr || !IsPlainWord(nm.Text) || !IsPlainWord(q.Text))
-                throw new ShoddyError(lineno, path,
-                    "IN wants a plain name on each side, as in 'CaveNearby In Msg'");
+                throw new ShoddyError(toks[k].Line, path,
+                    "IN wants a plain name on each side, as in 'CaveNearby In Msg'") { Col = toks[k].Col };
             toks[k - 1] = new Token(false, q.Text + nm.Text, q.Orig + nm.Orig, nm.Line, nm.Col);
             toks.RemoveRange(k, 2);
             k--;                         // fuse again from the same slot
@@ -383,8 +385,8 @@ public static class Lexer
         // A survivor is an IN with nothing usable beside it.
         foreach (Token t in toks)
             if (!t.IsStr && t.Text == "IN")
-                throw new ShoddyError(lineno, path,
-                    "IN wants a plain name on each side, as in 'CaveNearby In Msg'");
+                throw new ShoddyError(t.Line, path,
+                    "IN wants a plain name on each side, as in 'CaveNearby In Msg'") { Col = t.Col };
     }
 
     static string Show(string? qual) => qual == null ? "unqualified" : $"AS {qual}";

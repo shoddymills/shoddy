@@ -141,11 +141,11 @@ and stack effects (<code>--</code>), and <code>'</code>, so
 <td>Distinct type; numbers are never truthy</td>
 </tr>
 <tr>
-<td><code>List Of t</code></td>
+<td><code>List Of Any t</code></td>
 <td>Homogeneous, immutable; literal <code>{ 1, 2, 3 }</code></td>
 </tr>
 <tr>
-<td><code>Array Of t</code></td>
+<td><code>Array Of Any t</code></td>
 <td>Fixed-length, immutable, O(1) index; see &sect;9</td>
 </tr>
 <tr>
@@ -160,17 +160,27 @@ and stack effects (<code>--</code>), and <code>'</code>, so
 <td>User records declared with <code>Type</code>; see &sect;8</td>
 </tr>
 <tr>
-<td><code>[ t ... -- u ]</code></td>
+<td><code>[ Any t ... -- Any u ]</code></td>
 <td>Quotation (function value); arrow spelled as stack effect</td>
 </tr>
 </tbody>
 </table>
-<p>Type variables (stand-ins for &ldquo;any type&rdquo;)
-are single lowercase letters (<code>t</code>, <code>u</code>). You never
-declare them; using one is enough. Annotations use BASIC&rsquo;s
-<code>As</code>:</p>
-<pre class="basic"><code>Def CountIf(xs As List Of t, p As [ t -- Boolean ]) As Number
+<p>Annotations use BASIC&rsquo;s <code>As</code>, and are read without regard to case:
+<code>As string</code> is <code>As String</code>.
+A bare name in an annotation is the name of a Type.
+A type variable is written <code>Any</code> and a name (<code>Any t</code>, <code>Any item</code>): a stand-in for &ldquo;any type&rdquo;.
+You never declare one; using it is enough. The same name in the
+annotations of one Def is the same type, and names that differ only in
+case are the same name.
+A bare <code>Any</code> is a type of its own each time it is written.
+A type variable cannot take the name of a Type.</p>
+<pre class="basic"><code>Def CountIf(xs As List Of Any t, p As [ Any t -- Boolean ]) As Number
     Length(Filter(xs, p))</code></pre>
+<p>Inside the Def a type variable is held: the body may do with the value
+only what works for every type, so <code>x + 1</code> on an
+<code>x As Any t</code> is refused. A comparison is allowed, and limits the
+variable to a Number or a String at each call. <code>Seq Of Any t</code>
+takes a List or an array.</p>
 <p>Annotations are checked. Before anything is built, the mill&rsquo;s
 type checker works out the type of every <code>Def</code>, value and field
 from the annotations written and the words called. An annotation left
@@ -184,7 +194,7 @@ checker</a>, and <a href="errors.html#types">the errors page</a> for each
 message.</p>
 <h2 id="definitions">4. Definitions</h2>
 <p>Three header forms, dispatched by shape:</p>
-<pre class="basic"><code>Def Name(p As t, ...) As r      &#39; applicative body (expression syntax)
+<pre class="basic"><code>Def Name(p As Type, ...) As Type &#39; applicative body (expression syntax)
 Def Name ( t ... -- u ... )     &#39; concatenative body, effect signature
 Def Name                        &#39; concatenative body, undocumented effect</code></pre>
 <p>Applicative parameters perform an implicit <code>Take</code>. The
@@ -502,9 +512,16 @@ whose answer has more than one part. <code>InputLine</code> answers an
 <code>EvMods</code> and <code>EvAt</code>, where <code>EvChar</code> is a
 String and the rest are Numbers. A record has one shape, so its accessors
 are never partial, and these two do have accessor words.</p>
-<p>Declaring your own type named <code>Some</code>, <code>None</code>,
+<p>Declaring your own type or constructor named <code>Option</code>,
+<code>Result</code>, <code>Some</code>, <code>None</code>,
 <code>Ok</code> or <code>Err</code> is a duplicate-definition error, as
-it would be for any name already taken.</p>
+it would be for any name already taken. A type or constructor may not
+take a name an annotation reads as the language's own:
+<code>Number</code>, <code>String</code>, <code>Boolean</code>,
+<code>Bytes</code>, <code>Image</code>, <code>Scribbler</code>,
+<code>List</code>, <code>Array</code>, <code>Seq</code> or
+<code>Any</code>, in any case. The checker refuses it at the name, once,
+and the annotation keeps its meaning.</p>
 <p><strong>Patterns nest.</strong> A sub-pattern may be a binder name or
 another <code>Type(...)</code> pattern, to any depth. <code>_</code> is
 an ordinary binder used by convention for ignored fields:</p>
@@ -620,7 +637,7 @@ on both.</p>
 <td><code>e</code> <code>Take x</code></td>
 </tr>
 <tr>
-<td><code>Def f(a As t, ...) As r</code></td>
+<td><code>Def f(a As Type, ...) As Type</code></td>
 <td><code>Def f</code> + implicit <code>Take</code></td>
 </tr>
 <tr>
@@ -1572,7 +1589,7 @@ linter checks call sites against the declared arity (see
 <li><strong>Why no sigils?</strong> <code>a%</code>/<code>a#</code> were
 the type system of a language without declarations. <code>As</code>
 types make them a second, contradictable spelling of the same fact, and
-no sigil exists for <code>List Of t</code> or a generic return.
+no sigil exists for <code>List Of Any t</code> or a generic return.
 <code>!</code> (mutation, in the Scheme/Ruby reading) is banned by
 semantics; reserving it is the most purely functional decision
 available.</li>

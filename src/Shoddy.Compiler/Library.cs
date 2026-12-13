@@ -73,14 +73,7 @@ public sealed class LibraryGen
             ShoddyProgram parsed = Parser.Parse(lines, seeded);
             Lint.Result lint = Lint.Run(parsed, lines);
             foreach (string w in lint.Warnings) Console.Error.WriteLine(w);
-            if (lint.UnknownWords.Count > 0)
-            {
-                foreach ((string msg, string? f, int ln) in lint.UnknownWords)
-                    Console.Error.WriteLine($"{(f == null ? "?" : Path.GetFileName(f))}:{ln}: error: {msg}");
-                (string m0, string? f0, int l0) = lint.UnknownWords[0];
-                throw new ShoddyError(l0, f0, m0);
-            }
-            TypeChecker.Gate(parsed, sb);
+            TypeChecker.Gate(parsed, lint, sb);
             var cg = new CodeGen(parsed, MachineSet.ClassNameFor(sb), debug, set.Machines,
                                  ownFile: sb, dbgSourceDir: dbgSourceDir, standalone: false);
             string text = cg.Generate();

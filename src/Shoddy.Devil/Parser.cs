@@ -86,9 +86,15 @@ public sealed class Parser
         return "malformed CASE";
     }
 
-    static ShoddyError Die(int line, string msg) => new(line, msg);
-
+    /// <summary>A refusal of a whole line, placed in its file at its first
+    /// token.</summary>
     static ShoddyError Die(Line l, string msg) => new(l.LineNo, l.File, msg);
+
+    /// <summary>A refusal of one token, placed in its file at that token:
+    /// its own line, which a bracket may have continued past the first, and
+    /// its column.</summary>
+    static ShoddyError Die(Line l, Token at, string msg) =>
+        new(at.Line, l.File, msg) { Col = at.Col };
 
     /// <summary>A type named from within <paramref name="l"/>, resolved
     /// through that file's namespace. Constructors and patterns need the
@@ -128,19 +134,23 @@ public sealed class Parser
     /// QNAME, so everything downstream — Defs, Types, globalScope — keys on
     /// the qualified spelling and nothing below here needs to know about
     /// namespaces at all.</summary>
-    string ClaimName(Line l, string name, string kind, bool redef = false)
+    string ClaimName(Line l, Token at, string kind, bool redef = false)
     {
+        string name = at.Text;
         string full = ShoddyProgram.Qualify(l.Qual, name);
         if (!redef)
         {
+            // A sum type's name is spoken for as its constructors are:
+            // Option and Result, and every sum type declared before.
             if (prog.HasDef(full) || prog.FindType(full) != null ||
+                prog.Unions.ContainsKey(full) || prog.ExternalUnions.ContainsKey(full) ||
                 globalScope.Contains(full))
-                throw Die(l, $"duplicate definition of {full}. It is " +
+                throw Die(l, at, $"duplicate definition of {full}. It is " +
                              $"already declared as {prog.DescribeSite(full)}");
             // A namespace does not license shadowing a builtin: the fused
             // name is what the program says, and QLENGTH is not LENGTH.
             if (Engine.BuiltinWords.Contains(full))
-                throw Die(l, $"{full} is a builtin. A Def of that name would " +
+                throw Die(l, at, $"{full} is a builtin. A Def of that name would " +
                              "hide it everywhere. Rename the Def, or write " +
                              $"'Redef {full}' if that is deliberate");
         }
@@ -168,9 +178,9 @@ public sealed class Parser
     static void ExpectTok(Line l, ref int pos, string what)
     {
         if (pos >= l.Toks.Count || !Is(l.Toks[pos], what))
-            throw Die(l.LineNo, pos < l.Toks.Count
-                ? $"expected '{what}', got {l.Toks[pos].Text}"
-                : $"expected '{what}' at end of line");
+            throw pos < l.Toks.Count
+                ? Die(l, l.Toks[pos], $"expected '{what}', got {l.Toks[pos].Text}")
+                : Die(l, l.Toks[^1], $"expected '{what}' at end of line");
         pos++;
     }
 
@@ -178,6 +188,7 @@ public sealed class Parser
 
     Quot ParseBracket(Line l, ref int pos)
     {
+        Token open = l.Toks[pos - 1];
         var q = new Quot();
         while (pos < l.Toks.Count)
         {
@@ -191,11 +202,11 @@ public sealed class Parser
                 continue;
             }
             if (Is(tok, "IF") || Is(tok, "THEN") || Is(tok, "ELSE") || Is(tok, "TAKE"))
-                throw Die(l.LineNo, $"{tok.Text} is not allowed inside [ ]. Use IFTE for a condition inside a quotation");
+                throw Die(l, tok, $"{tok.Text} is not allowed inside [ ]. Use IFTE for a condition inside a quotation");
             q.Add(LiteralOrWord(tok, l.LineNo, l.File));
             pos++;
         }
-        throw Die(l.LineNo, "missing ] (quotations may not span lines)");
+        throw Die(l, open, "missing ] (quotations may not span lines)");
     }
 
     // ---- concatenative (postfix) body parser — the core --------------
@@ -205,7 +216,7 @@ public sealed class Parser
         Line l = lines[i];
 
         if (Is(l.Toks[0], "ELSE"))
-            throw Die(l.LineNo, "ELSE without matching IF");
+            throw Die(l, l.Toks[0], "ELSE without matching IF");
 
         if (Is(l.Toks[0], "TAKE"))
         {
@@ -217,10 +228,10 @@ public sealed class Parser
                 while (s.Length > 0 && s[^1] == ',') s = s[..^1];
                 if (s.Length == 0) continue;
                 if (t.IsStr || Lexer.IsNumber(s, out _) || IsPunct(t))
-                    throw Die(l.LineNo, $"TAKE expects names, got '{t.Text}'");
+                    throw Die(l, t, $"TAKE expects names, got '{t.Text}'");
                 n.Names.Add(s);
             }
-            if (n.Names.Count == 0) throw Die(l.LineNo, "TAKE needs at least one name");
+            if (n.Names.Count == 0) throw Die(l, l.Toks[0], "TAKE needs at least one name");
             outq.Add(n);
             i++;
             return;
@@ -238,19 +249,19 @@ public sealed class Parser
                 continue;
             }
             if (Is(tok, "]"))
-                throw Die(l.LineNo, "] without matching [");
+                throw Die(l, tok, "] without matching [");
 
             if (Is(tok, "IF"))
             {
                 pos++;
                 if (pos < l.Toks.Count && Is(l.Toks[pos], "THEN")) pos++;
                 if (pos != l.Toks.Count)
-                    throw Die(l.LineNo, "IF must end its line");
+                    throw Die(l, l.Toks[pos], "IF must end its line");
 
                 var n = At(new Node(NType.If, l.LineNo) { File = l.File }, tok);
                 i++;
                 if (i >= lines.Count || lines[i].Indent <= indent)
-                    throw Die(l.LineNo, "expected indented block after IF");
+                    throw Die(l, "expected indented block after IF");
                 n.Q = ParseBlock(lines[i].Indent);
 
                 n.ElseQ = new Quot();
@@ -259,10 +270,10 @@ public sealed class Parser
                 if (i < lines.Count && lines[i].Indent == indent && Is(lines[i].Toks[0], "ELSE"))
                 {
                     if (lines[i].Toks.Count != 1)
-                        throw Die(lines[i].LineNo, "ELSE must be alone on its line");
+                        throw Die(lines[i], lines[i].Toks[1], "ELSE must be alone on its line");
                     i++;
                     if (i >= lines.Count || lines[i].Indent <= indent)
-                        throw Die(l.LineNo, "expected indented block after ELSE");
+                        throw Die(l, "expected indented block after ELSE");
                     n.ElseQ = ParseBlock(lines[i].Indent);
                 }
                 outq.Add(n);
@@ -283,7 +294,7 @@ public sealed class Parser
             Line l = lines[i];
             if (l.Indent < indent) break;
             if (l.Indent > indent)
-                throw Die(l.LineNo, "unexpected indent");
+                throw Die(l, "unexpected indent");
             if (Is(l.Toks[0], "ELSE")) break;    // caller handles
             ParseStatementLine(indent, q);
         }
@@ -305,7 +316,7 @@ public sealed class Parser
             Token nm = l.Toks[pos];
             if (Is(nm, ",")) { pos++; continue; }
             if (nm.IsStr || IsNum(nm, out _) || IsPunct(nm))
-                throw Die(line, $"FN expects parameter names, got '{nm.Text}'");
+                throw Die(l, nm, $"FN expects parameter names, got '{nm.Text}'");
             take.Names.Add(nm.Text);
             pos++;
         }
@@ -334,14 +345,14 @@ public sealed class Parser
             if (Is(l.Toks[pos], ",")) { pos++; continue; }
             Token fn = l.Toks[pos];
             if (fn.IsStr || IsNum(fn, out _) || IsPunct(fn))
-                throw Die(line, $"WITH expects FIELD = value, got '{fn.Text}'");
+                throw Die(l, fn, $"WITH expects FIELD = value, got '{fn.Text}'");
             pos++;
             ExpectTok(l, ref pos, "=");
             CompileExpr(l, ref pos, 1, outq, sc);
             n.Names.Add(fn.Text);
         }
         ExpectTok(l, ref pos, ")");
-        if (n.Names.Count == 0) throw Die(line, "WITH needs at least one FIELD = value");
+        if (n.Names.Count == 0) throw Die(l, withTok, "WITH needs at least one FIELD = value");
         outq.Add(n);
     }
 
@@ -361,8 +372,8 @@ public sealed class Parser
                 if (Is(l.Toks[pos], ",")) { pos++; continue; }
                 Token fn = l.Toks[pos];
                 int fi = fn.IsStr ? -1 : t.FieldIndex(fn.Text);
-                if (fi < 0) throw Die(line, $"{t.Name} has no field {fn.Text}");
-                if (fq[fi] != null) throw Die(line, $"duplicate field {fn.Text}");
+                if (fi < 0) throw Die(l, fn, $"{t.Name} has no field {fn.Text}");
+                if (fq[fi] != null) throw Die(l, fn, $"duplicate field {fn.Text}");
                 pos++;
                 ExpectTok(l, ref pos, "=");
                 fq[fi] = new Quot();
@@ -371,7 +382,7 @@ public sealed class Parser
             ExpectTok(l, ref pos, ")");
             for (int k = 0; k < t.Fields.Count; k++)
             {
-                if (fq[k] == null) throw Die(line, $"{t.Name}: missing field {t.Fields[k]}");
+                if (fq[k] == null) throw Die(l, ctorTok, $"{t.Name}: missing field {t.Fields[k]}");
                 foreach (Node item in fq[k]!.Items) outq.Add(item);
             }
         }
@@ -386,7 +397,7 @@ public sealed class Parser
             }
             ExpectTok(l, ref pos, ")");
             if (argc != t.Fields.Count)
-                throw Die(line, $"{t.Name} expects {t.Fields.Count} fields, got {argc}");
+                throw Die(l, ctorTok, $"{t.Name} expects {t.Fields.Count} fields, got {argc}");
         }
         outq.Add(At(Node.Word(t.Name, line, l.File), ctorTok));
     }
@@ -455,7 +466,7 @@ public sealed class Parser
     void CompilePrimary(Line l, ref int pos, Quot outq, HashSet<string> sc)
     {
         if (pos >= l.Toks.Count)
-            throw Die(l.LineNo, "unexpected end of line in expression");
+            throw Die(l, l.Toks[^1], "unexpected end of line in expression");
         Token tok = l.Toks[pos];
 
         if (tok.IsStr)
@@ -503,7 +514,7 @@ public sealed class Parser
         if (IsPunct(tok) || Is(tok, "IF") || Is(tok, "THEN") || Is(tok, "ELSE") ||
             Is(tok, "LET") || Is(tok, "DEF") || Is(tok, "REDEF") ||
             Is(tok, "AS") || Is(tok, "=>"))
-            throw Die(l.LineNo, $"unexpected '{tok.Text}' in expression");
+            throw Die(l, tok, $"unexpected '{tok.Text}' in expression");
 
         Token? next = pos + 1 < l.Toks.Count ? l.Toks[pos + 1] : null;
         if (next != null && Is(next, "("))       // call: F(a, b)
@@ -610,12 +621,12 @@ public sealed class Parser
      * record pattern reads as its constructor, and inside a pattern they
      * mean the list pattern even when a binding of that name is in scope.
      * '_' is an ordinary binder, used by convention for ignored fields. */
-    Pat ParsePat(Line c, ref int cp, int line)
+    Pat ParsePat(Line c, ref int cp)
     {
-        if (cp >= c.Toks.Count) throw Die(line, "incomplete pattern");
+        if (cp >= c.Toks.Count) throw Die(c, c.Toks[^1], "incomplete pattern");
         Token tok = c.Toks[cp];
         if (tok.IsStr || IsNum(tok, out _) || IsPunct(tok))
-            throw Die(line, $"pattern expects names or TYPE(...), got '{tok.Text}'");
+            throw Die(c, tok, $"pattern expects names or TYPE(...), got '{tok.Text}'");
         Token? next = cp + 1 < c.Toks.Count ? c.Toks[cp + 1] : null;
         var p = new Pat();
         if (Is(tok, "EMPTY") && (next == null || !Is(next, "(")))
@@ -631,12 +642,12 @@ public sealed class Parser
             while (cp < c.Toks.Count && !Is(c.Toks[cp], ")"))
             {
                 if (Is(c.Toks[cp], ",")) { cp++; continue; }
-                p.Subs.Add(ParsePat(c, ref cp, line));
+                p.Subs.Add(ParsePat(c, ref cp));
             }
-            if (cp >= c.Toks.Count) throw Die(line, "missing ) in pattern");
+            if (cp >= c.Toks.Count) throw Die(c, tok, "missing ) in pattern");
             cp++;
             if (p.Subs.Count != 2)
-                throw Die(line, $"Prepend takes a head and a tail, but the pattern names {p.Subs.Count}");
+                throw Die(c, tok, $"Prepend takes a head and a tail, but the pattern names {p.Subs.Count}");
             return p;
         }
         if (next != null && Is(next, "("))
@@ -646,18 +657,18 @@ public sealed class Parser
             // the program reaches it by the name its INCLUDE gave it.
             string tn = prog.ResolveName(tok.Text, c.File);
             TypeDef? t = prog.FindType(tn);
-            if (t == null) throw Die(line, $"unknown type '{tok.Text}' in pattern");
+            if (t == null) throw Die(c, tok, $"unknown type '{tok.Text}' in pattern");
             p.Type = tn;
             cp += 2;
             while (cp < c.Toks.Count && !Is(c.Toks[cp], ")"))
             {
                 if (Is(c.Toks[cp], ",")) { cp++; continue; }
-                p.Subs.Add(ParsePat(c, ref cp, line));
+                p.Subs.Add(ParsePat(c, ref cp));
             }
-            if (cp >= c.Toks.Count) throw Die(line, "missing ) in pattern");
+            if (cp >= c.Toks.Count) throw Die(c, tok, "missing ) in pattern");
             cp++;
             if (p.Subs.Count != t.Fields.Count)
-                throw Die(line, $"{t.Name} has {t.Fields.Count} fields but the pattern names {p.Subs.Count}");
+                throw Die(c, tok, $"{t.Name} has {t.Fields.Count} fields but the pattern names {p.Subs.Count}");
         }
         else
         {
@@ -690,10 +701,10 @@ public sealed class Parser
         Line l = lines[i];
         int line = l.LineNo;
         if (l.Toks.Count < 3 || !Is(l.Toks[1], "CASE"))
-            throw Die(line, "expected SELECT CASE expression");
+            throw Die(l, "expected SELECT CASE expression");
         int pos = 2;
         CompileExpr(l, ref pos, 1, outq, sc);
-        if (pos != l.Toks.Count) throw Die(line, "malformed SELECT CASE expression");
+        if (pos != l.Toks.Count) throw Die(l, l.Toks[pos], "malformed SELECT CASE expression");
 
         string hidden = "\u0001SEL" + selCounter++;  // unspellable name
         var info = new SelectInfo { File = l.File, Line = l.Toks[0].Line, Col = l.Toks[0].Col };
@@ -703,7 +714,7 @@ public sealed class Parser
 
         i++;
         if (i >= lines.Count || lines[i].Indent <= indent)
-            throw Die(line, "expected indented CASE clauses after SELECT CASE");
+            throw Die(l, "expected indented CASE clauses after SELECT CASE");
         int caseIndent = lines[i].Indent;
 
         var conds = new List<Quot>();
@@ -714,8 +725,8 @@ public sealed class Parser
         {
             Line c = lines[i];
             if (!Is(c.Toks[0], "CASE"))
-                throw Die(c.LineNo, "expected CASE inside SELECT CASE");
-            if (hasElse) throw Die(c.LineNo, "CASE after CASE ELSE");
+                throw Die(c, "expected CASE inside SELECT CASE");
+            if (hasElse) throw Die(c, c.Toks[0], "CASE after CASE ELSE");
             int cline = c.LineNo;
             Quot? cond = null;
             if (c.Toks.Count == 2 && Is(c.Toks[1], "ELSE"))
@@ -732,7 +743,7 @@ public sealed class Parser
                  * [WHERE expr]. Binders are in scope for the guard and the
                  * body; a failing WHERE falls through to the next clause. */
                 int cp = 1;
-                Pat pat = ParsePat(c, ref cp, cline);
+                Pat pat = ParsePat(c, ref cp);
 
                 var psc = new HashSet<string>(sc);
                 CollectPatNames(pat, psc);
@@ -750,7 +761,7 @@ public sealed class Parser
                 {
                     inner.Add(new Node(NType.Bool, cline) { File = c.File,  BVal = true });
                 }
-                if (cp != c.Toks.Count) throw Die(cline, "malformed CASE pattern");
+                if (cp != c.Toks.Count) throw Die(c, c.Toks[cp], "malformed CASE pattern");
 
                 /* condition: pattern matches AND guard passes */
                 cond = new Quot();
@@ -763,7 +774,7 @@ public sealed class Parser
                 /* body: rebind via the same pattern, drop its TRUE */
                 i++;
                 if (i >= lines.Count || lines[i].Indent <= caseIndent)
-                    throw Die(cline, "expected indented block after CASE");
+                    throw Die(c, "expected indented block after CASE");
                 Quot ub = ParseExprBlock(lines[i].Indent, psc);
                 var pbody = new Quot();
                 pbody.Add(At(Node.Word(hidden, cline, c.File), c.Toks[0]));
@@ -785,45 +796,52 @@ public sealed class Parser
                     /* CASE [IS] <op> expr */
                     string op = c.Toks[cp++].Text;
                     cond.Add(Node.Word(hidden, cline, c.File));
+                    Token opv = cp < c.Toks.Count ? c.Toks[cp] : c.Toks[^1];
                     CompileExpr(c, ref cp, 1, cond, sc);
-                    cond.Add(Node.Word(op, cline, c.File));
+                    cond.Add(At(Node.Word(op, cline, c.File), opv));
                 }
                 else
                 {
+                    // Each comparison is placed at the value it tests, so
+                    // a value of the wrong type is reported where it is
+                    // written.
                     cond.Add(Node.Word(hidden, cline, c.File));
+                    Token v1 = cp < c.Toks.Count ? c.Toks[cp] : c.Toks[^1];
                     CompileExpr(c, ref cp, 1, cond, sc);
                     if (cp < c.Toks.Count && Is(c.Toks[cp], "TO"))
                     {
                         cp++;                    /* CASE a TO b */
-                        cond.Add(Node.Word(">=", cline, c.File));
+                        cond.Add(At(Node.Word(">=", cline, c.File), v1));
                         cond.Add(Node.Word(hidden, cline, c.File));
+                        Token v2 = cp < c.Toks.Count ? c.Toks[cp] : c.Toks[^1];
                         CompileExpr(c, ref cp, 1, cond, sc);
-                        cond.Add(Node.Word("<=", cline, c.File));
+                        cond.Add(At(Node.Word("<=", cline, c.File), v2));
                         cond.Add(Node.Word("AND", cline, c.File));
                     }
                     else
                     {
-                        cond.Add(Node.Word("=", cline, c.File));
+                        cond.Add(At(Node.Word("=", cline, c.File), v1));
                         while (cp < c.Toks.Count && Is(c.Toks[cp], ","))
                         {
                             cp++;                /* CASE e1, e2, ... */
                             cond.Add(Node.Word(hidden, cline, c.File));
+                            Token vk = cp < c.Toks.Count ? c.Toks[cp] : c.Toks[^1];
                             CompileExpr(c, ref cp, 1, cond, sc);
-                            cond.Add(Node.Word("=", cline, c.File));
+                            cond.Add(At(Node.Word("=", cline, c.File), vk));
                             cond.Add(Node.Word("OR", cline, c.File));
                         }
                     }
                 }
-                if (cp != c.Toks.Count) throw Die(cline, MalformedCase(c));
+                if (cp != c.Toks.Count) throw Die(c, c.Toks[cp], MalformedCase(c));
             }
             i++;
             if (i >= lines.Count || lines[i].Indent <= caseIndent)
-                throw Die(cline, "expected indented block after CASE");
+                throw Die(c, "expected indented block after CASE");
             Quot body = ParseExprBlock(lines[i].Indent, sc);
             if (cond != null) conds.Add(cond);
             bodies.Add(body);
         }
-        if (bodies.Count == 0) throw Die(line, "SELECT CASE needs at least one CASE");
+        if (bodies.Count == 0) throw Die(l, "SELECT CASE needs at least one CASE");
 
         /* fold the clauses into nested IFs, back to front */
         Quot elseq;
@@ -854,7 +872,7 @@ public sealed class Parser
         Line l = lines[i];
 
         if (Is(l.Toks[0], "ELSE"))
-            throw Die(l.LineNo, "ELSE without matching IF");
+            throw Die(l, l.Toks[0], "ELSE without matching IF");
 
         if (Is(l.Toks[0], "SELECT"))
         {
@@ -863,17 +881,17 @@ public sealed class Parser
         }
 
         if (Is(l.Toks[0], "TAKE"))
-            throw Die(l.LineNo, "TAKE belongs to concatenative bodies; use LET or named parameters here");
+            throw Die(l, l.Toks[0], "TAKE belongs to concatenative bodies; use LET or named parameters here");
 
         if (Is(l.Toks[0], "LET"))
         {
             if (l.Toks.Count < 4 || !Is(l.Toks[2], "="))
-                throw Die(l.LineNo, "expected LET NAME = expression");
+                throw Die(l, "expected LET NAME = expression");
             string name = l.Toks[1].Text;
             int lpos = 3;
             CompileExpr(l, ref lpos, 1, outq, sc);
             if (lpos != l.Toks.Count)
-                throw Die(l.LineNo, "unexpected tokens after LET expression");
+                throw Die(l, l.Toks[lpos], "unexpected tokens after LET expression");
             var t = At(new Node(NType.Take, l.LineNo) { File = l.File }, l.Toks[1]);
             t.Names.Add(name);
             outq.Add(t);
@@ -885,27 +903,27 @@ public sealed class Parser
         if (Is(l.Toks[0], "IF"))
         {
             if (!Is(l.Toks[^1], "THEN"))
-                throw Die(l.LineNo, "IF line must end with THEN");
+                throw Die(l, l.Toks[^1], "IF line must end with THEN");
             int ipos = 1;
             if (l.Toks.Count > 2)                // IF cond THEN
             {
                 CompileExpr(l, ref ipos, 1, outq, sc);
                 if (ipos != l.Toks.Count - 1)
-                    throw Die(l.LineNo, "malformed IF condition");
+                    throw Die(l, l.Toks[ipos], "malformed IF condition");
             }
             var n = At(new Node(NType.If, l.LineNo) { File = l.File }, l.Toks[0]);
             i++;
             if (i >= lines.Count || lines[i].Indent <= indent)
-                throw Die(l.LineNo, "expected indented block after IF");
+                throw Die(l, "expected indented block after IF");
             n.Q = ParseExprBlock(lines[i].Indent, sc);
             n.ElseQ = new Quot();
             if (i < lines.Count && lines[i].Indent == indent && Is(lines[i].Toks[0], "ELSE"))
             {
                 if (lines[i].Toks.Count != 1)
-                    throw Die(lines[i].LineNo, "ELSE must be alone on its line");
+                    throw Die(lines[i], lines[i].Toks[1], "ELSE must be alone on its line");
                 i++;
                 if (i >= lines.Count || lines[i].Indent <= indent)
-                    throw Die(l.LineNo, "expected indented block after ELSE");
+                    throw Die(l, "expected indented block after ELSE");
                 n.ElseQ = ParseExprBlock(lines[i].Indent, sc);
             }
             outq.Add(n);
@@ -924,7 +942,7 @@ public sealed class Parser
         {
             Line c = lines[i];
             if (Is(c.Toks[0], "LET") || Is(c.Toks[0], "IF") || Is(c.Toks[0], "ELSE"))
-                throw Die(c.LineNo, "unexpected indent");
+                throw Die(c, "unexpected indent");
             int cp = 0;
             while (cp < c.Toks.Count)
                 CompileExpr(c, ref cp, 1, outq, sc);
@@ -940,7 +958,7 @@ public sealed class Parser
             Line l = lines[i];
             if (l.Indent < indent) break;
             if (l.Indent > indent)
-                throw Die(l.LineNo, "unexpected indent");
+                throw Die(l, "unexpected indent");
             if (Is(l.Toks[0], "ELSE")) break;    // caller handles
             ParseExprStatement(indent, q, sc);
         }
@@ -956,7 +974,7 @@ public sealed class Parser
         Line l = lines[i];
         int pos = 3;                             // after '('
         var take = At(new Node(NType.Take, l.LineNo) { File = l.File }, l.Toks[1]);
-        var sig = new DefSig { Applicative = true, File = l.File, Line = l.Toks[1].Line, Col = l.Toks[1].Col };
+        var sig = new DefSig { Applicative = true, Disp = l.Toks[1].Orig, File = l.File, Line = l.Toks[1].Line, Col = l.Toks[1].Col };
         var sc = new HashSet<string>(globalScope);   // constants are in scope
         while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
         {
@@ -970,7 +988,7 @@ public sealed class Parser
                 continue;
             }
             if (t.IsStr || IsNum(t, out _) || IsPunct(t))
-                throw Die(l.LineNo, $"expected parameter name, got '{t.Text}'");
+                throw Die(l, t, $"expected parameter name, got '{t.Text}'");
             take.Names.Add(t.Text);
             sig.Params.Add(t.Text);
             sig.ParamTypes.Add(null);
@@ -978,7 +996,7 @@ public sealed class Parser
             pos++;
         }
         if (pos >= l.Toks.Count)
-            throw Die(l.LineNo, "missing ) in DEF header");
+            throw Die(l, l.Toks[2], "missing ) in DEF header");
         pos++;                                   // ')'
         if (pos < l.Toks.Count && Is(l.Toks[pos], "AS"))
         {
@@ -989,7 +1007,7 @@ public sealed class Parser
 
         i++;
         if (i >= lines.Count || lines[i].Indent == 0)
-            throw Die(l.LineNo, $"DEF {name} has an empty body (body must be indented)");
+            throw Die(l, l.Toks[1], $"DEF {name} has an empty body (body must be indented)");
         var body = new Quot();
         if (take.Names.Count > 0) body.Add(take);
         Quot b = ParseExprBlock(lines[i].Indent, sc);
@@ -1040,8 +1058,35 @@ public sealed class Parser
         }
     }
 
-    /* one type: NAME, NAME Of type, a type variable (written in lower
-       case), or a stack effect [ type ... -- type ... ] */
+    /// <summary>A bare Any on a Type's field is a parameter of the Type,
+    /// as a field with no As is: it is named for the field, so the Type's
+    /// manifest carries it by name.</summary>
+    static TypeExpr? OwnAnys(TypeExpr? e, string field)
+    {
+        int k = 0;
+        void Walk(TypeExpr x)
+        {
+            if (x.Ins != null)
+            {
+                foreach (TypeExpr y in x.Ins) Walk(y);
+                foreach (TypeExpr y in x.Outs!) Walk(y);
+                return;
+            }
+            if (x.IsVar && x.Name.Length == 0)
+            {
+                x.Name = "@" + field + (k == 0 ? "" : "#" + (k + 1));
+                x.Disp = null;
+                k++;
+            }
+            if (x.Args != null) foreach (TypeExpr y in x.Args) Walk(y);
+        }
+        if (e != null) Walk(e);
+        return e;
+    }
+
+    /* one type, read without regard to case: NAME, NAME Of type, a type
+       variable Any NAME, a bare Any, or a stack effect
+       [ type ... -- type ... ] */
     static TypeExpr TypeAt(Line l, ref int pos)
     {
         if (pos >= l.Toks.Count) throw new BadType(l.Toks[^1]);
@@ -1074,11 +1119,26 @@ public sealed class Parser
         if (t.IsStr || IsNum(t, out _) || IsPunct(t) || Is(t, "--") || Is(t, "OF"))
             throw new BadType(t);
         pos++;
-        bool isVar = t.Orig.Length > 0 && char.IsLower(t.Orig[0]);
+        if (Is(t, "ANY"))
+        {
+            // Any and a name is a type variable; a bare Any is a type of
+            // its own. Any cannot name a variable, so Any Any is two.
+            var v = new TypeExpr { IsVar = true, File = l.File, Line = t.Line, Col = t.Col };
+            if (pos < l.Toks.Count)
+            {
+                Token nm = l.Toks[pos];
+                if (!nm.IsStr && !IsNum(nm, out _) && !IsPunct(nm) && !Is(nm, "--") && !Is(nm, "OF") && !Is(nm, "ANY"))
+                {
+                    v.Name = nm.Text;
+                    v.Disp = nm.Orig;
+                    pos++;
+                }
+            }
+            return v;
+        }
         var n = new TypeExpr
         {
-            IsVar = isVar,
-            Name = isVar ? t.Text.ToLowerInvariant() : t.Text,
+            Name = t.Text,
             Disp = t.Orig,
             File = l.File, Line = t.Line, Col = t.Col,
         };
@@ -1102,23 +1162,23 @@ public sealed class Parser
         {
             Line l = lines[i];
             if (Is(l.Toks[0], "ELSE"))
-                throw Die(l.LineNo, "ELSE without matching IF");
+                throw Die(l, l.Toks[0], "ELSE without matching IF");
             if (l.Indent != 0)
-                throw Die(l.LineNo, "unexpected indent at top level (expected DEF at left margin)");
+                throw Die(l, "unexpected indent at top level (expected DEF at left margin)");
 
             if (Is(l.Toks[0], "LET"))            // top-level constant
             {
                 if (l.Toks.Count < 4 || !Is(l.Toks[2], "="))
-                    throw Die(l.LineNo, "expected LET NAME = expression");
+                    throw Die(l, "expected LET NAME = expression");
                 Token gtok = l.Toks[1];
                 if (gtok.IsStr || IsNum(gtok, out _) || IsPunct(gtok))
-                    throw Die(l.LineNo, $"LET expects a name, got '{gtok.Text}'");
-                string gname = ClaimName(l, gtok.Text, "Let");
+                    throw Die(l, gtok, $"LET expects a name, got '{gtok.Text}'");
+                string gname = ClaimName(l, gtok, "Let");
                 prog.InitQuot ??= new Quot();
                 int pos = 3;
                 CompileExpr(l, ref pos, 1, prog.InitQuot, globalScope);
                 if (pos != l.Toks.Count)
-                    throw Die(l.LineNo, "unexpected tokens after LET expression");
+                    throw Die(l, l.Toks[pos], "unexpected tokens after LET expression");
                 var t = At(new Node(NType.Take, l.LineNo) { File = l.File }, gtok);
                 t.Names.Add(gname);
                 prog.InitQuot.Add(t);
@@ -1136,10 +1196,10 @@ public sealed class Parser
             // REDEF is DEF with the duplicate/builtin check waived.
             bool redef = Is(l.Toks[0], "REDEF");
             if (!Is(l.Toks[0], "DEF") && !redef)
-                throw Die(l.LineNo, "expected DEF at top level");
+                throw Die(l, "expected DEF at top level");
             if (l.Toks.Count < 2)
-                throw Die(l.LineNo, "DEF needs a name");
-            string name = ClaimName(l, l.Toks[1].Text, "Def", redef);
+                throw Die(l, "DEF needs a name");
+            string name = ClaimName(l, l.Toks[1], "Def", redef);
 
             /* Dispatch on the header:
              *   DEF NAME                   -> concatenative body
@@ -1149,7 +1209,7 @@ public sealed class Parser
             if (l.Toks.Count > 2)
             {
                 if (!Is(l.Toks[2], "("))
-                    throw Die(l.LineNo, "unexpected tokens after DEF name");
+                    throw Die(l, l.Toks[2], "unexpected tokens after DEF name");
                 applicative = true;
                 int bd = 0;
                 for (int k = 3; k < l.Toks.Count; k++)
@@ -1168,10 +1228,10 @@ public sealed class Parser
                 continue;
             }
 
-            prog.DefSigs[name] = new DefSig { File = l.File, Line = l.Toks[1].Line, Col = l.Toks[1].Col };
+            prog.DefSigs[name] = new DefSig { Disp = l.Toks[1].Orig, File = l.File, Line = l.Toks[1].Line, Col = l.Toks[1].Col };
             i++;
             if (i >= lines.Count || lines[i].Indent == 0)
-                throw Die(l.LineNo, $"DEF {name} has an empty body (body must be indented)");
+                throw Die(l, l.Toks[1], $"DEF {name} has an empty body (body must be indented)");
             prog.Defs[name] = ParseBlock(lines[i].Indent);
         }
     }
@@ -1180,8 +1240,9 @@ public sealed class Parser
     {
         Line l = lines[i];
         if (l.Toks.Count != 2 && !(l.Toks.Count > 3 && Is(l.Toks[2], "=")))
-            throw Die(l.LineNo, "expected TYPE NAME or TYPE NAME = VARIANT | ...");
-        string tname = ClaimName(l, l.Toks[1].Text, "Type");
+            throw Die(l, "expected TYPE NAME or TYPE NAME = VARIANT | ...");
+        Token tn = l.Toks[1];
+        string tname = ClaimName(l, tn, "Type");
 
         if (l.Toks.Count > 2 && Is(l.Toks[2], "="))
         {
@@ -1190,18 +1251,18 @@ public sealed class Parser
              * union keeps their names, for the checker's coverage test and
              * for an annotation that names the union. A bare variant has
              * zero fields. */
-            var union = new UnionDef { Name = tname, Disp = l.Toks[1].Orig };
+            var union = new UnionDef { Name = tname, Disp = tn.Orig, File = l.File, Line = tn.Line, Col = tn.Col };
             prog.Unions[tname] = union;
             int p = 3, nvars = 0;
             while (p < l.Toks.Count)
             {
                 Token vt0 = l.Toks[p];
                 if (vt0.IsStr || IsNum(vt0, out _) || IsPunct(vt0) || Is(vt0, "|"))
-                    throw Die(l.LineNo, $"expected variant name, got '{vt0.Text}'");
+                    throw Die(l, vt0, $"expected variant name, got '{vt0.Text}'");
                 // Each variant is its own constructor, so each claims a name
                 // of its own — and each gets the file's namespace.
-                string vn = ClaimName(l, vt0.Text, "Type");
-                var vt = new TypeDef { Name = vn, Disp = vt0.Orig, Union = tname };
+                string vn = ClaimName(l, vt0, "Type");
+                var vt = new TypeDef { Name = vn, Disp = vt0.Orig, Union = tname, File = l.File, Line = vt0.Line, Col = vt0.Col };
                 prog.Types.Add(vt);
                 union.Variants.Add(vn);
                 p++;
@@ -1216,13 +1277,13 @@ public sealed class Parser
                         {
                             p++;
                             TypeExpr? ann = ReadType(l, ref p, false);
-                            if (vt.FieldTypes.Count > 0) vt.FieldTypes[^1] = ann;
+                            if (vt.FieldTypes.Count > 0) vt.FieldTypes[^1] = OwnAnys(ann, vt.Fields[^1]);
                             continue;
                         }
                         if (fn.IsStr || IsNum(fn, out _) || IsPunct(fn))
-                            throw Die(l.LineNo, $"expected field name, got '{fn.Text}'");
+                            throw Die(l, fn, $"expected field name, got '{fn.Text}'");
                         if (vt.FieldIndex(fn.Text) >= 0)
-                            throw Die(l.LineNo, $"duplicate field {fn.Text}");
+                            throw Die(l, fn, $"duplicate field {fn.Text}");
                         vt.FDisp.Add(fn.Orig);
                         vt.Fields.Add(fn.Text);
                         vt.FieldTypes.Add(null);
@@ -1230,49 +1291,49 @@ public sealed class Parser
                         p++;
                     }
                     if (p >= l.Toks.Count)
-                        throw Die(l.LineNo, "missing ) in variant");
+                        throw Die(l, vt0, "missing ) in variant");
                     p++;
                 }
                 nvars++;
                 if (p < l.Toks.Count)
                 {
                     if (!Is(l.Toks[p], "|"))
-                        throw Die(l.LineNo, "expected | between variants");
+                        throw Die(l, l.Toks[p], "expected | between variants");
                     p++;
                     if (p >= l.Toks.Count)
-                        throw Die(l.LineNo, "trailing | in sum type");
+                        throw Die(l, l.Toks[p - 1], "trailing | in sum type");
                 }
             }
             if (nvars == 0)
-                throw Die(l.LineNo, "sum type needs at least one variant");
+                throw Die(l, "sum type needs at least one variant");
             i++;
             return;
         }
 
-        var t = new TypeDef { Name = tname, Disp = l.Toks[1].Orig };
+        var t = new TypeDef { Name = tname, Disp = tn.Orig, File = l.File, Line = tn.Line, Col = tn.Col };
         prog.Types.Add(t);
         i++;
         if (i >= lines.Count || lines[i].Indent == 0)
-            throw Die(l.LineNo, $"TYPE {tname} has no fields (fields must be indented)");
+            throw Die(l, tn, $"TYPE {tname} has no fields (fields must be indented)");
         int find = lines[i].Indent;
         while (i < lines.Count && lines[i].Indent == find)
         {
             Line f = lines[i];
             Token fn = f.Toks[0];
             if (fn.IsStr || IsNum(fn, out _) || IsPunct(fn))
-                throw Die(f.LineNo, $"expected field name, got '{fn.Text}'");
+                throw Die(f, fn, $"expected field name, got '{fn.Text}'");
             if (t.FieldIndex(fn.Text) >= 0)
-                throw Die(f.LineNo, $"duplicate field {fn.Text}");
+                throw Die(f, fn, $"duplicate field {fn.Text}");
             if (f.Toks.Count > 1 && !Is(f.Toks[1], "AS"))
-                throw Die(f.LineNo, "expected AS after field name");
+                throw Die(f, f.Toks[1], "expected AS after field name");
             t.FDisp.Add(fn.Orig);
             t.Fields.Add(fn.Text);
             int fp = 2;
-            t.FieldTypes.Add(f.Toks.Count > 1 ? ReadType(f, ref fp, true) : null);
+            t.FieldTypes.Add(f.Toks.Count > 1 ? OwnAnys(ReadType(f, ref fp, true), fn.Text) : null);
             prog.NoteAccessor(f.Qual, fn.Text);
             i++;
         }
         if (i < lines.Count && lines[i].Indent != 0)
-            throw Die(lines[i].LineNo, "unexpected indent");
+            throw Die(lines[i], "unexpected indent");
     }
 }

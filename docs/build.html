@@ -243,7 +243,10 @@ equal.</li>
 <p>The linter's one <strong>error</strong>: an unknown word. Nothing
 legitimate survives resolution without a meaning, and the same program would
 fail at runtime with less context, so the weave stops, and no flag overrides
-it.</p>
+it. The type checker reports an unknown word too, at the word's own line
+and column, so one is found even in a <code>Def</code> the linter cannot
+follow, and a bare name passed as a function that nothing defines is
+refused with it.</p>
 
 <h3 id="check">The type checker</h3>
 <p>After the linter, every build checks types: <code>mill run</code>,
@@ -253,10 +256,23 @@ value and field from the annotations written and the words called, and
 finds a value of the wrong type, a field it cannot place, and a
 <code>Select Case</code> that misses a case. Each message is an
 <strong>error</strong>, printed as
-<code>file:line:column: error: message</code>. The build prints every one
-and stops, and nothing is built. No flag overrides it.</p>
+<code>file:line:column: error: message</code>. The build prints every one,
+with every unknown word in the same form, in order of file, line and
+column. Then it stops with a line that counts each kind, such as
+<code>ERROR: 1 unknown word and 2 type errors: nothing was built</code>,
+and nothing is built. No flag overrides it.</p>
+<p>Annotations are read without regard to case. A bare name in one is a
+Type, and a type variable is written <code>Any</code> and a name
+(<code>List Of Any t</code>). Inside its <code>Def</code> a type variable
+is held: the body may do with the value only what works for every type.
+<a href="spec.html#types">The spec</a> has the rule.</p>
 <p><code>mill check FILE</code> runs the same checks, prints the same
-messages on stderr and writes no file. It exits 1 when there is a message
+messages on stderr and writes no file. Every unknown word in the file is
+printed with them, at the word's own line and column. A file that does not
+parse is printed at the word or mark at fault, such as the bracket left
+open or the quote never closed, and at its line alone when no one word is
+at fault.
+It exits 1 when there is a message
 and 0, printing nothing, when there is none. The
 <a href="vscode.html#check">VS Code extension</a> runs it each time a
 <code>.shoddy</code> file is saved and shows the messages in the Problems

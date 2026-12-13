@@ -13,11 +13,16 @@ namespace Shoddy.Runtime;
 /// Include splices every file into one line list, so "line 3" alone can mean
 /// line 3 of any of them; errors that can fire across an include boundary
 /// carry the file so the reader knows which one.
+///
+/// <see cref="Col"/> is the column of the token at fault, counted from 1,
+/// where one token is at fault and it is on <see cref="Line"/>. Zero means
+/// the whole line.
 /// </summary>
 public sealed class ShoddyError : Exception
 {
     public int Line { get; }
     public string? File { get; }
+    public int Col { get; init; }
 
     public ShoddyError(int line, string message) : base(message) => Line = line;
 

@@ -25,7 +25,7 @@ public static class Lint
         /// a clean build prints nothing — so the live misuse warns and the
         /// dormant shadow waits to be asked for.</summary>
         public readonly List<string> Verbose = new();
-        public readonly List<(string Msg, string? File, int Line)> UnknownWords = new();
+        public readonly List<(string Msg, string? File, int Line, int Col)> UnknownWords = new();
         public int DefsChecked;
         public int DefsTotal;
     }
@@ -39,7 +39,7 @@ public static class Lint
     /// hand you seq's words. Without this the scoping rule reads as an
     /// arbitrary refusal, and the reader has to go and learn the include
     /// graph to find out that seq is where ZipWith lives.</summary>
-    static string Unknown(ShoddyProgram prog, string name, string written)
+    internal static string Unknown(ShoddyProgram prog, string name, string written)
     {
         if (!prog.Unseeded.TryGetValue(name, out (string Declares, string? Via) a))
             return $"unknown word: {written}";
@@ -985,7 +985,7 @@ public static class Lint
                         else
                         {
                             r?.UnknownWords.Add((
-                                Unknown(prog, name, written), n.File, n.Line));
+                                Unknown(prog, name, written), n.File, n.PLine > 0 ? n.PLine : n.Line, n.Col));
                             return null;
                         }
                         break;
@@ -1048,7 +1048,7 @@ public static class Lint
                 // the failure to runtime, at whatever line happened to
                 // reach it. Refuse it with the advice instead.
                 if (prog.Unseeded.ContainsKey(name))
-                    r.UnknownWords.Add((Unknown(prog, name, w), it.File, it.Line));
+                    r.UnknownWords.Add((Unknown(prog, name, w), it.File, it.PLine > 0 ? it.PLine : it.Line, it.Col));
                 else
                     r.Warnings.Add($"{it.File ?? "?"}:{it.Line}: warning: bare name " +
                         $"'{w}' was passed as a function value, but nothing defines " +

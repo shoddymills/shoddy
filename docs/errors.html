@@ -412,11 +412,11 @@ not names. Predicates take an <code>Is</code> prefix.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Let name$ = "ADA"
 
-Def Empty?(xs As List Of t) As Boolean
+Def Empty?(xs As List Of Any t) As Boolean
     IsEmpty(xs)</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Let name = "ADA"
 
-Def IsBlank(xs As List Of t) As Boolean
+Def IsBlank(xs As List Of Any t) As Boolean
     IsEmpty(xs)</code></pre></div>
 </div>
 </div>
@@ -660,9 +660,11 @@ none trailing, a bare variant meaning zero fields.</p>
 <p class="emsg"><code>unknown word: {name}</code></p>
 <p>Nothing declares the word: not a local, <code>Let</code>,
 <code>Def</code>, machine word, constructor, builtin, or field accessor. A
-typo, or a missing <code>Include</code>. Raised at weave time by the linter,
-and no flag overrides it: the program would die at the same spot at
-runtime.</p>
+typo, or a missing <code>Include</code>. Raised before anything is built,
+at the word's own line and column, and no flag overrides it: the program
+would die at the same spot at runtime. A build and <code>mill check FILE</code>
+both print every unknown word in the file beside every type error
+(<a href="#types">Types</a> has the form).</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Lenght("HELLO"))   ' typo
@@ -768,6 +770,7 @@ Def Main()
 <p>A <code>With(record, Field = value)</code> naming a field the type
 does not have, or naming none, or malformed. <code>With</code> returns a new
 record with the named fields replaced.</p>
+<p>This program is refused at build with <code>cannot work out a type for Def Bump</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Student
     Name  As String
@@ -781,6 +784,22 @@ Def Bump(s As Student) As Student
 
 Def Bump(s As Student) As Student
     With(s, Score = Score(s) + 1)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>expected '{tok}', got {word}</code>
+<code>expected '{tok}' at end of line</code></p>
+<p>A form that needs a particular word or mark next did not get it: the
+<code>=&gt;</code> after <code>Fn(x)</code>, the <code>=</code> after a
+field name in <code>With</code> or a record built by name, or a closing
+<code>)</code>. The message is placed at the word that came instead, or at
+the last word of the line when the line ended first.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let f = Fn(x) x + 1</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let f = Fn(x) =&gt; x + 1</code></pre></div>
 </div>
 </div>
 
@@ -944,11 +963,29 @@ Def Show(s As Student) As String
 and works out the type of every <code>Def</code>, value and field from
 the annotations you wrote and the words you call. Each message names the
 file, line and column, as <code>file:line:column: error: message</code>.
-The build prints every one, then stops with
-<code>ERROR: {n} type errors: nothing was built</code>.
+The build prints every one, with any unknown word among them in the same
+form, in order of file, line and column, then stops with a line that counts
+each kind, such as <code>ERROR: 1 unknown word and 2 type errors: nothing was built</code>
+(a build with only one kind names only that one).
 <code>mill check FILE</code> prints the same messages and builds nothing,
 and the VS Code extension shows them in the Problems panel each time you
 save (<a href="build.html#check">the Toolchain page</a> has more).</p>
+<p>The column says where to look:</p>
+<ul>
+<li>A wrong argument is placed at the word it is passed to.</li>
+<li>A wrong value in an operator's place is placed at the operator.</li>
+<li>A <code>Case</code> value of the wrong type is placed at the value.</li>
+<li>A missing <code>Case</code> is placed at <code>Select</code>.</li>
+<li>A Def that cannot be given a type is placed at the Def's name.</li>
+<li>An annotation that cannot be read, an unknown type, and a type variable named for a Type are placed at the annotation.</li>
+<li>A Type given a name an annotation already reads is placed at the Type's name.</li>
+<li>A body that does not give what the return annotation says is placed at the return annotation.</li>
+</ul>
+<p>Annotations are read without regard to case: <code>As string</code> is <code>As String</code>.
+A bare name in an annotation is the name of a Type.
+A type variable is written <code>Any</code> and a name, as in <code>List Of Any t</code>.
+The same name in the annotations of one Def is the same type.
+A bare <code>Any</code> is a type of its own each time it is written.</p>
 
 <div class="err">
 <p class="emsg"><code>expected {type}, found {type}</code>
@@ -956,8 +993,15 @@ save (<a href="build.html#check">the Toolchain page</a> has more).</p>
 <p>A value of one type reached a place that needs another: an argument
 annotated <code>As String</code> given a Number, the two branches of an
 <code>If</code> giving different types, a Def returning something other
-than its <code>As</code> says. The column points at the value. Convert it,
-or correct the annotation if the annotation is what was wrong.</p>
+than its <code>As</code> says. Convert it, or correct the annotation if
+the annotation is what was wrong.</p>
+<p>A type in a message is written as an annotation writes it, so a type
+variable reads <code>Any t</code>. A parameter annotated with a type
+variable is held to it inside the Def: a body that needs one type, such
+as <code>x + 1</code> on an <code>x As Any t</code>, is refused with
+<code>expected Number, found Any t</code>. A comparison takes two Numbers
+or two Strings, and anything else is refused with
+<code>expected Number or String, found Boolean</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Shout(s As String) As String
     s &amp; "!"
@@ -1017,7 +1061,9 @@ Def Reading(g As Gauge)
 <p class="emsg"><code>Select Case on {Type} has no Case for {Case} and no Case Else</code></p>
 <p>A <code>Select Case</code> on a sum type must handle every one of its
 cases, or end with <code>Case Else</code>. The message names the cases
-left out.</p>
+left out. A case left out inside a pattern is named with the pattern
+around it: <code>Some(None)</code> is a <code>Some</code> holding a
+<code>None</code> that no <code>Case</code> takes.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Turn = Go(Steps As Number) | Halt
 
@@ -1051,10 +1097,70 @@ effect it has.</p>
 </div>
 
 <div class="err">
-<p class="emsg"><code>unknown type: {Type}</code>
-<code>unknown type: {Type}. It is declared in {machine}. Add: Include "{machine}"</code></p>
-<p>An annotation names a Type this file does not have. When a machine
-in the library declares it, the message names the machine to
+<p class="emsg"><code>cannot work out a type for Def {Name}</code></p>
+<p>Nothing in the program says what this Def takes and leaves: most
+often a postfix Def that calls itself and then runs a quotation with
+<code>CALL</code>. The message is placed at the Def's name, and every Def
+that calls it is still checked. Give the Def a header that says what it
+takes.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Spin
+    Spin CALL              ' takes what, and leaves what?</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Spin(q As [ -- ], n As Number)
+    If n &gt; 0 Then
+        Call(q)
+        Spin(q, n - 1)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>unknown type: {name}. For a type variable, write Any {name}</code></p>
+<p>A bare name in an annotation is the name of a Type, and nothing
+declares this one: a misspelt Type, or a type variable written without
+<code>Any</code>. Correct the name, or write <code>Any</code> before
+it.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Second(xs As List Of t) As t
+    Nth(xs, 2)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Second(xs As List Of Any t) As Any t
+    Nth(xs, 2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>a type variable cannot be named {Type}, which is a Type</code></p>
+<p><code>Any</code> and a name is a type variable, and the name here is
+a Type's own. Give the variable a name no Type has, or drop the
+<code>Any</code> to mean the Type.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Same(x As Any Number) As Any Number
+    x</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Same(x As Any t) As Any t
+    x</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>a Type cannot be named {Name}, which an annotation already gives a meaning</code></p>
+<p>An annotation reads <code>Number</code>, <code>String</code>,
+<code>Boolean</code>, <code>Bytes</code>, <code>Image</code>,
+<code>Scribbler</code>, <code>List</code>, <code>Array</code>,
+<code>Seq</code> and <code>Any</code> as the language's own, in any case,
+so a Type, or a constructor of a Type, given one of those names could
+never be written in an annotation. Annotations keep their meaning, and
+the Type is reported once at its name. Rename it.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Type Seq
+    Inner As Number</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Type Series
+    Inner As Number</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>unknown type: {Type}. It is declared in {machine}. Add: Include "{machine}"</code></p>
+<p>An annotation names a Type this file does not have, and a machine
+in the library declares it. The message names the machine to
 include.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Moved(p As Point) As Point
@@ -1312,8 +1418,10 @@ Def Wave(z As Number) As Number
 <div class="err">
 <p class="emsg"><code>bare name '{name}' was passed as a function value, but nothing defines it. A misspelled name in argument position becomes a function value without any error</code></p>
 <p>A bare name in argument position is passed as a function, not called.
-That is how <code>Map(xs, Square)</code> works. It also means a typo there
-becomes a quotation of nothing instead of an error. Check the spelling.</p>
+That is how <code>Map(xs, Square)</code> works. A typo there is a word
+nothing defines, so the warning comes with an error. Check the
+spelling.</p>
+<p>This program is refused at build with <code>unknown word: DUOBLE</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Double(n As Number) As Number
     n * 2
@@ -1689,7 +1797,7 @@ has to become text first, with <code>Str</code> or one of
 <code>ZIPWITH quotation must leave exactly one value</code></p>
 <p>The per-element function must yield exactly one value:
 <code>Print</code> yields none, a stray pair yields two.</p>
-<p>This program is refused at build with <code>expected [ t1 -- t2 ], found [ t1 -- ]</code>.</p>
+<p>This program is refused at build with <code>expected [ Number -- Any t1 ], found [ Any t2 -- ]</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Map({ 1, 2 }, Fn(n) =&gt; Print(n)))</code></pre></div>
@@ -2321,7 +2429,7 @@ stops when the part reaches past an edge.</p>
 with <code>x</code> then <code>y</code>, and takes the one colour it leaves.
 A function that leaves nothing, or two values, stops the program. An error
 inside the function stops the program as it would anywhere.</p>
-<p>This program is refused at build with <code>expected [ Number Number -- Number ], found [ t1 t2 -- ]</code>.</p>
+<p>This program is refused at build with <code>expected [ Number Number -- Number ], found [ Any t1 Any t2 -- ]</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(ImageFrom(2, 2, Fn(x, y) =&gt; Drop(0)))   ' leaves nothing</code></pre></div>

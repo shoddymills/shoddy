@@ -68,7 +68,7 @@ Operators need spaces around them: <code>count + 1</code>, not <code>count+1</co
 <tr><td>Array Of t</td><td>Fixed length; Nth jumps straight to position k (O(1)). Index into these.</td></tr>
 <tr><td>records (Type)</td><td>Nominal: matched by type name, not by shape. Constructor, accessors, With and Case patterns.</td></tr>
 </table>
-<p class="note">Annotations are documentation. The mill reads them and never checks them. Each operation checks its own operands when it runs, so a wrong type stops the program at the first word that cannot use it. Type variables: single lowercase letters (t, u).</p>
+<p class="note">Annotations are checked before anything is built: a value of the wrong type is a weave error at its file, line and column. An annotation left out is inferred. <code>mill check FILE</code> lists every type error and builds nothing. Type variables: single lowercase letters (t, u).</p>
 
 <h2>Operators (loose &rarr; tight)</h2>
 <table>
@@ -93,7 +93,7 @@ Ifte(c, t, f)  ' inline     Case Person(n, a) Where a &lt; 18   ' destructure + 
                             Case Order(Person(n, _), it, t)  ' patterns nest; _ = ignore
                             Case Empty              ' the empty list
                             Case Prepend(x, more)   ' a list: its head and its tail
-                            Case Else               ' default (else non-match aborts)</code></pre>
+                            Case Else               ' default (a sum type needs every case or this; else a non-match aborts)</code></pre>
 <p class="note">Both are expressions: each branch/clause block yields the value.
 The tested value is evaluated once. Pattern names bind for guard and body.
 Sub-patterns nest to any depth. <code>Case Type(...)</code> is always a pattern.
@@ -244,7 +244,7 @@ FormatDuration: <a href="machines/clock.html">clock.shoddy</a>.</p></section>
 <tr><td>Print(v)</td><td>Any value + newline. Effectful: it acts on the world outside the program. Keep it in Main.</td></tr>
 <tr><td>Write(v)</td><td>Any value, no newline, flushed at once. For a prompt whose answer follows on the same line, an echo, or a line built in pieces. Effectful, like Print.</td></tr>
 <tr><td>Input(prompt)</td><td>Print prompt, read a line &rarr; String.</td></tr>
-<tr><td>InputLine(prompt)</td><td>As Input, but &rarr; a 2-element Array [atEof, text]: <code>Nth(r, 1)</code> is True only at genuine end of stream, <code>Nth(r, 2)</code> is the line. Tells EOF apart from a blank line, which Input cannot.</td></tr>
+<tr><td>InputLine(prompt)</td><td>As Input, but &rarr; an <code>InputText</code> record: <code>InEnded(r)</code> is True only at genuine end of stream, <code>InText(r)</code> is the line. Tells EOF apart from a blank line, which Input cannot.</td></tr>
 <tr><td>InKey()</td><td>One pending keystroke &rarr; String, "" if none. Non-blocking, no echo. Arrows and PF1 to PF4 arrive as VT100 application-mode sequences for <code>EvalKey</code>.</td></tr>
 <tr><td>Error(MSG)</td><td>Abort with message + line number.</td></tr>
 <tr><td>Assert(COND, MSG)</td><td>Abort unless COND.</td></tr>
@@ -371,7 +371,7 @@ under bare <code>dotnet</code>.</p>
 <tr><td>ScribblerText(sc, x, y, scale, r, g, b, s)</td><td>8&times;8 font text, integer scale.</td></tr>
 <tr><td>ScribblerWidth / ScribblerHeight(sc)</td><td>Buffer size.</td></tr>
 <tr><td>ScribblerBlit(sc)</td><td>Push the buffer to the window. Draw the whole frame, blit once.</td></tr>
-<tr><td>ScribblerPoll / ScribblerWait(sc)</td><td>&rarr; raw 8-element event array (kind 0 = none; Wait blocks at zero CPU). Use NextEvent/PeekEvent instead.</td></tr>
+<tr><td>ScribblerPoll / ScribblerWait(sc)</td><td>&rarr; a <code>ScribblerRaw</code> record: <code>EvKind</code> (0 = none), <code>EvX</code>, <code>EvY</code>, <code>EvButton</code>, <code>EvKey</code>, <code>EvChar</code>, <code>EvMods</code>, <code>EvAt</code>. Wait blocks at zero CPU. Use NextEvent/PeekEvent instead.</td></tr>
 <tr><td>ScribblerSetInterval(sc, ms)</td><td>Tick events every ms (0 = off). Prefer SetFps.</td></tr>
 <tr><td>ScribblerSave(sc, path)</td><td>Write the buffer to <em>path</em> as a PNG. Consults no window and does not blit. Saving and showing are separate requests. Alpha is dropped.</td></tr>
 <tr><td>ScribblerPlace(sc, x, y)</td><td>Ask for the window's top-left corner at desktop pixel x, y. A request, not a command.</td></tr>

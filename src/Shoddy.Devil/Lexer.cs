@@ -13,8 +13,14 @@ namespace Shoddy.Devil;
 /// literals keep their case: <see cref="Text"/> is the unescaped value.
 /// Numbers are NOT a token kind — like the C, a number is any word that
 /// satisfies <see cref="Lexer.IsNumber"/>, decided at parse time.
+///
+/// <see cref="Line"/> and <see cref="Col"/> are where the token was
+/// written: its own physical line, which differs from the logical line's
+/// first when a bracket carried the line on, and its column counted from
+/// 1. The type checker's messages and the editor's Problems panel place a
+/// problem by both. Zero means a token the lexer did not read from a file.
 /// </summary>
-public sealed record Token(bool IsStr, string Text, string Orig)
+public sealed record Token(bool IsStr, string Text, string Orig, int Line = 0, int Col = 0)
 {
     public override string ToString() => IsStr ? $"\"{Text}\"" : Text;
 }
@@ -275,6 +281,7 @@ public static class Lexer
 
             if (c == '"')
             {
+                int col = i + 1;
                 i++;
                 var sb = new System.Text.StringBuilder();
                 while (i < src.Length && src[i] != '"')
@@ -291,7 +298,7 @@ public static class Lexer
                     throw new ShoddyError(lineno, "unterminated string literal");
                 i++;
                 string s = sb.ToString();
-                toks.Add(new Token(true, s, s));
+                toks.Add(new Token(true, s, s, lineno, col));
             }
             else if (SelfDelim.Contains(c))
             {
@@ -299,7 +306,7 @@ public static class Lexer
                 if (Openers.Contains(c)) open.Push((c, lineno));
                 else if (Closers.Contains(c) && open.Count > 0)
                     open.Pop();                  // mismatches are the parser's
-                toks.Add(new Token(false, c.ToString(), c.ToString()));
+                toks.Add(new Token(false, c.ToString(), c.ToString(), lineno, i));
             }
             else
             {
@@ -336,14 +343,16 @@ public static class Lexer
                         $"'{tok}': '{tok[op]}' is an operator and must be spaced away from the name, as in 'count + 1'");
                 // -N is unary minus on N (but -3 is a number literal and
                 // -- belongs to stack-effect signatures)
+                int col = start + 1;
                 if (tok.Length > 1 && tok[0] == '-' && tok[1] != '-' &&
                     !IsNumber(tok, out _))
                 {
-                    toks.Add(new Token(false, "-", "-"));
+                    toks.Add(new Token(false, "-", "-", lineno, col));
                     tok = tok[1..];
                     orig = orig[1..];
+                    col++;
                 }
-                toks.Add(new Token(false, tok, orig));
+                toks.Add(new Token(false, tok, orig, lineno, col));
             }
         }
 
@@ -367,7 +376,7 @@ public static class Lexer
             if (nm.IsStr || q.IsStr || !IsPlainWord(nm.Text) || !IsPlainWord(q.Text))
                 throw new ShoddyError(lineno, path,
                     "IN wants a plain name on each side, as in 'CaveNearby In Msg'");
-            toks[k - 1] = new Token(false, q.Text + nm.Text, q.Orig + nm.Orig);
+            toks[k - 1] = new Token(false, q.Text + nm.Text, q.Orig + nm.Orig, nm.Line, nm.Col);
             toks.RemoveRange(k, 2);
             k--;                         // fuse again from the same slot
         }

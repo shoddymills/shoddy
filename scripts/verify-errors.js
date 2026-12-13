@@ -52,7 +52,8 @@ msgs.push(...statics("src/Shoddy.Compiler/Weaver.cs", /ShoddyError\([^;]*?\$?"((
 // plan lines, not faults, and "mill: wrote ..." reports success. The
 // page shows a lint message without the FILE:LINE: warning: its print
 // carries, so that prefix is dropped.
-function literalRuns(file) {
+const DIAGNOSTIC = /((?:[Ww]arnings|Verbose|errors|hits|UnknownWords)\.Add\(\(?|Console\.Error\.WriteLine\(|return)$/;
+function literalRuns(file, before = DIAGNOSTIC) {
   const t = fs.readFileSync(root + "/" + file, "utf8");
   function read(at, interp) {          // at: the opening quote
     let s = "", k = at + 1;
@@ -110,8 +111,8 @@ function literalRuns(file) {
       i = lit.end;
       break;
     }
-    const before = t.slice(Math.max(0, start - 60), start).replace(/\s+$/, "");
-    if (/((?:[Ww]arnings|Verbose|errors|hits|UnknownWords)\.Add\(\(?|Console\.Error\.WriteLine\(|return)$/.test(before) &&
+    const lead = t.slice(Math.max(0, start - 60), start).replace(/\s+$/, "");
+    if (before.test(lead) &&
         !msg.startsWith("mill: wrote"))
       out.push(msg.replace(/^(\{\}:\{\}: )?(warning|note): /, ""));
   }
@@ -120,6 +121,12 @@ function literalRuns(file) {
 msgs.push(...literalRuns("src/Shoddy.Compiler/Lint.cs"));
 msgs.push(...literalRuns("src/Shoddy.Compiler/CapabilityLint.cs"));
 msgs.push(...literalRuns("src/Shoddy.Compiler/Manifest.cs"));
+// The type checker reports through Report and ReportAt, builds the
+// unknown-type message in a local, and ends a refused build with a
+// ShoddyError; the parser files an unreadable annotation for it.
+msgs.push(...literalRuns("src/Shoddy.Compiler/TypeChecker.cs",
+  /(Report(?:At)?\([^"]*,|TypeMessage\([^"]*,|ShoddyError\([^"]*,|text \+?=)$/));
+msgs.push(...literalRuns("src/Shoddy.Devil/Parser.cs", /AnnotationErrors\.Add\(\([^"]*,$/));
 
 // ShoddyWeave's own refusals are MSBuild <Error> items in the targets, with
 // MSBuild's %(...) and $(...) where a message names the mill or the mode.

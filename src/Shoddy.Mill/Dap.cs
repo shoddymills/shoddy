@@ -14,7 +14,8 @@ namespace Shoddy.Mill;
 /// The debugger's two processes, as the full mill provides them. The
 /// protocol server itself lives in Shoddy.Perch, transport-parameterized
 /// (D5); this is the mill-only half: the transports, program compilation
-/// with debug instrumentation (Weaver.BuildDebug), lint-before-launch,
+/// with debug instrumentation (Weaver.BuildDebug), lint and type check
+/// before launch,
 /// and the scribbler-window wait.
 ///
 ///   mill dap                     the adapter, for an editor: the protocol
@@ -103,6 +104,17 @@ public static class DapServer
             {
                 (string msg, string? f, int ln) = lint.UnknownWords[0];
                 throw new ShoddyError(ln, f, msg);
+            }
+            // And check it: a program the build refuses is not launched.
+            // The editor shows the launch error, so it names the first
+            // message; mill check lists them all.
+            List<TypeMessage> ms = TypeChecker.Check(parsed, program);
+            if (ms.Count > 0)
+            {
+                TypeMessage m = ms[0];
+                throw new ShoddyError(m.Line, m.File, ms.Count == 1
+                    ? m.Text
+                    : $"{m.Text} (and {ms.Count - 1} more: mill check lists them)");
             }
             // The build carries the evaluator too: the Debug Console,
             // watches, hovers, breakpoint conditions, logpoint messages

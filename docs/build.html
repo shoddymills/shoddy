@@ -45,6 +45,7 @@ mill weave x.shoddy      # compile -&gt; bin/x.dll beside the source (+ runtimec
 dotnet bin/x.dll         # run the woven program
 mill machine lib.shoddy  # compile one machine of your own to bin/Shoddy.Machines.Lib.dll
 mill gen x.shoddy        # print the generated C#
+mill check x.shoddy      # every type error, as file:line:column: error: message; builds nothing
 mill lex x.shoddy        # dump token lines (debug)
 mill dap                 # the debug adapter, over stdin/stdout (the editor launches this)
 mill run --perch PORT x.shoddy   # the debugged program's process, as the adapter starts it
@@ -203,7 +204,7 @@ tail-call optimization: the compiler turns that recursion into a loop.)</p>
 </li>
 </ul>
 
-<h2 id="linter">5. The linter</h2>
+<h2 id="linter">5. The linter and the type checker</h2>
 <p>Every <code>mill run</code>, <code>weave</code>, and <code>machine</code> lints the parsed
 program before anything executes. Linting is an automatic check that warns
 about likely mistakes. The doctrine: <strong>warnings, never
@@ -239,11 +240,33 @@ into a numeric or boolean slot;</li>
 <li>and that a literal is not matched against sum-type constructors it can never
 equal.</li>
 </ul>
-<p>The one <strong>error</strong>: an unknown word. Nothing legitimate survives
-resolution without a meaning, and the same program would fail at runtime with
-less context, so the weave stops, and no flag overrides it.</p>
-<p>Every message the linter can print (alongside every weave and runtime
-error) is cataloged with its cause and fix on
+<p>The linter's one <strong>error</strong>: an unknown word. Nothing
+legitimate survives resolution without a meaning, and the same program would
+fail at runtime with less context, so the weave stops, and no flag overrides
+it.</p>
+
+<h3 id="check">The type checker</h3>
+<p>After the linter, every build checks types: <code>mill run</code>,
+<code>weave</code>, <code>machine</code>, <code>gen</code>, a library build, and
+a debug launch. The checker works out the type of every <code>Def</code>,
+value and field from the annotations written and the words called, and
+finds a value of the wrong type, a field it cannot place, and a
+<code>Select Case</code> that misses a case. Each message is an
+<strong>error</strong>, printed as
+<code>file:line:column: error: message</code>. The build prints every one
+and stops, and nothing is built. No flag overrides it.</p>
+<p><code>mill check FILE</code> runs the same checks, prints the same
+messages on stderr and writes no file. It exits 1 when there is a message
+and 0, printing nothing, when there is none. The
+<a href="vscode.html#check">VS Code extension</a> runs it each time a
+<code>.shoddy</code> file is saved and shows the messages in the Problems
+panel.</p>
+<p>A machine's manifest carries the type of each of its words, so a program
+that includes a compiled machine is checked against it without its source.
+A machine built before the checker carries none, and a program that
+includes it is refused until it is rebuilt with <code>mill machine</code>.</p>
+<p>Every message the linter and the checker can print (alongside every weave
+and runtime error) is cataloged with its cause and fix on
 <a href="errors.html">the errors page</a>.</p>
 
 <h2 id="testing">6. Errors and testing</h2>

@@ -171,7 +171,7 @@ public class ImageDrawTests
         Directory.CreateDirectory(Path.GetDirectoryName(png)!);
         Assert.Equal(
             "Scribbler(6, 3)\n6\n3\nArray(1, 2, 3)\nArray(4, 5, 6)\nTrue\nTrue\nTrue\nTrue\nTrue\n" +
-            "Array(0, 0, 0, 0, 0, \"\", 0, 0)\nTrue\nhello\nTrue\n", RunsWith("hello\n",
+            "ScribblerRaw(EvKind = 0, EvX = 0, EvY = 0, EvButton = 0, EvKey = 0, EvChar = \"\", EvMods = 0, EvAt = 0)\nTrue\nhello\nTrue\n", RunsWith("hello\n",
             "Let sc = ScribblerCanvas(6, 3)",
             "Print(sc)",
             "Print(ScribblerWidth(sc))",

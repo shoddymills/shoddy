@@ -677,12 +677,16 @@ standard library, and a golden conformance suite graded byte-for-byte.
 The programs in `mills/` are not syntax demonstrations; they are
 complete, working software.
 
-Shoddy is young, and there is work still ahead. Type annotations are
-parsed and enforced at runtime, but the mill now carries a weave-time
-linter with stack-effect inference: every `Def`'s net effect is checked,
-branches must agree, call sites are depth-checked against declared
-arities (machine manifests carry their words' effects), and an unknown
-word is a weave error rather than a runtime crash. Warnings never stop a
-build (`--no-lint` silences them; `--lint-verbose` reports coverage), and
-the checker skips what it cannot prove rather than guess. Full static
-*type* checking remains ahead, alongside a REPL and catchable errors.
+Shoddy is young, and there is work still ahead. Types are checked
+before anything is built: the mill infers the type of every `Def`, value
+and field from the annotations written and the words called, refuses a
+program with a type error and names its file, line and column, and
+refuses a `Select Case` that misses a case of a sum type. Machine
+manifests carry their words' types, so a program is checked against a
+compiled machine without its source. `mill check` lists every type error
+and builds nothing, and the VS Code extension shows them on save. A
+weave-time linter adds stack-effect inference: branches must agree, call
+sites are depth-checked against declared arities, and an unknown word is a
+weave error rather than a runtime crash. Lint warnings never stop a build
+(`--no-lint` silences them; `--lint-verbose` reports coverage). A REPL
+and catchable errors remain ahead.

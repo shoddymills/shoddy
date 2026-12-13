@@ -246,13 +246,13 @@ public class ScribblerTests
             "            Print(\"other\")",
             "",
             "Def Main()",
-            "    Show(DecodeEvent(ToArray({ 1, 10, 20, 1, 0, \"\", 3, 125.5 })))",
-            "    Show(DecodeEvent(ToArray({ 2, 5, 6, 0, 0, \"\", 0, 7 })))",
-            "    Show(DecodeEvent(ToArray({ 4, 0, 0, 0, 262, \"\", 1, 8 })))",
-            "    Show(DecodeEvent(ToArray({ 6, 0, 0, 0, 0, \"q\", 8, 2 })))",
-            "    Show(DecodeEvent(ToArray({ 7, 0, 0, 0, 0, \"\", 0, 99 })))",
-            "    Show(DecodeEvent(ToArray({ 8, 0, 0, 0, 0, \"\", 0, 0 })))",
-            "    Show(DecodeEvent(ToArray({ 0, 0, 0, 0, 0, \"\", 0, 0 })))",
+            "    Show(DecodeEvent(ScribblerRaw(1, 10, 20, 1, 0, \"\", 3, 125.5)))",
+            "    Show(DecodeEvent(ScribblerRaw(2, 5, 6, 0, 0, \"\", 0, 7)))",
+            "    Show(DecodeEvent(ScribblerRaw(4, 0, 0, 0, 262, \"\", 1, 8)))",
+            "    Show(DecodeEvent(ScribblerRaw(6, 0, 0, 0, 0, \"q\", 8, 2)))",
+            "    Show(DecodeEvent(ScribblerRaw(7, 0, 0, 0, 0, \"\", 0, 99)))",
+            "    Show(DecodeEvent(ScribblerRaw(8, 0, 0, 0, 0, \"\", 0, 0)))",
+            "    Show(DecodeEvent(ScribblerRaw(0, 0, 0, 0, 0, \"\", 0, 0)))",
             ""));
         string output = RunFile(program);
         Assert.Equal(string.Join('\n',
@@ -556,7 +556,7 @@ public class ScribblerTests
 
     /// <summary>A workspace with a copy of machines/*.shoddy, so Include
     /// resolution works without touching the repo tree.</summary>
-    static string MachineWorkspace()
+    internal static string MachineWorkspace()
     {
         string ws = Path.Combine(Path.GetTempPath(), "shoddy-scribbler", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(ws, "machines"));
@@ -585,7 +585,7 @@ public class ScribblerTests
         return err;
     }
 
-    static string RunFile(string path, Action<ScribblerHandle>? preloaded = null)
+    internal static string RunFile(string path, Action<ScribblerHandle>? preloaded = null)
     {
         var (exit, output, err) = Execute(path, backend: true, null, preloaded);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {err}");

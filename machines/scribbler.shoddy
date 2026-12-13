@@ -105,13 +105,14 @@ Rem                                                   ( sc ms -- sc )
 Rem     Ask for tick events every ms milliseconds; 0 turns them off.
 Rem     SetFps below is this in the units a frame loop thinks in.
 
-Rem ScribblerPoll(sc As Scribbler) As Array Of Number ( sc -- ev )
-Rem     The next pending event as a raw 8-element array, kind 0 meaning
-Rem     none. Never blocks. DecodeEvent below is what turns it into the
-Rem     ScribblerEvent type — a builtin cannot reach a Type, so the
-Rem     lifting is this machine's job.
+Rem ScribblerPoll(sc As Scribbler) As ScribblerRaw    ( sc -- ev )
+Rem     The next pending event as the language's ScribblerRaw record —
+Rem     EvKind, EvX, EvY, EvButton, EvKey, EvChar (a String), EvMods,
+Rem     EvAt — EvKind 0 meaning none. Never blocks. DecodeEvent below is
+Rem     what turns it into the ScribblerEvent type — a builtin cannot
+Rem     reach a machine's Type, so the lifting is this machine's job.
 
-Rem ScribblerWait(sc As Scribbler) As Array Of Number ( sc -- ev )
+Rem ScribblerWait(sc As Scribbler) As ScribblerRaw    ( sc -- ev )
 Rem     The same, but BLOCKS until an event arrives — at zero CPU, which
 Rem     is what makes an idle program idle. It ABORTS headless, since
 Rem     nothing would ever wake it.
@@ -280,24 +281,24 @@ Type Point
     X As Number
     Y As Number
 
-Rem Decode the 8-element array from ScribblerPoll / ScribblerWait —
-Rem [kind, x, y, button, key, keyChar, mods, at] — into the sum type.
-Def DecodeEvent(e As Array Of t) As ScribblerEvent
-    Select Case Nth(e, 1)
+Rem Decode the ScribblerRaw record from ScribblerPoll / ScribblerWait
+Rem into the sum type.
+Def DecodeEvent(e As ScribblerRaw) As ScribblerEvent
+    Select Case EvKind(e)
         Case 1
-            ScribblerMouseDown(Nth(e, 2), Nth(e, 3), Nth(e, 4), Nth(e, 7), Nth(e, 8))
+            ScribblerMouseDown(EvX(e), EvY(e), EvButton(e), EvMods(e), EvAt(e))
         Case 2
-            ScribblerMouseMove(Nth(e, 2), Nth(e, 3), Nth(e, 7), Nth(e, 8))
+            ScribblerMouseMove(EvX(e), EvY(e), EvMods(e), EvAt(e))
         Case 3
-            ScribblerMouseUp(Nth(e, 2), Nth(e, 3), Nth(e, 4), Nth(e, 7), Nth(e, 8))
+            ScribblerMouseUp(EvX(e), EvY(e), EvButton(e), EvMods(e), EvAt(e))
         Case 4
-            ScribblerKeyDown(Nth(e, 5), Nth(e, 7), Nth(e, 8))
+            ScribblerKeyDown(EvKey(e), EvMods(e), EvAt(e))
         Case 5
-            ScribblerKeyUp(Nth(e, 5), Nth(e, 7), Nth(e, 8))
+            ScribblerKeyUp(EvKey(e), EvMods(e), EvAt(e))
         Case 6
-            ScribblerTyped(Nth(e, 6), Nth(e, 7), Nth(e, 8))
+            ScribblerTyped(EvChar(e), EvMods(e), EvAt(e))
         Case 7
-            ScribblerTick(Nth(e, 8))
+            ScribblerTick(EvAt(e))
         Case 8
             ScribblerQuit()
         Case Else

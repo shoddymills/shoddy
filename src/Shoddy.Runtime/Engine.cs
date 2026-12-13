@@ -1675,14 +1675,14 @@ public sealed partial class Engine
                 PushStr(In.ReadLine() ?? "");
                 return true;
             }
-            case "INPUTLINE":                   // ( prompt -- [atEof, text] )
+            case "INPUTLINE":                   // ( prompt -- InputText )
             {
                 // Like INPUT, but says whether the read hit end of stream.
                 // INPUT collapses EOF and a blank line into "", so a program
                 // reading a redirected script can either reprompt on a blank
-                // line or terminate at EOF, never both. A flat Array carrier,
-                // not a record: a builtin cannot reach a TypeDef, so lifting
-                // this into a sum type is the Shoddy wrapper's job.
+                // line or terminate at EOF, never both. The answer is the
+                // language's own InputText record, InEnded and InText, so that
+                // every call has a type the checker knows.
                 if (ReferenceEquals(In, Console.In) && !Console.IsInputRedirected
                     && Volatile.Read(ref ScribblerRegistry.OpenCount) > 0)
                     throw Die(line, "InputLine: cannot read the console while a scribbler window is open" +
@@ -1690,7 +1690,7 @@ public sealed partial class Engine
                 O.Write(PopStr(line, w));
                 O.Flush();
                 string? got = In.ReadLine();
-                Push(Value.OfArr(new[]
+                Push(Value.OfRec(Prelude.InputText, new[]
                 {
                     Value.OfBool(got == null),
                     Value.OfStr(got ?? ""),
@@ -2271,21 +2271,21 @@ public sealed partial class Engine
                 Push(v);
                 return true;
             }
-            case "SCRIBBLERPOLL":               // ( scribbler -- arr ) kind 0 = queue empty
+            case "SCRIBBLERPOLL":               // ( scribbler -- ScribblerRaw ) kind 0 = queue empty
             {
                 ScribblerHandle h = PopScrib(line, w).Scribbler!;
-                Push(EventArray(h.TryTake(out ScribblerEvent ev) ? ev : null));
+                Push(EventRecord(h.TryTake(out ScribblerEvent ev) ? ev : null));
                 return true;
             }
-            case "SCRIBBLERWAIT":               // ( scribbler -- arr ) zero CPU while waiting
+            case "SCRIBBLERWAIT":               // ( scribbler -- ScribblerRaw ) zero CPU while waiting
             {
                 ScribblerHandle h = PopScrib(line, w).Scribbler!;
                 while (true)
                 {
-                    if (h.TryTake(out ScribblerEvent ev)) { Push(EventArray(ev)); return true; }
+                    if (h.TryTake(out ScribblerEvent ev)) { Push(EventRecord(ev)); return true; }
                     if (h.Closed)               // teardown wake with an empty queue
                     {
-                        Push(EventArray(new ScribblerEvent
+                        Push(EventRecord(new ScribblerEvent
                         {
                             Type = ScribblerEvent.Kind.Quit, At = Ticker.Now,
                         }));
@@ -3043,12 +3043,11 @@ public sealed partial class Engine
 
     static byte Chan(double d) => (byte)Math.Clamp((int)d, 0, 255);
 
-    /// <summary>The 8-element event array SCRIBBLERPOLL and SCRIBBLERWAIT
-    /// return: kind, x, y, button, key, keyChar, mods, at. Null means the
-    /// queue was empty — kind 0 (None) with every field zeroed. A flat
-    /// Array, not a record: a builtin cannot reach a TypeDef, so decoding
-    /// into the sum type is machines/scribbler.shoddy's job.</summary>
-    static Value EventArray(ScribblerEvent? e) => Value.OfArr(new[]
+    /// <summary>The ScribblerRaw record SCRIBBLERPOLL and SCRIBBLERWAIT
+    /// return: EvKind, EvX, EvY, EvButton, EvKey, EvChar, EvMods, EvAt.
+    /// Null means the queue was empty — EvKind 0 with every field zeroed. Decoding it into
+    /// the ScribblerEvent sum type is machines/scribbler.shoddy's job.</summary>
+    public static Value EventRecord(ScribblerEvent? e) => Value.OfRec(Prelude.ScribblerRaw, new[]
     {
         Value.OfNum(e == null ? 0 : (int)e.Type),
         Value.OfNum(e?.X ?? 0),

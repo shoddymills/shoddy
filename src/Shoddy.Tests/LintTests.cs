@@ -469,25 +469,6 @@ public class LintTests
         Assert.DoesNotContain(r.Warnings, w => w.Contains("no word or type from it is used"));
     }
 
-    // The near miss that looks like the same bug and is NOT one. A type
-    // named only in an `As` clause does not keep its Include alive, because
-    // the parser skips annotations outright — `Def Weigh(l As Lid)` compiles
-    // and runs with no Include at all, the annotation being documentation
-    // the weave never resolves. So this warning is telling the truth and
-    // must keep firing: widening the check to count `As` clauses would
-    // silence it, which would be a regression dressed as a fix.
-    [Fact]
-    public void AMachineNamedOnlyInATypeAnnotationIsStillUnused()
-    {
-        Lint.Result r = LintAgainst("lidt", J(
-            "Def Weigh(l As Lid) As Number",
-            "    1",
-            "",
-            "Def Main()",
-            "    Print(Weigh(1))"));
-        Assert.Contains(r.Warnings, w => w.Contains("no word or type from it is used"));
-    }
-
     // The true positive, which is the whole value of the check: teaching it
     // to see Case patterns must not have made it toothless.
     [Fact]
@@ -522,7 +503,7 @@ public class LintTests
     /// than a fresh build — MachineTests weaves the whole standard library
     /// into a temp workspace, which is why including a real machine here
     /// dies with "Assembly with same name is already loaded" instead.</summary>
-    static Lint.Result LintAgainst(string machineName, string src)
+    internal static Lint.Result LintAgainst(string machineName, string src)
     {
         string dir = Path.Combine(Path.GetTempPath(), "shoddy-lint-inc",
                                   Guid.NewGuid().ToString("N"), "machines");

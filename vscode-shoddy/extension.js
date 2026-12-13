@@ -5,6 +5,7 @@ const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const launch = require('./launch');
+const check = require('./check');
 
 // This extension ships a mill under its own directory (see `build.sh
 // stage`), with the machine library in lib/ and the machine sources in
@@ -147,6 +148,57 @@ async function showGenerated() {
         });
 }
 
+// The type checker in the editor: each save runs `mill check` on the
+// file, and its messages fill the Problems panel at their file, line and
+// column, the same messages any build of the file would refuse it with.
+const problems = new check.Problems();
+let diagnostics = null;
+let checkLog = null;
+const generation = new Map();
+
+/** The range a message marks: the word at its column, when the file is
+ *  open, else the column alone. */
+function rangeOf(m) {
+    const line = Math.max(m.line - 1, 0);
+    const col = Math.max(m.column - 1, 0);
+    const at = new vscode.Position(line, col);
+    const doc = vscode.workspace.textDocuments.find((d) => d.fileName === m.file);
+    const word = doc && line < doc.lineCount ? doc.getWordRangeAtPosition(at) : undefined;
+    return word || new vscode.Range(at, at);
+}
+
+function show(changed) {
+    for (const [file, messages] of changed) {
+        diagnostics.set(vscode.Uri.file(file), messages.map((m) => {
+            const d = new vscode.Diagnostic(rangeOf(m), m.text, vscode.DiagnosticSeverity.Error);
+            d.source = 'mill check';
+            return d;
+        }));
+    }
+}
+
+/** Check a saved .shoddy file. A newer check of the same file wins over
+ *  an older one still running. A mill that cannot check (none found, or
+ *  one that fails) clears nothing and says why in the Shoddy log. */
+function checkDocument(doc) {
+    if (doc.languageId !== 'shoddy' || doc.isUntitled || doc.uri.scheme !== 'file') return;
+    const source = doc.fileName;
+    const mine = (generation.get(source) || 0) + 1;
+    generation.set(source, mine);
+    const { cmd, args } = millCommand();
+    cp.execFile(cmd, [...args, 'check', source],
+        { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...millEnv() }, cwd: path.dirname(source) },
+        (err, stdout, stderr) => {
+            if (generation.get(source) !== mine) return;
+            const messages = check.parseOutput(stderr);
+            if (err && (err.code !== 1 || messages.length === 0)) {
+                checkLog.appendLine(`mill check ${source}: ${stderr || stdout || err.message}`);
+                return;
+            }
+            show(problems.update(source, messages));
+        });
+}
+
 exports.activate = (ctx) => {
     bundleRoot = ctx.extensionPath;
     // A .vsix is a zip, and the executable bit doesn't survive every route
@@ -164,7 +216,15 @@ exports.activate = (ctx) => {
     if (lib) ctx.environmentVariableCollection.replace('SHODDYLIB', lib);
     else ctx.environmentVariableCollection.delete('SHODDYLIB');
 
+    diagnostics = vscode.languages.createDiagnosticCollection('shoddy');
+    checkLog = vscode.window.createOutputChannel('Shoddy');
+    for (const doc of vscode.workspace.textDocuments) checkDocument(doc);
+
     ctx.subscriptions.push(
+        diagnostics,
+        checkLog,
+        vscode.workspace.onDidSaveTextDocument(checkDocument),
+        vscode.workspace.onDidOpenTextDocument(checkDocument),
         vscode.commands.registerCommand('shoddy.run', runFile),
         vscode.commands.registerCommand('shoddy.weave', millInTerminal('weave')),
         vscode.commands.registerCommand('shoddy.machine', millInTerminal('machine')),

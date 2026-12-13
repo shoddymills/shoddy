@@ -428,10 +428,10 @@ function Invoke-Check {
         if ($gate -eq 'verify-permissions') { Native node "scripts/$gate.js" --check }
         else { Native node "scripts/$gate.js" }
     }
-    # The VS Code extension's own logic (the debug launch), tested with no
-    # editor running.
+    # The VS Code extension's own logic (the debug launch and the checker's
+    # messages), tested with no editor running.
     Write-Host '==> vscode-shoddy/test'
-    Native node --test vscode-shoddy/test/launch.test.js
+    Native node --test vscode-shoddy/test/launch.test.js vscode-shoddy/test/check.test.js
 }
 
 # An exact release number, as release.yml accepts it from a tag.

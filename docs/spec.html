@@ -171,15 +171,17 @@ declare them; using one is enough. Annotations use BASIC&rsquo;s
 <code>As</code>:</p>
 <pre class="basic"><code>Def CountIf(xs As List Of t, p As [ t -- Boolean ]) As Number
     Length(Filter(xs, p))</code></pre>
-<p><em>Implementation status:</em> annotations are documentation. The
-mill reads them and never checks them. Each operation checks its own
-operands at runtime, so a wrong type stops the program, with a line
-number, at the first word that cannot use it. The mill&rsquo;s weave-time linter performs stack-effect
-inference: net effects per <code>Def</code>, branch agreement,
+<p>Annotations are checked. Before anything is built, the mill&rsquo;s
+type checker works out the type of every <code>Def</code>, value and field
+from the annotations written and the words called. An annotation left
+out is inferred, and a type variable stands for whatever the call site
+supplies. A value of the wrong type is a weave error that names its file,
+line and column, and nothing is built. The weave-time linter also performs
+stack-effect inference: net effects per <code>Def</code>, branch agreement,
 call-site depth against declared arities, and unknown words as weave
-errors. It warns only on what it can prove and skips what it cannot.
-See <a href="build.html#linter">The linter</a>. Full static
-<em>type</em> checking is future work.</p>
+errors. See <a href="build.html#linter">The linter and the type
+checker</a>, and <a href="errors.html#types">the errors page</a> for each
+message.</p>
 <h2 id="definitions">4. Definitions</h2>
 <p>Three header forms, dispatched by shape:</p>
 <pre class="basic"><code>Def Name(p As t, ...) As r      &#39; applicative body (expression syntax)
@@ -307,8 +309,10 @@ patterns even when a binding of that name is in scope. A quotation that
 holds code matches neither.</li>
 <li><code>Case Else</code>: the default, last.</li>
 </ul>
-<p>With no <code>Case Else</code>, a non-match is a runtime error. The
-whole form desugars to nested <code>Ifte</code> over a hidden one-time
+<p>On a sum type, every case must be handled or <code>Case Else</code>
+given: the type checker refuses a <code>Select Case</code> that leaves one
+out, and names it. On any other value, with no <code>Case Else</code>, a
+non-match is a runtime error. The whole form desugars to nested <code>Ifte</code> over a hidden one-time
 binding. Note that <code>Case Type(...)</code> is always a pattern; to
 test equality against a constructed record, write
 <code>Case = Type(...)</code>.</p>
@@ -427,11 +431,11 @@ Accessors are ordinary words, so they compose with everything:
 <code>Map(people, Name)</code>,
 <code>Filter(people, Fn(p) =&gt; Age(p) &gt;= 18)</code>, and in the
 concatenative core simply <code>p Age</code>. Two TYPEs may share a
-field name; the accessor dispatches on the record&rsquo;s tag at
-runtime. Do not name fields after builtins; the builtin
-wins. The <code>SHODDY_LINT</code> switch on the
-<a href="build.html#testing">Toolchain page</a> warns at weave time when
-a binding shadows an accessor.</li>
+field name. The type checker reads the field from the Type of the value
+it is given, and when that Type is not known it asks for the parameter
+to be annotated. Do not name fields after builtins; the builtin
+wins. <a href="build.html#linter">The linter</a> warns at weave time when
+a binding shadows an accessor the program reads.</li>
 <li><strong>Functional update</strong> via <code>With</code>, returning
 a new record: <code>With(p, Age = Age(p) + 1)</code>, with any number
 of <code>field = value</code> pairs.</li>
@@ -488,6 +492,16 @@ match. <code>Select Case</code> is the way in, and the only one.</p>
     Case None
         Print(&quot;NOT A YES OR A NO&quot;)
         False</code></pre>
+<p>Two <strong>records</strong> are predeclared as well, for the builtins
+whose answer has more than one part. <code>InputLine</code> answers an
+<code>InputText</code>: <code>InEnded</code>, a Boolean, and
+<code>InText</code>, a String. <code>ScribblerPoll</code> and
+<code>ScribblerWait</code> answer a <code>ScribblerRaw</code>:
+<code>EvKind</code>, <code>EvX</code>, <code>EvY</code>,
+<code>EvButton</code>, <code>EvKey</code>, <code>EvChar</code>,
+<code>EvMods</code> and <code>EvAt</code>, where <code>EvChar</code> is a
+String and the rest are Numbers. A record has one shape, so its accessors
+are never partial, and these two do have accessor words.</p>
 <p>Declaring your own type named <code>Some</code>, <code>None</code>,
 <code>Ok</code> or <code>Err</code> is a duplicate-definition error, as
 it would be for any name already taken.</p>
@@ -548,7 +562,7 @@ on both.</p>
 <dt>Functions</dt>
 <dd><code>Call Ifte</code>. Owned and documented by <a href="machines/lineshaft.html">lineshaft</a>.</dd>
 <dt>I/O</dt>
-<dd><code>Print(v)</code> writes any value and a newline; <code>Write(v)</code> writes the value with no newline and flushes, for a prompt whose answer follows on the same line, an echo of one key, or a line built in pieces. <code>Input(prompt)</code> prints the prompt and reads a line as a String (numbers via <code>Val</code>). <code>InputLine(prompt)</code> does the same but also answers <em>whether the read hit the end of the input</em>, as a 2-element Array <code>[atEof, text]</code>: element 1 a Boolean, True only at genuine end-of-input; element 2 the line, empty at the end. <code>Input</code> collapses end-of-input and a blank line into <code>&quot;&quot;</code>. So a program reading a redirected script can either reprompt on a blank line or stop at the end (never both), and <code>InputLine</code> is how you get both. It is a flat Array rather than a record because a builtin cannot reach a <code>Type</code>; lifting it into a sum type is the Shoddy caller&rsquo;s job. <code>InKey()</code> reads one pending keystroke without blocking or echoing; <code>&quot;&quot;</code> when none is pending. Arrow keys and PF1&ndash;4 arrive as their VT100 application-mode escape sequences. Owned and documented by <a href="machines/terminal.html">terminal</a>.</dd>
+<dd><code>Print(v)</code> writes any value and a newline; <code>Write(v)</code> writes the value with no newline and flushes, for a prompt whose answer follows on the same line, an echo of one key, or a line built in pieces. <code>Input(prompt)</code> prints the prompt and reads a line as a String (numbers via <code>Val</code>). <code>InputLine(prompt)</code> does the same but also answers <em>whether the read hit the end of the input</em>, as an <code>InputText</code> record: <code>InEnded</code> a Boolean, True only at genuine end-of-input, and <code>InText</code> the line, empty at the end. <code>Input</code> collapses end-of-input and a blank line into <code>&quot;&quot;</code>. So a program reading a redirected script can either reprompt on a blank line or stop at the end (never both), and <code>InputLine</code> is how you get both. <code>InKey()</code> reads one pending keystroke without blocking or echoing; <code>&quot;&quot;</code> when none is pending. Arrow keys and PF1&ndash;4 arrive as their VT100 application-mode escape sequences. Owned and documented by <a href="machines/terminal.html">terminal</a>.</dd>
 <dt>Files (text, whole-file)</dt>
 <dd>No handles: a text file is read or written whole, and paths resolve against the working directory. The words: <code>ReadFile(path)</code> &rarr; String (a missing file stops the program); <code>TryReadFile(path)</code> &rarr; <code>Result</code>, the same read with the failure <em>reported</em> rather than fatal; <code>TryReadLines(path)</code> &rarr; <code>Result</code>, the file as its lines, <code>Ok(lines)</code> with a <code>List Of String</code> or the same <code>Err</code>, read natively one line at a time so a file of any length loads; <code>WriteFile(path, s)</code> (overwrite); <code>TryWriteFile(path, s)</code> &rarr; Boolean, the same write with the failure <em>reported</em> rather than fatal; <code>AppendFile(path, s)</code>; <code>FileExists(path)</code> &rarr; Boolean; <code>DeleteFile(path)</code> (a missing file stops the program); <code>TryDeleteFile(path)</code> &rarr; Boolean, True if the file went, False if it was not there or could not be removed. Shoddy has no catchable errors, so the <code>Try</code> words are the only way to ask &quot;can this path be read?&quot;, &quot;can this path be written?&quot; or &quot;did this file go?&quot;. <code>FileExists</code> cannot answer any of them: a directory reports False, an existing file that cannot be opened reports True, and a file that exists can still be locked when a delete lands. Owned and documented by <a href="machines/file.html">file</a>.</dd>
 <dd><code>TryReadFile</code> answers the language&rsquo;s own <code>Result</code> (&sect;8.1) rather than a Boolean. Unlike <code>TryWriteFile</code>, it has a payload to carry on success, and reasons worth telling apart on failure: <code>Ok(text)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT READ &#39;path&#39; (&hellip;)</code> ending in one of <code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code> or <code>UNREADABLE</code>. The phrase is a closed set of Shoddy&rsquo;s own, never the host platform&rsquo;s exception text, which varies by OS and language setting. <code>At</code> is <code>0</code>: a failure to open the file has no position <em>in</em> it.
@@ -569,7 +583,7 @@ on both.</p>
 <dt>Time</dt>
 <dd><code>Ticks()</code> &rarr; monotonic milliseconds (fractional) for measuring; <code>Sleep(ms)</code> yields the thread; <code>Clock()</code> &rarr; a 7-element Array of wall-clock now: year, month, day, hour, minute, second, millisecond. Owned and documented by <a href="machines/clock.html">clock</a>.</dd>
 <dt>Graphics (the scribbler)</dt>
-<dd><code>ScribblerOpen(w, h)</code> &rarr; handle. It requires the window backend (<code>mill run</code>/<code>mill dap</code>); woven output run via bare <code>dotnet</code> stops the program. <code>ScribblerClose ScribblerTitle ScribblerPixel ScribblerFill ScribblerText ScribblerGetPixel ScribblerWidth ScribblerHeight ScribblerBlit ScribblerSetInterval ScribblerPoll ScribblerWait</code>. Every word leaves exactly one value: mutators return the scribbler, so <code>Let sc = ...</code> chains read functionally even though the pixel buffer changes in place. Nothing shows until <code>ScribblerBlit</code>. <code>ScribblerPoll</code>/<code>ScribblerWait</code> &rarr; a raw 8-element event array (kind 0 = none; Wait blocks at zero CPU, and stops the program headless, since nothing would ever wake it); scribbler.shoddy decodes it to a <code>ScribblerEvent</code>. <code>ScribblerSetInterval(sc, ms)</code> asks for tick events (0 = off). <code>ScribblerSave(sc, path)</code> writes the buffer to a PNG (eight-bit truecolour, alpha dropped, no window consulted), so it works headless and under <code>--no-window</code>. <code>ScribblerPlace(sc, x, y)</code> asks for the window&rsquo;s top-left corner in desktop pixels; a window manager may ignore it, and nothing reads it back.</dd>
+<dd><code>ScribblerOpen(w, h)</code> &rarr; handle. It requires the window backend (<code>mill run</code>/<code>mill dap</code>); woven output run via bare <code>dotnet</code> stops the program. <code>ScribblerClose ScribblerTitle ScribblerPixel ScribblerFill ScribblerText ScribblerGetPixel ScribblerWidth ScribblerHeight ScribblerBlit ScribblerSetInterval ScribblerPoll ScribblerWait</code>. Every word leaves exactly one value: mutators return the scribbler, so <code>Let sc = ...</code> chains read functionally even though the pixel buffer changes in place. Nothing shows until <code>ScribblerBlit</code>. <code>ScribblerPoll</code>/<code>ScribblerWait</code> &rarr; a <code>ScribblerRaw</code> record with one field per item of the event, <code>EvKind EvX EvY EvButton EvKey EvChar EvMods EvAt</code>, the character a String and the rest Numbers (<code>EvKind</code> 0 = none; Wait blocks at zero CPU, and stops the program headless, since nothing would ever wake it); scribbler.shoddy decodes it to a <code>ScribblerEvent</code>. <code>ScribblerSetInterval(sc, ms)</code> asks for tick events (0 = off). <code>ScribblerSave(sc, path)</code> writes the buffer to a PNG (eight-bit truecolour, alpha dropped, no window consulted), so it works headless and under <code>--no-window</code>. <code>ScribblerPlace(sc, x, y)</code> asks for the window&rsquo;s top-left corner in desktop pixels; a window manager may ignore it, and nothing reads it back.</dd>
 <dd><strong>Three words reach the same windows by SLOT NUMBER</strong>, and they exist for one caller. A <code>Scribbler</code> is its own kind of value, so unlike a file handle it cannot be carried by a number, and a number is what a reckoner seed needs, since a resource held in reckoner&rsquo;s named table is found again by an integer the binding carries. <code>TryScribblerOpen(w, h)</code> &rarr; <code>Result</code> is <code>ScribblerOpen</code> with both of its failure modes reported rather than fatal (no window backend, and a size below 1&times;1), answering <code>Ok(slot)</code> rather than the window itself. <code>ScribblerOf(n)</code> &rarr; the window that slot names. <code>ScribblerShut(n)</code> &rarr; Boolean closes it and frees the slot, answering False for one already let go, so that closing twice cannot end a run. An ordinary program takes the window from <code>ScribblerOpen</code> and never sees a slot. Owned and documented by <a href="machines/scribbler.html">scribbler</a>.</dd>
 <dt>Colours and images</dt>
 <dd><code>Color ColorA RedOf GreenOf BlueOf AlphaOf ImageNew ImageOf ImageFrom ImagePart ImageFlip ImageColored ImageWidth ImageHeight ImageColor ImageOfBytes ImageBytes ScribblerImage ScribblerIndexed ScribblerCanvas</code>. A colour is one Number that packs red, green, blue and alpha: <code>((r * 256 + g) * 256 + b) * 256 + a</code>, red the highest byte and alpha the lowest, the order of the pixel buffer and of a PNG. <code>Color(r, g, b)</code> sets alpha 255 and <code>ColorA(r, g, b, a)</code> sets all four; each part is cut toward zero and held at 0 to 255, as <code>ScribblerPixel</code> reads a channel, and <code>ColorA(0, 0, 0, 0)</code> is 0, the see-through colour. <code>RedOf GreenOf BlueOf AlphaOf</code> read a part back. A palette is an ordinary array or list of colours, and a machine may hold one in a top-level <code>Let</code>. An image is a kind of value of its own, full colour or indexed, and it never changes once made. Positions count from 0, each side is 1 to 16,384, and an image holds at most 67,108,864 pixels. <code>ImageNew(w, h, c)</code>; <code>ImageOf(sc)</code>, the buffer as it stands with every alpha 255; and <code>ImageFrom(w, h, f)</code>, pixel (x, y) from <code>f(x, y)</code> called once a pixel row by row, make full-colour images. <code>ImageOfBytes(b, w, h, &quot;index&quot;)</code> makes an indexed one, one byte one index row by row from the top, and <code>ImageBytes(img, &quot;index&quot;)</code> gives the bytes back; <code>&quot;index&quot;</code> is the one format. <code>ImagePart(img, x, y, w, h)</code> and <code>ImageFlip(img, across, down)</code> keep the kind they are given. <code>ImageColored(img, palette)</code> turns an indexed image into a full-colour one, index <code>i</code> taking entry <code>i + 1</code>, and nothing turns one back. <code>ImageWidth ImageHeight</code>; <code>ImageColor(img, x, y)</code> is the colour, or the index of an indexed image, and stops outside the image. <code>ScribblerImage(sc, img, x, y, w, h)</code> draws a full-colour image scaled to <code>w</code> by <code>h</code>: pixel (dx, dy) of the box takes image pixel <code>(floor(dx * iw / w), floor(dy * ih / h))</code>, each source pixel blended by its alpha, a channel becoming <code>(src * a + dst * (255 - a) + 127) / 255</code>; alpha 0 leaves the buffer as it was, and the buffer pixel&rsquo;s alpha is 255 afterwards. <code>ScribblerIndexed(sc, img, x, y, w, h, palette)</code> is the same draw for an indexed image, index <code>i</code> as entry <code>i + 1</code>; an entry whose alpha is 0 and an index past the end draw nothing. The box is cut to the buffer before any pixel is visited, so a box of any size costs at most the buffer&rsquo;s pixels. <code>ScribblerCanvas(w, h)</code> &rarr; a scribbler with no window on every host: every drawing word and <code>ScribblerSave</code> work on it, the window words return it and do nothing, <code>ScribblerPoll</code> gives no event, <code>ScribblerWait</code> stops the program, and it is not counted as an open window. A colour that is not a whole number from 0 to 4,294,967,295, a side outside its range, a position outside the image or a format other than <code>&quot;index&quot;</code> stops the program. <code>=</code> compares two images by kind, size and pixels, <code>Print</code> shows <code>Image(8, 4)</code> or <code>Image(8, 4, &quot;index&quot;)</code>, and every other existing word stops when handed one. Owned and documented by <a href="machines/scribbler.html">scribbler</a>.</dd>

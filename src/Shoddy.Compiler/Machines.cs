@@ -27,6 +27,38 @@ public sealed class MachineInfo
     public readonly Dictionary<string, (int Pops, int Pushes)> DefEffects = new();
     public readonly Dictionary<string, (string Field, TypeDef Shape)> Types = new();
 
+    /// <summary>The manifest carries types. False for a machine woven
+    /// before the type checker, which a program may not include.</summary>
+    public bool Typed;
+
+    /// <summary>Word -> its type, as the manifest writes one.</summary>
+    public readonly Dictionary<string, string> DefTypes = new();
+
+    /// <summary>The sum types the machine declares, each with its
+    /// constructors in declared order.</summary>
+    public readonly Dictionary<string, UnionDef> Unions = new();
+
+    /// <summary>Record one declared Type from its manifest entry: its
+    /// fields with their annotations, and the sum type it belongs to.</summary>
+    public void AddType(string name, string disp, string field, IReadOnlyList<string> fields,
+                        IReadOnlyList<string> fdisp, IReadOnlyList<string> fieldTypes,
+                        string union, string unionDisp)
+    {
+        var shape = new TypeDef { Name = name, Disp = disp, Union = union.Length == 0 ? null : union };
+        for (int k = 0; k < fields.Count; k++)
+        {
+            shape.Fields.Add(fields[k]);
+            shape.FDisp.Add(fdisp[k]);
+            string text = k < fieldTypes.Count ? fieldTypes[k] : "";
+            shape.FieldTypes.Add(text.Length == 0 ? null : TypeExpr.Parse(text));
+        }
+        Types[name] = (field, shape);
+        if (shape.Union == null) return;
+        if (!Unions.TryGetValue(shape.Union, out UnionDef? u))
+            Unions[shape.Union] = u = new UnionDef { Name = shape.Union, Disp = unionDisp };
+        u.Variants.Add(name);
+    }
+
     public static MachineInfo From(Type klass, string dllPath)
     {
         var m = klass.GetCustomAttribute<ShoddyMachineAttribute>()
@@ -37,6 +69,7 @@ public sealed class MachineInfo
             DllPath = dllPath,
             ClassName = klass.FullName!,
             Source = m.Source,
+            Typed = m.Typed,
         };
         foreach (var dep in klass.GetCustomAttributes<ShoddyDependsOnAttribute>())
             info.DependsOn.Add(dep.ClassName);
@@ -45,17 +78,10 @@ public sealed class MachineInfo
             info.Defs[d.Name] = d.Method;
             if (d.Pops >= 0 && d.Pushes >= 0)
                 info.DefEffects[d.Name] = (d.Pops, d.Pushes);
+            if (d.Type.Length > 0) info.DefTypes[d.Name] = d.Type;
         }
         foreach (var t in klass.GetCustomAttributes<ShoddyTypeAttribute>())
-        {
-            var shape = new TypeDef { Name = t.Name, Disp = t.Disp };
-            for (int k = 0; k < t.Fields.Length; k++)
-            {
-                shape.Fields.Add(t.Fields[k]);
-                shape.FDisp.Add(t.FDisp[k]);
-            }
-            info.Types[t.Name] = (t.Field, shape);
-        }
+            info.AddType(t.Name, t.Disp, t.Field, t.Fields, t.FDisp, t.FieldTypes, t.Union, t.UnionDisp);
         return info;
     }
 
@@ -369,10 +395,17 @@ public sealed class MachineSet
     {
         foreach (MachineInfo m in Machines)
         {
+            // Every machine reached, included or not, gives the checker its
+            // Types: a word of one may answer a Type of a machine behind it.
+            if (!m.Typed && !prog.UntypedMachines.Contains(m.Source)) prog.UntypedMachines.Add(m.Source);
+            foreach ((string bare, (string _, TypeDef shape)) in m.Types) prog.KnownShapes.TryAdd(bare, shape);
+            foreach ((string bare, UnionDef u) in m.Unions) prog.KnownUnions.TryAdd(bare, u);
+
             if (!direct.Contains(m.ClassName))
             {
                 (string, string?) advice = (m.Source, via.GetValueOrDefault(m.ClassName));
                 foreach (string bare in m.Defs.Keys) prog.Unseeded.TryAdd(bare, advice);
+                foreach (string bare in m.Unions.Keys) prog.Unseeded.TryAdd(bare, advice);
                 foreach ((string bare, (string _, TypeDef shape)) in m.Types)
                 {
                     prog.Unseeded.TryAdd(bare, advice);
@@ -391,6 +424,8 @@ public sealed class MachineSet
                 prog.ExternalDefs[name] = $"{m.ClassName}.{method}";
                 if (m.DefEffects.TryGetValue(bare, out (int, int) fx))
                     prog.ExternalEffects[name] = fx;
+                if (m.DefTypes.TryGetValue(bare, out string? dt))
+                    prog.ExternalDefTypes[name] = dt;
                 prog.NoteBare(bare, name);
             }
             foreach ((string bare, (string field, TypeDef shape)) in m.Types)
@@ -402,6 +437,12 @@ public sealed class MachineSet
                 prog.ExternalTypes[name] = new ExternalType(shape, $"{m.ClassName}.{field}");
                 prog.NoteBare(bare, name);
                 foreach (string f in shape.Fields) prog.NoteAccessor(q, f);
+            }
+            foreach ((string bare, UnionDef u) in m.Unions)
+            {
+                string name = ShoddyProgram.Qualify(q, bare);
+                prog.ExternalUnions.TryAdd(name, u);
+                prog.NoteBare(bare, name);
             }
         }
     }

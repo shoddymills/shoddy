@@ -80,6 +80,7 @@ public sealed class LibraryGen
                 (string m0, string? f0, int l0) = lint.UnknownWords[0];
                 throw new ShoddyError(l0, f0, m0);
             }
+            TypeChecker.Gate(parsed, sb);
             var cg = new CodeGen(parsed, MachineSet.ClassNameFor(sb), debug, set.Machines,
                                  ownFile: sb, dbgSourceDir: dbgSourceDir, standalone: false);
             string text = cg.Generate();

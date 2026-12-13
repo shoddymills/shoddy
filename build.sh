@@ -381,10 +381,10 @@ case "${1:-help}" in
                 node "scripts/$gate.js"
             fi
         done
-        # The VS Code extension's own logic (the debug launch), tested
-        # with no editor running.
+        # The VS Code extension's own logic (the debug launch and the
+        # checker's messages), tested with no editor running.
         echo "==> vscode-shoddy/test"
-        node --test vscode-shoddy/test/launch.test.js
+        node --test vscode-shoddy/test/launch.test.js vscode-shoddy/test/check.test.js
         ;;
     run)
         # Switches before the file are the mill's own and pass through

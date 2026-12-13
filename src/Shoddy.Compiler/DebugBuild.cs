@@ -161,6 +161,7 @@ public sealed class DebugBuild
         foreach ((string name, string target) in prog.ExternalDefs) seeded.ExternalDefs[name] = target;
         foreach ((string name, ExternalType t) in prog.ExternalTypes) seeded.ExternalTypes[name] = t;
         foreach ((string name, (int, int) fx) in prog.ExternalEffects) seeded.ExternalEffects[name] = fx;
+        foreach ((string name, string t) in prog.ExternalDefTypes) seeded.ExternalDefTypes[name] = t;
         foreach ((string name, (string, string?) advice) in prog.Unseeded) seeded.Unseeded[name] = advice;
         foreach ((string word, string field) in prog.Accessors) seeded.Accessors.TryAdd(word, field);
         foreach ((string name, string member) in defMembers)
@@ -174,6 +175,9 @@ public sealed class DebugBuild
         catch (ShoddyError e) { throw new ShoddyError(0, e.Message); }
         Lint.Result lint = Lint.Run(parsed, lines);
         if (lint.UnknownWords.Count > 0) throw new ShoddyError(0, lint.UnknownWords[0].Item1);
+        // An expression is checked as any program is, and refused alike.
+        List<TypeMessage> ms = TypeChecker.Check(parsed, file);
+        if (ms.Count > 0) throw new ShoddyError(0, ms[0].Text);
 
         var gen = new CodeGen(parsed, "PerchEvaluation", debug: false, deps: machines);
         string code;

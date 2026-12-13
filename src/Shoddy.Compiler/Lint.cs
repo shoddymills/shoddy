@@ -83,6 +83,18 @@ public static class Lint
                 ? n[..^t.Shape.Name.Length] : "";
             foreach (string f in t.Shape.Fields) note(pre + f.ToUpperInvariant(), t.FieldRef);
         }
+        // A sum type's own name is a word an annotation may write, and it
+        // belongs to the machine that declares its constructors.
+        foreach ((string n, UnionDef u) in prog.ExternalUnions)
+        {
+            string pre = n.EndsWith(u.Name, StringComparison.OrdinalIgnoreCase) ? n[..^u.Name.Length] : "";
+            foreach (string v in u.Variants)
+                if (prog.ExternalTypes.TryGetValue(pre + v, out ExternalType? ctor))
+                {
+                    note(n, ctor.FieldRef);
+                    break;
+                }
+        }
 
         HashSet<string> used = UsedWords(prog);
         foreach ((string cls, List<string> names) in byClass)
@@ -105,16 +117,28 @@ public static class Lint
     /// `XOk`, and taking the Include this check told it to take away fails
     /// the weave with "unknown word: XOK".
     ///
-    /// A TYPE IN AN `As` CLAUSE IS DELIBERATELY *NOT* COUNTED, which looks
-    /// like the same bug and is not. The parser SKIPS type annotations
-    /// outright, so `Def F(t As Xml)` compiles and runs with no Include of
-    /// xml.shoddy at all — the annotation is documentation the weave never
-    /// resolves. Counting it would silence a warning that is telling the
-    /// truth. The test for "is this a real use" is whether the build fails
-    /// without the Include, and for an annotation alone it does not.</summary>
+    /// A TYPE IN AN `As` CLAUSE, on a Def's parameter or return or on a
+    /// Type's field. The type checker resolves every annotation, so
+    /// `Def F(t As Xml)` without the Include of xml.shoddy is refused with
+    /// "unknown type: Xml".</summary>
     internal static HashSet<string> UsedWords(ShoddyProgram prog)
     {
         var used = new HashSet<string>();
+        void walkType(TypeExpr? t)
+        {
+            if (t == null) return;
+            if (!t.IsVar && !t.IsEffect) used.Add(t.Name);
+            foreach (TypeExpr a in t.Args ?? new()) walkType(a);
+            foreach (TypeExpr a in t.Ins ?? new()) walkType(a);
+            foreach (TypeExpr a in t.Outs ?? new()) walkType(a);
+        }
+        foreach (DefSig s in prog.DefSigs.Values)
+        {
+            foreach (TypeExpr? p in s.ParamTypes) walkType(p);
+            walkType(s.Return);
+        }
+        foreach (TypeDef td in prog.Types)
+            foreach (TypeExpr? f in td.FieldTypes) walkType(f);
         void walkPat(Pat? p)
         {
             if (p == null) return;

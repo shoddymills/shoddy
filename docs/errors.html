@@ -30,7 +30,9 @@
 channel). <strong>Weave errors</strong> stop the build before anything
 runs. They look like <code>ERROR (file.shoddy:N): message</code>, and the
 file is named because an <code>Include</code> can put the fault in another
-file. <strong>Lint warnings</strong> never stop anything. They look like
+file. A type error is a weave error too, printed as
+<code>file:line:column: error: message</code>, every one of them, before
+the build stops. <strong>Lint warnings</strong> never stop anything. They look like
 <code>file:N: warning: message</code>, and <code>--no-lint</code> silences
 them. <strong>Runtime errors</strong> stop the program at the failing
 line: <code>ERROR (line N): message</code>. A bare
@@ -47,7 +49,8 @@ for whatever your program supplied.</p>
 <a href="#layout">layout &amp; blocks</a> &middot;
 <a href="#declarations">declarations</a> &middot;
 <a href="#expressions">expressions &amp; quotations</a> &middot;
-<a href="#select">Select Case &amp; patterns</a> &nbsp;|&nbsp;
+<a href="#select">Select Case &amp; patterns</a> &middot;
+<a href="#types">types</a> &nbsp;|&nbsp;
 <a href="#lint">2. Lint warnings</a> &nbsp;|&nbsp;
 <a href="#runtime">3. Runtime errors</a>:
 <a href="#rt-types">types &amp; stack</a> &middot;
@@ -936,11 +939,169 @@ Def Show(s As Student) As String
 </div>
 </div>
 
+<h3 id="types">Types</h3>
+<p>The type checker reads the whole program before anything is built,
+and works out the type of every <code>Def</code>, value and field from
+the annotations you wrote and the words you call. Each message names the
+file, line and column, as <code>file:line:column: error: message</code>.
+The build prints every one, then stops with
+<code>ERROR: {n} type errors: nothing was built</code>.
+<code>mill check FILE</code> prints the same messages and builds nothing,
+and the VS Code extension shows them in the Problems panel each time you
+save (<a href="build.html#check">the Toolchain page</a> has more).</p>
+
+<div class="err">
+<p class="emsg"><code>expected {type}, found {type}</code>
+<code>expected {type} or {type}, found {type}</code></p>
+<p>A value of one type reached a place that needs another: an argument
+annotated <code>As String</code> given a Number, the two branches of an
+<code>If</code> giving different types, a Def returning something other
+than its <code>As</code> says. The column points at the value. Convert it,
+or correct the annotation if the annotation is what was wrong.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Shout(s As String) As String
+    s &amp; "!"
+
+Def Main()
+    Print(Shout(1))        ' a Number where a String goes</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Shout(s As String) As String
+    s &amp; "!"
+
+Def Main()
+    Print(Shout(Str(1)))   ' Str makes the String</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>expected [ -- ], found {type}</code></p>
+<p><code>Call</code>, or the branches of an <code>Ifte</code>, were given
+a value that is not a quotation, so there is nothing to run. Pass a
+quotation, and annotate a parameter that carries one with its stack
+effect.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Twice(p As Number)
+    Call(p)                ' a Number is not something to run
+    Call(p)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Twice(p As [ -- ])
+    Call(p)
+    Call(p)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>field {Field} is declared in Types {Type} and {Type}. Annotate the argument so its Type is known</code></p>
+<p>Two Types have a field of the same name, and the value it is read from
+has no type the checker knows, so it cannot tell which field is meant.
+Annotate the parameter with its Type.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Type Gauge
+    Tag As Number
+
+Type Badge
+    Tag As String
+
+Def Reading(g)             ' a Gauge or a Badge?
+    Tag(g)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Type Gauge
+    Tag As Number
+
+Type Badge
+    Tag As String
+
+Def Reading(g As Gauge)
+    Tag(g)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>Select Case on {Type} has no Case for {Case} and no Case Else</code></p>
+<p>A <code>Select Case</code> on a sum type must handle every one of its
+cases, or end with <code>Case Else</code>. The message names the cases
+left out.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Type Turn = Go(Steps As Number) | Halt
+
+Def Describe(t As Turn) As String
+    Select Case t
+        Case Go(n)
+            "GO " &amp; Str(n)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Type Turn = Go(Steps As Number) | Halt
+
+Def Describe(t As Turn) As String
+    Select Case t
+        Case Go(n)
+            "GO " &amp; Str(n)
+        Case Halt
+            "STOP"</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>cannot work out a type for this expression</code></p>
+<p>Nothing in the program says what this expression leaves: most often
+a quotation run with <code>Call</code> that has no annotation to give its
+stack effect. Annotate the parameter that carries it, with the stack
+effect it has.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Apply
+    CALL                   ' a quotation that does what?</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Apply(p As [ Number -- Number ], n As Number) As Number
+    Call(p, n)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>unknown type: {Type}</code>
+<code>unknown type: {Type}. It is declared in {machine}. Add: Include "{machine}"</code></p>
+<p>An annotation names a Type this file does not have. When a machine
+in the library declares it, the message names the machine to
+include.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Moved(p As Point) As Point
+    p</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Include "scribbler.shoddy"
+
+Def Moved(p As Point) As Point
+    p</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>cannot read this type annotation at '{token}'</code></p>
+<p>The words after <code>As</code> are not a type. A type is a name
+(<code>Number</code>, a Type of your own), a name with <code>Of</code>
+and the type of what it holds (<code>List Of String</code>), or a stack
+effect in brackets (<code>[ Number -- Boolean ]</code>).</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Size(xs As List Of) As Number
+    Length(xs)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Size(xs As List Of Number) As Number
+    Length(xs)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>machine {file} has no types in its manifest. Rebuild it with mill machine</code></p>
+<p>The program includes a machine built before the mill checked types,
+so its assembly says nothing about the types of its words. Build the
+machine again with this mill.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>$ mill run game.shoddy
+game.shoddy:1:1: error: machine tiles.shoddy has no types
+in its manifest. Rebuild it with mill machine</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>$ mill machine tiles.shoddy
+$ mill run game.shoddy</code></pre></div>
+</div>
+</div>
+
 <h2 id="lint">2. Lint warnings: the build continues</h2>
 <p>Doctrine and flags live in <a href="build.html#linter">The linter</a>:
 warnings go to stderr, never stop a build, and fire only on what the
 checker can prove. Silence them with <code>--no-lint</code>. See coverage
 with <code>--lint-verbose</code>.</p>
+<p>Many of the faults below are type errors too. Then the type checker
+refuses the program as well, and the build stops, whatever the linter says.
+Each such entry names the refusal its Broken program gets.</p>
 
 <div class="err">
 <p class="emsg"><code>Include "{file}": no word or type from it is used</code></p>
@@ -971,6 +1132,7 @@ after the field, that reads it out of a record). Inside that scope the
 accessor silently stops working. The program computes a wrong answer, not
 an error. Rename the binding. Parameters named after fields are
 deliberately allowed. Only <code>Let</code>s warn.</p>
+<p>This program is refused at build with <code>expected Number, found Census Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Census
     Aloft  As Number
@@ -1030,6 +1192,7 @@ it</code>. That note is quiet by default for a reason. Parameters named
 <code>rest</code>, <code>args</code> or <code>mid</code> are the recursion
 idiom across the library, and a dormant shadow costs nothing until
 called.</p>
+<p>This program is refused at build with <code>expected Number, found List Of Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Walk(rest As List Of Number) As Number
     If IsEmpty(rest) Then
@@ -1073,6 +1236,7 @@ Def Main()
 expression on its own line that was meant to combine with the next. Every
 path through a <code>Def</code> must net exactly one value (a value Def)
 or zero (a void one).</p>
+<p>This program is refused at build with <code>expected Number, found Number Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Total(a As Number, b As Number) As Number
     a
@@ -1106,6 +1270,7 @@ where a local was intended, or a two-argument word called with one.</p>
 expression <code>If</code> must produce. Both arms of a void one must not.
 The classic cause is a void base case (the branch that ends a
 recursion) "padded" with a spare call.</p>
+<p>This program is refused at build with <code>cannot work out a type for this expression</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Fee(vip As Boolean) As Number
     If vip Then
@@ -1129,6 +1294,7 @@ is legal syntax, but it builds an operator <em>section</em> (a
 function value), not a result. So does a unary minus before parentheses.
 The value then reaches a slot that needed a number or boolean. Write the
 operator infix: between its two operands.</p>
+<p>This program is refused at build with <code>expected Number, found [ Number -- Number ]</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def IsOdd(n As Number) As Boolean
     Mod(n, 2) = 1        ' a section, not a number
@@ -1184,6 +1350,7 @@ condition.</p>
 literal can never equal a constructor, so the dispatch silently takes
 <code>Case Else</code>: no error, just the wrong arm, forever. Pass the
 constructor.</p>
+<p>This program is refused at build with <code>expected Speed, found Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Speed = Slow | Fast
 
@@ -1274,6 +1441,12 @@ Def Main()
 </div>
 
 <h2 id="runtime">3. Runtime errors: the program stops</h2>
+<p>A value of the wrong kind is mostly caught before the program runs:
+the type checker refuses the build (<a href="#types">Types</a>). Each entry
+below whose Broken program is refused that way names the refusal. Its
+runtime message is still what a run meets where the checker could not see
+the value: a value a host hands to a machine word, or one met in a
+<code>Def</code> the checker could not type.</p>
 
 <h3 id="rt-types">Types and the stack</h3>
 
@@ -1292,6 +1465,7 @@ distinct types in Shoddy, and <code>If n Then</code> is not "if nonzero".
 Second, a quotation arriving where a number belongs. That usually means an
 operator was called function-style. See the section warning
 above.</p>
+<p>This program is refused at build with <code>expected Boolean, found Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Let n = 3
@@ -1330,6 +1504,7 @@ Rebuild it and the weave will point at the site instead.</p>
 <p>A field read, or a <code>With</code>, met a value of the wrong record
 type. Usually the wrong record reached the site, not the wrong field
 name.</p>
+<p>This program is refused at build with <code>expected Point, found Size</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Point
     X As Number
@@ -1499,6 +1674,7 @@ asking for index 0, or for <code>Length(xs)</code> + 1.</p>
 <p><code>Join</code> glues strings. An item that is a number or a record
 has to become text first, with <code>Str</code> or one of
 <a href="machines/str.html">str</a>'s formatters.</p>
+<p>This program is refused at build with <code>expected List Of String, found List Of Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Join({ 1, 2, 3 }, ", "))</code></pre></div>
@@ -1513,6 +1689,7 @@ has to become text first, with <code>Str</code> or one of
 <code>ZIPWITH quotation must leave exactly one value</code></p>
 <p>The per-element function must yield exactly one value:
 <code>Print</code> yields none, a stray pair yields two.</p>
+<p>This program is refused at build with <code>expected [ t1 -- t2 ], found [ t1 -- ]</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Map({ 1, 2 }, Fn(n) =&gt; Print(n)))</code></pre></div>
@@ -1527,6 +1704,7 @@ has to become text first, with <code>Str</code> or one of
 <code>{who}: each list item must yield exactly one value</code></p>
 <p>Each element of a list literal is an expression that must produce
 exactly one value. A <code>Print</code> produces none.</p>
+<p>This program is refused at build with <code>cannot work out a type for this expression</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Let xs = { 1, Print("TWO"), 3 }</code></pre></div>
@@ -1546,6 +1724,7 @@ exactly one value. A <code>Print</code> produces none.</p>
 complaint when the two sides differ in kind. Sort one kind at a time,
 compare like with like, and give <code>Asc</code> at least one
 character.</p>
+<p>This program is refused at build with <code>expected Number, found String</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Sort({ 3, "TWO", 1 }))</code></pre></div>
@@ -1625,6 +1804,7 @@ numbers.</p>
 a string word or a list word, that word stops with its usual message, such as
 <code>LEN expects a STRING, got BYTES</code>. Use <code>BytesText</code> or
 <code>BytesArray</code> first.</p>
+<p>This program is refused at build with <code>expected Bytes, found String</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(BytesLen("HELLO"))      ' a string is not Bytes</code></pre></div>
@@ -2075,6 +2255,7 @@ its own: it is not a Bytes value and not a scribbler. Make one first:
 buffer. The other way round, a word that takes a scribbler or Bytes stops
 with its usual message when handed an image, such as
 <code>SCRIBBLERWIDTH expects a SCRIBBLER, got IMAGE</code>.</p>
+<p>This program is refused at build with <code>expected Image, found Bytes</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(ImageWidth(BytesNew(4, 0)))     ' Bytes are not an image</code></pre></div>
@@ -2140,6 +2321,7 @@ stops when the part reaches past an edge.</p>
 with <code>x</code> then <code>y</code>, and takes the one colour it leaves.
 A function that leaves nothing, or two values, stops the program. An error
 inside the function stops the program as it would anywhere.</p>
+<p>This program is refused at build with <code>expected [ Number Number -- Number ], found [ t1 t2 -- ]</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(ImageFrom(2, 2, Fn(x, y) =&gt; Drop(0)))   ' leaves nothing</code></pre></div>

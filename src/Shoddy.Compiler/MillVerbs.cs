@@ -12,7 +12,7 @@ namespace Shoddy.Compiler;
 /// mill wraps `run` and `dap` in the window and audio stack it alone
 /// references; the headless build carries no such reference and refuses
 /// those two verbs by name. Everything else — flag stripping, command
-/// parsing, the pure verbs (lex, gen, weave, machine, library,
+/// parsing, the pure verbs (lex, check, gen, weave, machine, library,
 /// manifest), the error report — lives here, written once. That single
 /// implementation is what makes the two builds one mill: byte-identical
 /// artifacts for every verb they share is an acceptance criterion, and
@@ -170,7 +170,7 @@ public static class MillVerbs
         if (args.Length == 0) return null;
         string cmd;
         string[] rest;
-        if (args[0] is "run" or "lex" or "weave" or "machine" or "gen" or "manifest" or "library")
+        if (args[0] is "run" or "lex" or "check" or "weave" or "machine" or "gen" or "manifest" or "library")
         {
             cmd = args[0];
             rest = args[1..];
@@ -228,6 +228,7 @@ public static class MillVerbs
             "       mill library [--debug] FOLDER... -o FILE.dll [--sources REL]\n" +
             "       mill gen FILE.shoddy\n" +
             "       mill gen --library [--debug] FOLDER... [-o FILE.cs] [--sources REL]\n" +
+            "       mill check FILE.shoddy   every type error, as file:line:column: error: text\n" +
             "       mill lex FILE.shoddy\n" +
             "       mill manifest [--write | --inputs [-o DIR] | --gate MODE] [--mode MODE] TARGET\n" +
             "       any verb: --lib FILE.dll names a compiled library Includes resolve against;\n" +
@@ -239,6 +240,9 @@ public static class MillVerbs
     /// are the callers' own because only the full mill can serve them.</summary>
     public static int RunPure(Command cmd, Options opt)
     {
+        // check writes nothing, so it waits on no writer: the editor runs
+        // it on every save, while a build of the same file may be going.
+        if (cmd.Verb == "check") return Check(cmd.File, opt);
         // Two projects in one solution both drive the mill at the same
         // target under parallel MSBuild; serialize per target so the
         // second writer waits instead of crashing on a file in use.
@@ -350,20 +354,50 @@ public static class MillVerbs
         return Path.Combine(debug ? Path.Combine(bin, "debug") : bin, file);
     }
 
-    /// <summary>The mill's own pipeline: read with machine resolution,
-    /// seed, parse, lint. Warnings go to stderr — they never stop a
-    /// build, and stdout belongs to the program. Unknown words are
-    /// errors: nothing legitimate survives resolution, and runtime would
-    /// die at the same spot with less context. With <paramref name="debug"/>,
-    /// every Include resolves to its instrumented weave.</summary>
-    public static (ShoddyProgram, MachineSet) ParseWithMachines(string file, Options opt, bool debug = false)
+    /// <summary>Read with machine resolution, seed, parse, lint.</summary>
+    static (ShoddyProgram, MachineSet, Lint.Result) Read(string file, Options opt, bool debug)
     {
         var machines = new MachineSet(debug, opt.LibrariesFor(debug));
         List<Line> lines = Lexer.ReadProgram(file, (p, q) => MachineResolve.Resolve(machines, p, q));
         var prog = new ShoddyProgram();
         machines.SeedInto(prog);
         ShoddyProgram parsed = Parser.Parse(lines, prog);
-        Lint.Result lint = Lint.Run(parsed, lines);
+        return (parsed, machines, Lint.Run(parsed, lines));
+    }
+
+    /// <summary>`mill check`: every problem that would refuse a build,
+    /// each on stderr as <c>file:line:column: error: text</c>, where every
+    /// verb prints its messages, and nothing else. Writes no file; exits 1 on any problem, else 0. The
+    /// editor runs it on save.</summary>
+    public static int Check(string file, Options opt)
+    {
+        string main = Path.GetFullPath(file);
+        List<TypeMessage> ms;
+        try
+        {
+            (ShoddyProgram parsed, _, Lint.Result lint) = Read(file, opt, debug: false);
+            ms = lint.UnknownWords.Count > 0
+                ? lint.UnknownWords.Select(u => new TypeMessage(u.Item2 ?? main, u.Item3, 1, u.Item1)).ToList()
+                : TypeChecker.Check(parsed, main);
+        }
+        catch (ShoddyError e)
+        {
+            ms = new() { new TypeMessage(e.File ?? main, Math.Max(e.Line, 1), 1, e.Message) };
+        }
+        foreach (TypeMessage m in ms) Console.Error.WriteLine(m);
+        return ms.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>The mill's own pipeline: read with machine resolution,
+    /// seed, parse, lint, check. Warnings go to stderr — they never stop a
+    /// build, and stdout belongs to the program. Unknown words are
+    /// errors: nothing legitimate survives resolution, and runtime would
+    /// die at the same spot with less context. A checker message refuses
+    /// the build too. With <paramref name="debug"/>, every Include
+    /// resolves to its instrumented weave.</summary>
+    public static (ShoddyProgram, MachineSet) ParseWithMachines(string file, Options opt, bool debug = false)
+    {
+        (ShoddyProgram parsed, MachineSet machines, Lint.Result lint) = Read(file, opt, debug);
         if (!opt.LintOff)
         {
             foreach (string w in lint.Warnings)
@@ -391,6 +425,7 @@ public static class MillVerbs
             (string m0, string? f0, int l0) = lint.UnknownWords[0];
             throw new ShoddyError(l0, f0, m0);
         }
+        TypeChecker.Gate(parsed, Path.GetFullPath(file));
         return (parsed, machines);
     }
 

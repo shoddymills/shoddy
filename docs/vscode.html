@@ -23,7 +23,7 @@
 <header class="mast">
 <p class="eyebrow">Shoddy Documentation</p>
 <h1 id="vscode">VS Code</h1>
-<p class="kicker">Highlighting, snippets, debugging and mill commands, with a Run button</p>
+<p class="kicker">Highlighting, snippets, type errors on save, debugging and mill commands, with a Run button</p>
 </header>
 
 <p>This page covers everything about writing Shoddy in VS Code: installing
@@ -283,6 +283,18 @@ on.</td></tr>
 <tr><td><strong>Show Generated C#</strong></td><td>Opens the C# the weave
 produces, to read.</td></tr>
 </table>
+<p id="check"><strong>Type errors on save.</strong> Each time you save a
+<code>.shoddy</code> file, the extension runs <code>mill check</code> on it
+and puts every type error in the Problems panel
+(<code>Cmd+Shift+M</code> / <code>Ctrl+Shift+M</code>), each at its file,
+line and column, with a squiggle under the word. They are the errors a
+build of the file would stop on, and <code>mill check</code> at the command
+line prints the same ones. An error in a file the program includes shows in
+that file. Fix it and save, and it leaves the panel. Files already open
+when VS Code starts are checked straight away. If the mill cannot check at
+all, the reason is in the <em>Shoddy</em> output channel. Each message is
+explained, with its fix, on <a href="errors.html#types">the errors
+page</a>.</p>
 <p>Work on the mill itself happens at the command line, with the build
 wrapper: <code>./build.sh build</code> builds the mill under
 <code>artifacts/</code>, and <code>./build.sh test</code> proves it still passes
@@ -293,23 +305,24 @@ Toolchain page</a> lists every command.</p>
 <p>Nothing to configure here. This section explains what the extension does
 with <code>SHODDYLIB</code> on your behalf, and matters only if you decide to
 set one yourself.</p>
-<p>The extension invokes <code>mill</code> five different ways (Run, Weave,
-Machine, Show Generated C#, and F5 Debug), and they do not all receive
+<p>The extension invokes <code>mill</code> six different ways (Run, Weave,
+Machine, Show Generated C#, the check on save, and F5 Debug), and they do
+not all receive
 environment variables the same way. (An environment variable is a named
 setting the operating system hands to a program when it starts.)
 Weave and Machine go through VS Code's integrated
 terminal, which picks up <code>terminal.integrated.env.*</code> from
 workspace settings. Run and F5 Debug open a terminal window of the
-operating system's own, and Show Generated C# runs the mill directly from
-the extension host (the background process that runs extensions). Those
-three inherit <strong>only</strong> the environment the VS Code process
+operating system's own, and Show Generated C# and the check on save run
+the mill directly from the extension host (the background process that runs
+extensions). Those four inherit <strong>only</strong> the environment the VS Code process
 itself was launched with, plus what the extension adds. That split is a
 trap: a <code>SHODDYLIB</code> set in workspace settings makes Weave work
 while silently breaking Run and F5 on the first Include-using program.</p>
 <p>The extension now closes that gap itself. It points <code>SHODDYLIB</code>
 at its own bundled machines by both routes at once (a terminal environment
-collection for the terminal commands, and an explicit environment for the two
-processes it spawns), so all five behave identically with no setup.</p>
+collection for the terminal commands, and an explicit environment for the
+processes it spawns), so all six behave identically with no setup.</p>
 <p>If you set <code>SHODDYLIB</code> yourself, the extension uses yours
 everywhere. Set it where the VS Code <em>process</em>
 will see it: a User environment variable on Windows, a shell-profile
@@ -320,10 +333,11 @@ environment variables once, at launch. Setting it in a workspace's
 <code>terminal.integrated.env</code> reopens exactly the split described
 above, so do not.</p>
 <p>One other environment variable the mill reads: <code>SHODDY_LINT</code>,
-set to anything, turns on the weave-time accessor-shadowing warning. The same
-launch rules apply: set it where the VS Code process will see it if you want
-F5 and &#9654; Run to lint alike. What it warns about, and why it is off by default,
-is on <a href="build.html#testing">the Toolchain page</a>.</p>
+set to <code>0</code>, silences the linter's warnings, as
+<code>--no-lint</code> does. The same launch rules apply: set it where the
+VS Code process will see it if you want F5 and &#9654; Run to agree. It never
+silences an error, and type errors are errors. What the linter warns about
+is on <a href="build.html#linter">the Toolchain page</a>.</p>
 
 <h2 id="interactive">6. Interactive programs <span class="badge info">Usage &middot; nothing to configure</span></h2>
 <p>Run File and <code>F5</code> both give the program a terminal window of

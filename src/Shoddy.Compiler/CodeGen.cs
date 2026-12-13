@@ -292,8 +292,11 @@ public sealed class CodeGen
             // reference); each word with its stack effect when the linter
             // could infer one, so downstream programs get their machine
             // calls depth-checked without reading the source; and each
-            // type it declares.
-            W($"[ShoddyMachine({StrLit(ownFile == null ? "" : Path.GetFileName(ownFile))})]");
+            // type it declares. Each word and field carries its type, as the
+            // type checker found it, so a program that includes the machine
+            // is checked against it without reading the source.
+            if (!prog.Checked) TypeChecker.Check(prog, ownFile);
+            W($"[ShoddyMachine({StrLit(ownFile == null ? "" : Path.GetFileName(ownFile))}, Typed = true)]");
             if (deps != null)
                 foreach (MachineInfo dm in deps)
                     W($"[ShoddyDependsOn({StrLit(dm.ClassName)})]");
@@ -301,23 +304,27 @@ public sealed class CodeGen
             foreach ((string name, string id) in defIds)
             {
                 if (!DeclaredHere(name)) continue;
+                string type = prog.DefTypes.TryGetValue(name, out string? dt) ? $", Type = {StrLit(dt)}" : "";
                 if (fx.TryGetValue(name, out Lint.DefEffect e))
                 {
                     manifestDefs.Add((name, id, e));
-                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)}, Pops = {e.Pops}, Pushes = {e.Pushes})]");
+                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)}, Pops = {e.Pops}, Pushes = {e.Pushes}{type})]");
                 }
                 else
                 {
                     manifestDefs.Add((name, id, null));
-                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)})]");
+                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)}{type})]");
                 }
             }
             foreach (TypeDef t in prog.Types)
             {
                 if (!DeclaredHere(t.Name)) continue;
                 manifestTypes.Add(t);
+                string union = t.Union == null ? ""
+                    : $", Union = {StrLit(t.Union)}, UnionDisp = {StrLit(UnionDisp(t.Union))}";
                 W($"[ShoddyType({StrLit(t.Name)}, {StrLit(t.Disp ?? t.Name)}, " +
-                  $"{StrLit(typeField[t.Name])}, {StrArr(t.Fields)}, {StrArr(t.FDisp)})]");
+                  $"{StrLit(typeField[t.Name])}, {StrArr(t.Fields)}, {StrArr(t.FDisp)}, " +
+                  $"FieldTypes = {StrArr(FieldTexts(t))}{union})]");
             }
             W($"public static class {machineClass}");
         }
@@ -649,15 +656,26 @@ public sealed class CodeGen
         };
         if (deps != null)
             foreach (MachineInfo dm in deps) info.DependsOn.Add(dm.ClassName);
+        info.Typed = true;
         foreach ((string name, string id, Lint.DefEffect? e) in manifestDefs)
         {
             info.Defs[name] = id;
             if (e != null) info.DefEffects[name] = (e.Value.Pops, e.Value.Pushes);
+            if (prog.DefTypes.TryGetValue(name, out string? dt)) info.DefTypes[name] = dt;
         }
+        // The shapes as a program reading the DLL would build them: the
+        // field types as text, every Type in them by its declared name.
         foreach (TypeDef t in manifestTypes)
-            info.Types[t.Name] = (typeField[t.Name], t);
+            info.AddType(t.Name, t.Disp ?? t.Name, typeField[t.Name], t.Fields, t.FDisp,
+                         FieldTexts(t), t.Union ?? "", t.Union == null ? "" : UnionDisp(t.Union));
         return info;
     }
+
+    string[] FieldTexts(TypeDef t) =>
+        prog.FieldTypeTexts.TryGetValue(t.Name, out string[]? texts) ? texts : t.Fields.Select(_ => "").ToArray();
+
+    string UnionDisp(string union) =>
+        prog.Unions.TryGetValue(union, out UnionDef? u) ? u.Disp ?? u.Name : union;
 
     void EmitNode(Node n, Scope sc, string? tailDef)
     {

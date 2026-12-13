@@ -383,14 +383,21 @@ public static class MillVerbs
         }
         catch (ShoddyError e)
         {
-            // The place the parser refused: the token at fault, or the
-            // first token of the line when no one token is.
-            string at = e.File ?? main;
-            int line = Math.Max(e.Line, 1);
-            ms = new() { new TypeMessage(at, line, e.Col > 0 ? e.Col : FirstColumn(at, line), e.Message) };
+            ms = new() { Placed(e, main) };
         }
         foreach (TypeMessage m in ms) Console.Error.WriteLine(m);
         return ms.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>A refusal before the checker, placed as <c>mill check</c>
+    /// prints it and a debug launch shows it: at the token at fault, or at
+    /// the first token of the line when no one token is, in the file that
+    /// holds it, or in <paramref name="main"/> when it names none.</summary>
+    public static TypeMessage Placed(ShoddyError e, string main)
+    {
+        string at = e.File ?? main;
+        int line = Math.Max(e.Line, 1);
+        return new TypeMessage(at, line, e.Col > 0 ? e.Col : FirstColumn(at, line), e.Message);
     }
 
     /// <summary>The column of the first token on a line of a file, counted

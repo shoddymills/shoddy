@@ -91,10 +91,23 @@ public static class DapServer
             // program steps into every machine it calls, and a
             // breakpoint in a machine's source binds.
             MachineSet machines = MachineSet.Default(debug: true);
-            List<Line> lines = Lexer.ReadProgram(program, (p, q) => MachineResolve.Resolve(machines, p, q));
-            var prog = new ShoddyProgram();
-            machines.SeedInto(prog);
-            ShoddyProgram parsed = Parser.Parse(lines, prog);
+            List<Line> lines;
+            ShoddyProgram parsed;
+            try
+            {
+                lines = Lexer.ReadProgram(program, (p, q) => MachineResolve.Resolve(machines, p, q));
+                var prog = new ShoddyProgram();
+                machines.SeedInto(prog);
+                parsed = Parser.Parse(lines, prog);
+            }
+            catch (ShoddyError e) when (e.Line > 0)
+            {
+                // A refusal before the checker, placed as mill check
+                // places it. One with no line (the program itself cannot
+                // be opened) has no place to give.
+                TypeMessage m = MillVerbs.Placed(e, Path.GetFullPath(program));
+                throw new ShoddyError(m.Line, m.File, m.Text) { Col = m.Col };
+            }
             // And lint it, for the unknown words the weave would
             // otherwise turn into a runtime failure at whatever line
             // happened to reach them — a debugger that launches a

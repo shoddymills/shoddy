@@ -87,18 +87,27 @@ public static class Lexer
     /// includes: an AS covers the surface of the file it names and nothing
     /// further, so a name never depends on who included the includer, and
     /// a file's spelling never depends on its dependencies' include
-    /// lists.</summary>
+    /// lists.
+    ///
+    /// <paramref name="from"/> is the Include that named this file: its
+    /// file name's token, in the file that holds it. A file that cannot be
+    /// opened is refused there. The main file has none, and its refusal
+    /// has no place.</summary>
     static void ReadFile(string path, List<Line> lines, Dictionary<string, string?> included,
-                         Func<string, string?, bool>? externalInclude = null, string? qual = null)
+                         Func<string, string?, bool>? externalInclude = null, string? qual = null,
+                         (Token Name, string In)? from = null)
     {
         if (included.ContainsKey(path)) return;      // include-once semantics
         included[path] = qual;
 
+        ShoddyError CannotOpen() => from is (Token name, string holder)
+            ? new ShoddyError(name.Line, holder, $"cannot open '{path}'") { Col = name.Col }
+            : new ShoddyError(0, $"cannot open '{path}'");
         string[] raw;
         try { raw = File.ReadAllLines(path); }
-        catch (IOException) { throw new ShoddyError(0, $"cannot open '{path}'"); }
-        catch (UnauthorizedAccessException) { throw new ShoddyError(0, $"cannot open '{path}'"); }
-        catch (SystemException) when (!File.Exists(path)) { throw new ShoddyError(0, $"cannot open '{path}'"); }
+        catch (IOException) { throw CannotOpen(); }
+        catch (UnauthorizedAccessException) { throw CannotOpen(); }
+        catch (SystemException) when (!File.Exists(path)) { throw CannotOpen(); }
 
         for (int lineno = 1; lineno <= raw.Length; lineno++)
         {
@@ -130,13 +139,26 @@ public static class Lexer
             // here, optionally under a namespace prefix.
             if (!toks[0].IsStr && toks[0].Text == "INCLUDE")
             {
-                bool bare = toks.Count == 2;
-                bool qualified = toks.Count == 4 && !toks[2].IsStr &&
-                                 toks[2].Text == "AS" && !toks[3].IsStr;
-                if (indent != 0 || !toks[1].IsStr || !(bare || qualified))
-                    throw new ShoddyError(start, path,
-                        "expected INCLUDE \"FILE\" or INCLUDE \"FILE\" AS NAMESPACE "
-                        + "at left margin");
+                // A word out of place is the fault, and the refusal is
+                // placed at it: a file name not quoted, a word where AS
+                // goes, a namespace quoted, a word after the namespace. An
+                // Include off the margin, or with nothing where a word must
+                // follow, is the whole line's.
+                Token? fault = null;
+                bool whole = indent != 0 || toks.Count < 2 || toks.Count == 3 && IsAs(toks[2]);
+                if (whole) { }
+                else if (!toks[1].IsStr) fault = toks[1];
+                else if (toks.Count > 2 && !IsAs(toks[2])) fault = toks[2];
+                else if (toks.Count > 3 && toks[3].IsStr) fault = toks[3];
+                else if (toks.Count > 4) fault = toks[4];
+                if (whole || fault != null)
+                {
+                    const string shape = "expected INCLUDE \"FILE\" or INCLUDE \"FILE\" AS NAMESPACE at left margin";
+                    throw fault == null
+                        ? new ShoddyError(start, path, shape)
+                        : new ShoddyError(fault.Line, path, shape) { Col = fault.Col };
+                }
+                bool qualified = toks.Count == 4;
                 string name = toks[1].Text;
                 // A namespace covers the surface of the file it names, and
                 // nothing further: an AS does not reach into what that file
@@ -175,13 +197,25 @@ public static class Lexer
                     throw new ShoddyError(start, path,
                         $"'{name}' is included twice under different namespaces "
                         + $"({Show(had)} and {Show(sub)})");
-                if (externalInclude != null && !included.ContainsKey(cand) &&
-                    externalInclude(cand, sub))
+                bool external;
+                try
+                {
+                    external = externalInclude != null && !included.ContainsKey(cand) &&
+                               externalInclude(cand, sub);
+                }
+                catch (ShoddyError e) when (e.Line == 0 && e.File == null)
+                {
+                    // The resolver knows the machine, not where the program
+                    // names it: a machine it cannot supply is refused at
+                    // the file name of the Include.
+                    throw new ShoddyError(toks[1].Line, path, e.Message) { Col = toks[1].Col };
+                }
+                if (external)
                 {
                     included[cand] = sub;        // satisfied by a machine DLL
                     continue;
                 }
-                ReadFile(cand, lines, included, externalInclude, sub);
+                ReadFile(cand, lines, included, externalInclude, sub, (toks[1], path));
                 continue;                        // the directive itself is consumed
             }
 
@@ -390,6 +424,8 @@ public static class Lexer
     }
 
     static string Show(string? qual) => qual == null ? "unqualified" : $"AS {qual}";
+
+    static bool IsAs(Token t) => !t.IsStr && t.Text == "AS";
 
     /// <summary>A namespace must be a plain word: it is pasted onto every
     /// name the file declares, so anything the lexer treats specially — a

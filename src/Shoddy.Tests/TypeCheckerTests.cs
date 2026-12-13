@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Shoddy.Compiler;
 using Shoddy.Devil;
@@ -990,6 +991,61 @@ public class TypeCheckerTests
         }
     }
 
+    [Fact]
+    public void S1_38_ALanguageTypeNameIsRefusedInAFileIncludedUnderANamespace()
+    {
+        string Refusal(string file)
+        {
+            (int code, _, string err) = Mill("check", file);
+            Assert.Equal(1, code);
+            return Lines(err).Single();
+        }
+        foreach (string name in new[] { "Option", "result", "SOME", "None", "ok", "Err", "InputText", "scribblerraw" })
+            foreach ((string decl, int col) in new[] { ($"Type {name}", 6), ($"Type Kind = Other | {name}", 21) })
+            {
+                string body = decl.Contains('=') ? J(decl) : J(decl, "    Inner As Number");
+                string text = $"duplicate definition of {name.ToUpperInvariant()}. It is already declared as Type";
+                // In the main file, as before.
+                string own = Write(body + J("", "Def Main()", "    Print(1)"));
+                Assert.Equal($"{own}:1:{col}: error: {text}", Refusal(own));
+                // In a file included under a namespace: the same, in that file.
+                string main = Write(J("Include \"kinds.shoddy\" As K", "", "Def Main()", "    Print(1)"));
+                string kinds = Path.Combine(Path.GetDirectoryName(main)!, "kinds.shoddy");
+                File.WriteAllText(kinds, body);
+                Assert.Equal($"{kinds}:1:{col}: error: {text}", Refusal(main));
+            }
+
+        // Only a Type or a constructor: a Def of one of these names in a
+        // namespaced file is the namespace's own, as before.
+        string m2 = Write(J("Include \"words.shoddy\" As W", "", "Def Main()", "    Print(1)"));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(m2)!, "words.shoddy"),
+            J("Def Some(n As Number) As Number", "    n"));
+        (int ok, _, string okErr) = Mill("check", m2);
+        Assert.Equal((0, ""), (ok, okErr));
+    }
+
+    [Fact]
+    public void S1_39_ATypeCannotBeNamedOf()
+    {
+        foreach (string name in new[] { "Of", "of", "OF" })
+        {
+            var (_, ms, file) = Check(J($"Type {name}", "    Inner As Number", "", "Def Main()", "    Print(1)"));
+            TypeMessage m = Assert.Single(ms);
+            Assert.Equal((file, 1, 6, $"a Type cannot be named {name}, which an annotation already gives a meaning"),
+                (m.File, m.Line, m.Col, m.Text));
+        }
+
+        // A constructor of a sum type is a Type.
+        var ctor = Check(J(
+            "Type Shape = Circle(R As Number) | Of(W As Number)",
+            "",
+            "Def Main()",
+            "    Print(1)"));
+        TypeMessage c = Assert.Single(ctor.Messages);
+        Assert.Equal((ctor.File, 1, 36, "a Type cannot be named Of, which an annotation already gives a meaning"),
+            (c.File, c.Line, c.Col, c.Text));
+    }
+
     // ---- S2: a missing case in a match on a sum type ---------------------
 
     [Fact]
@@ -1319,6 +1375,209 @@ public class TypeCheckerTests
         Assert.Equal(1, libCode);
         Assert.Equal("", libOut);
         Assert.Equal(both.Append("ERROR: " + ending), Errors(libErr));
+    }
+
+    /// <summary>The real mill, started as the terminal starts it: its exit
+    /// code and what it printed on stderr. <paramref name="lib"/> names the
+    /// machine sources' folder, the checkout's own when null.</summary>
+    static (int Code, string Err) RealMill(string? lib, params string[] args)
+    {
+        var psi = new ProcessStartInfo("dotnet") { WorkingDirectory = Path.GetDirectoryName(args[^1])! };
+        psi.ArgumentList.Add(TestHost.MillDll);
+        foreach (string a in args) psi.ArgumentList.Add(a);
+        psi.Environment["SHODDYLIB"] = lib ?? Path.Combine(RepoRoot.Dir, "machines");
+        psi.Environment.Remove("SHODDYLIBBIN");
+        (int code, _, string err) = ProcessRun.Capture(psi);
+        return (code, err.Replace("\r\n", "\n"));
+    }
+
+    /// <summary>A debug launch through the real mill, as the editor's
+    /// adapter starts it: whether it launched, and the message the editor
+    /// shows when it did not.</summary>
+    static (bool Launched, string? Message) DebugLaunch(string prog)
+    {
+        using var s = PerchSession.Start(Path.GetDirectoryName(prog)!, prog);
+        s.Request("launch", new Dictionary<string, object?> { ["program"] = prog });
+        bool launched;
+        string? message;
+        using (JsonDocument r = s.WaitForResponse("launch"))
+        {
+            launched = r.RootElement.GetProperty("success").GetBoolean();
+            message = r.RootElement.TryGetProperty("message", out JsonElement m) ? m.GetString() : null;
+        }
+        s.Finish();
+        return (launched, message);
+    }
+
+    [Fact]
+    public void S5_10_CheckPrintsAMissingIncludeAtItsFileNameInTheFileThatHoldsIt()
+    {
+        // In the main file.
+        string f = Write(J("' the parts", "Include \"nope.shoddy\"", "", "Def Main()", "    Print(1)"));
+        string dir = Path.GetDirectoryName(f)!;
+        string want = $"{f}:2:9: error: cannot open '{Path.Combine(dir, "nope.shoddy")}'";
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal(1, code);
+        Assert.Equal(want, Lines(err).Single());
+
+        // In an included file, under a namespace.
+        string main = Write(J("Include \"part.shoddy\"", "", "Def Main()", "    Part()"));
+        string d2 = Path.GetDirectoryName(main)!;
+        string part = Path.Combine(d2, "part.shoddy");
+        File.WriteAllText(part, J("Def Part()", "    Print(1)", "", "Include \"gone.shoddy\" As G"));
+        (int c2, _, string e2) = Mill("check", main);
+        Assert.Equal(1, c2);
+        Assert.Equal($"{part}:4:9: error: cannot open '{Path.Combine(d2, "gone.shoddy")}'", Lines(e2).Single());
+
+        // A name that is a folder cannot be opened either.
+        string g = Write(J("Include \"sub.shoddy\"", "", "Def Main()", "    Print(1)"));
+        string sub = Path.Combine(Path.GetDirectoryName(g)!, "sub.shoddy");
+        Directory.CreateDirectory(sub);
+        (int c3, _, string e3) = Mill("check", g);
+        Assert.Equal(1, c3);
+        Assert.Equal($"{g}:1:9: error: cannot open '{sub}'", Lines(e3).Single());
+
+        // A build prints the place in its own form.
+        (int bc, _, string berr) = Mill("weave", f, "-o", Path.Combine(dir, "out"));
+        Assert.Equal(1, bc);
+        Assert.Equal($"ERROR (prog.shoddy:2): cannot open '{Path.Combine(dir, "nope.shoddy")}'", Lines(berr).Single());
+
+        // The real mill places it the same way.
+        (int rc, string rerr) = RealMill(null, "check", f);
+        Assert.Equal(1, rc);
+        Assert.Equal(want, Lines(rerr).Single());
+
+        // An Include of a machine in no compiled library is placed at its
+        // file name too.
+        string lib = Path.Combine(dir, "lib");
+        Directory.CreateDirectory(lib);
+        File.WriteAllText(Path.Combine(lib, "lonely.shoddy"), J("Def Lonely()", "    Print(1)"));
+        string h = Path.Combine(dir, "machined.shoddy");
+        File.WriteAllText(h, J("Def Main()", "    Lonely()", "", "Include \"lonely.shoddy\""));
+        (int mc, string merr) = RealMill(lib, "check", h);
+        Assert.Equal(1, mc);
+        Assert.StartsWith($"{h}:4:9: error: machine lonely.shoddy is in no compiled library", Lines(merr).Single());
+    }
+
+    [Fact]
+    public void S5_11_CheckPrintsARefusalThatOneTokenCausesAtThatToken()
+    {
+        const string include = "expected INCLUDE \"FILE\" or INCLUDE \"FILE\" AS NAMESPACE at left margin";
+        const string let = "expected LET NAME = expression";
+        const string type = "expected TYPE NAME or TYPE NAME = VARIANT | ...";
+        void At(string main, string file, int line, int col, string text)
+        {
+            (int code, _, string err) = Mill("check", main);
+            Assert.Equal(1, code);
+            Assert.Equal($"{file}:{line}:{col}: error: {text}", Lines(err).Single());
+        }
+        (string Src, int Col, string Text)[] faults =
+        {
+            ("Include q.shoddy", 9, include),                // a file name not quoted
+            ("Include \"q.shoddy\" Under Q", 20, include),   // a word where As goes
+            ("Include \"q.shoddy\" Under", 20, include),
+            ("Include \"q.shoddy\" As \"Q\"", 23, include),  // a namespace quoted
+            ("Include \"q.shoddy\" As Q R", 25, include),    // a word after the namespace
+            ("Let x 5 + 1", 7, let),                        // a top-level Let with no =
+            ("Type P Q", 8, type),                          // a word after a Type's name
+            ("Type P Q = A | B", 8, type),
+        };
+        foreach ((string src, int col, string text) in faults)
+        {
+            // In the main file.
+            string f = Write(J(src, "", "Def Main()", "    Print(1)"));
+            At(f, f, 1, col, text);
+            // In an included file.
+            string main = Write(J("Include \"part.shoddy\"", "", "Def Main()", "    Print(1)"));
+            string part = Path.Combine(Path.GetDirectoryName(main)!, "part.shoddy");
+            File.WriteAllText(part, J("Def Part()", "    Print(1)", "", src));
+            At(main, part, 4, col, text);
+        }
+
+        // A Let with no = inside a Def, in the main file and in an included one.
+        string inDef = J("Def Part()", "    Let x 5 + 1", "    Print(x)");
+        string g = Write(inDef + J("", "Def Main()", "    Part()"));
+        At(g, g, 2, 11, let);
+        string m2 = Write(J("Include \"part.shoddy\"", "", "Def Main()", "    Part()"));
+        string p2 = Path.Combine(Path.GetDirectoryName(m2)!, "part.shoddy");
+        File.WriteAllText(p2, inDef);
+        At(m2, p2, 2, 11, let);
+    }
+
+    [Fact]
+    public void S5_12_ACaseWithNothingAfterItIsAMessageNotACrash()
+    {
+        string f = Write(J("Def Main()", "    Print(F(1))", "", "Def F(o)", "    Select Case o", "        Case", "            0"));
+        string dir = Path.GetDirectoryName(f)!;
+        string want = $"{f}:6:9: error: malformed CASE";
+
+        // mill check, in process and the real mill.
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal((1, want), (code, Lines(err).Single()));
+        (int rc, string rerr) = RealMill(null, "check", f);
+        Assert.Equal((1, want), (rc, Lines(rerr).Single()));
+
+        // A build, in process and the real mill's run.
+        (int bc, _, string berr) = Mill("weave", f, "-o", Path.Combine(dir, "out"));
+        Assert.Equal((1, "ERROR (prog.shoddy:6): malformed CASE"), (bc, Lines(berr).Single()));
+        (int runc, string runerr) = RealMill(null, "run", f);
+        Assert.Equal(1, runc);
+        Assert.Contains("ERROR (prog.shoddy:6): malformed CASE", runerr);
+
+        // A debug launch is refused with the message, and the mill lives
+        // to answer it.
+        Assert.Equal((false, want), DebugLaunch(f));
+
+        // An Include with nothing after it is a message too.
+        string g = Write(J("Include", "", "Def Main()", "    Print(1)"));
+        string bare = $"{g}:1:1: error: expected INCLUDE \"FILE\" or INCLUDE \"FILE\" AS NAMESPACE at left margin";
+        (int gc, _, string gerr) = Mill("check", g);
+        Assert.Equal((1, bare), (gc, Lines(gerr).Single()));
+        (int grc, string grerr) = RealMill(null, "check", g);
+        Assert.Equal((1, bare), (grc, Lines(grerr).Single()));
+        Assert.Equal((false, bare), DebugLaunch(g));
+    }
+
+    [Fact]
+    public void S5_13_ADebugLaunchShowsTheProblemAsMillCheckPrintsIt()
+    {
+        // What a launch shows: the first line mill check prints, and how many
+        // more there are.
+        void Same(string prog, string? first = null)
+        {
+            (_, _, string err) = Mill("check", prog);
+            string[] lines = Lines(err);
+            if (first != null) Assert.Equal(first, lines[0]);
+            string want = lines.Length == 1
+                ? lines[0]
+                : $"{lines[0]} (and {lines.Length - 1} more: mill check lists them)";
+            Assert.Equal((false, want), DebugLaunch(prog));
+        }
+
+        // A type error in the main file.
+        string a = Write(J("Def Main()", "    Print(1 + \"a\")"));
+        Same(a, $"{a}:2:13: error: expected Number, found String");
+
+        // A type error in an included file.
+        string b = Write(J("Include \"typed.shoddy\"", "", "Def Main()", "    Print(1)"));
+        string typed = Path.Combine(Path.GetDirectoryName(b)!, "typed.shoddy");
+        File.WriteAllText(typed, J("Def Other()", "    Print(1)", "    Print(2)", "    Print(1 + \"a\")"));
+        Same(b, $"{typed}:4:13: error: expected Number, found String");
+
+        // A parse error in an included file.
+        string c = Write(J("Include \"part.shoddy\"", "", "Def Main()", "    Print(1)"));
+        string part = Path.Combine(Path.GetDirectoryName(c)!, "part.shoddy");
+        File.WriteAllText(part, J("Def Other()", "    Print(1 + )"));
+        Same(c, $"{part}:2:15: error: unexpected ')' in expression");
+
+        // A refusal of a whole line, at its first token.
+        string d = Write(J("Def Main()", "    Print(1)", "  Let x = 2"));
+        Same(d);
+        Assert.StartsWith($"{d}:3:3: error: ", DebugLaunch(d).Message);
+
+        // Two problems: the first, and the count of the rest.
+        string e = Write(J("Def Main()", "    Print(Nowhere(1))", "", "Def Two()", "    Print(1 + \"a\")"));
+        Same(e, $"{e}:2:11: error: unknown word: NOWHERE");
     }
 
     [Fact]

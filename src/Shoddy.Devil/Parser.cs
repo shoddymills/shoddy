@@ -140,6 +140,13 @@ public sealed class Parser
         string full = ShoddyProgram.Qualify(l.Qual, name);
         if (!redef)
         {
+            // The language's own Types and constructors are spoken for in
+            // every namespace: the name as written decides, so a file
+            // included AS Q cannot declare a Type Option of its own any
+            // more than the main file can.
+            if (kind == "Type" && l.Qual != null && Prelude.IsOwnName(name))
+                throw Die(l, at, $"duplicate definition of {name}. It is " +
+                             $"already declared as {prog.DescribeSite(name)}");
             // A sum type's name is spoken for as its constructors are:
             // Option and Result, and every sum type declared before.
             if (prog.HasDef(full) || prog.FindType(full) != null ||
@@ -157,6 +164,17 @@ public sealed class Parser
         prog.RecordSite(full, kind, l.File, l.LineNo);
         prog.NoteBare(name, full);
         return full;
+    }
+
+    /// <summary>"expected LET NAME = expression", placed at the word that
+    /// stands where the = goes. With no word there, or no name before it,
+    /// no one token is at fault and the refusal is the whole line's.</summary>
+    static ShoddyError BadLet(Line l)
+    {
+        const string shape = "expected LET NAME = expression";
+        return l.Toks.Count > 2 && !Is(l.Toks[1], "=") && !Is(l.Toks[2], "=")
+            ? Die(l, l.Toks[2], shape)
+            : Die(l, shape);
     }
 
     /// <summary>Stamp a node with where its token was written, so the
@@ -690,7 +708,7 @@ public sealed class Parser
      * guard may follow), or PREPEND( — judged by spelling, before any
      * binding of that name, so the patterns cannot be shadowed. */
     static bool IsListPatStart(Line c) =>
-        (Is(c.Toks[1], "EMPTY") && (c.Toks.Count == 2 || Is(c.Toks[2], "WHERE"))) ||
+        (c.Toks.Count > 1 && Is(c.Toks[1], "EMPTY") && (c.Toks.Count == 2 || Is(c.Toks[2], "WHERE"))) ||
         (c.Toks.Count > 2 && Is(c.Toks[1], "PREPEND") && Is(c.Toks[2], "("));
 
     /* SELECT CASE — classic BASIC value matching, as an expression.
@@ -727,6 +745,9 @@ public sealed class Parser
             if (!Is(c.Toks[0], "CASE"))
                 throw Die(c, "expected CASE inside SELECT CASE");
             if (hasElse) throw Die(c, c.Toks[0], "CASE after CASE ELSE");
+            // A Case with nothing after it is placed at the Case, the one
+            // token there is.
+            if (c.Toks.Count < 2) throw Die(c, c.Toks[0], MalformedCase(c));
             int cline = c.LineNo;
             Quot? cond = null;
             if (c.Toks.Count == 2 && Is(c.Toks[1], "ELSE"))
@@ -886,7 +907,7 @@ public sealed class Parser
         if (Is(l.Toks[0], "LET"))
         {
             if (l.Toks.Count < 4 || !Is(l.Toks[2], "="))
-                throw Die(l, "expected LET NAME = expression");
+                throw BadLet(l);
             string name = l.Toks[1].Text;
             int lpos = 3;
             CompileExpr(l, ref lpos, 1, outq, sc);
@@ -1169,7 +1190,7 @@ public sealed class Parser
             if (Is(l.Toks[0], "LET"))            // top-level constant
             {
                 if (l.Toks.Count < 4 || !Is(l.Toks[2], "="))
-                    throw Die(l, "expected LET NAME = expression");
+                    throw BadLet(l);
                 Token gtok = l.Toks[1];
                 if (gtok.IsStr || IsNum(gtok, out _) || IsPunct(gtok))
                     throw Die(l, gtok, $"LET expects a name, got '{gtok.Text}'");
@@ -1240,7 +1261,12 @@ public sealed class Parser
     {
         Line l = lines[i];
         if (l.Toks.Count != 2 && !(l.Toks.Count > 3 && Is(l.Toks[2], "=")))
-            throw Die(l, "expected TYPE NAME or TYPE NAME = VARIANT | ...");
+        {
+            // A word after the name that is not = is the fault. A Type
+            // with no name, or with nothing after its =, is the line's.
+            const string shape = "expected TYPE NAME or TYPE NAME = VARIANT | ...";
+            throw l.Toks.Count > 2 && !Is(l.Toks[2], "=") ? Die(l, l.Toks[2], shape) : Die(l, shape);
+        }
         Token tn = l.Toks[1];
         string tname = ClaimName(l, tn, "Type");
 

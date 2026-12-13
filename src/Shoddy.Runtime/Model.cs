@@ -670,6 +670,12 @@ public static class Prelude
         ("RESULT", "Result", new[] { Ok, Err }),
     };
 
+    /// <summary>Whether <paramref name="name"/>, folded, is one of the
+    /// language's own Types or constructors, its two sum types
+    /// included.</summary>
+    public static bool IsOwnName(string name) =>
+        All.Any(t => t.Name == name) || Unions.Any(u => u.Name == name);
+
     static Prelude()
     {
         static TypeExpr N(string s) => TypeExpr.Parse(s);

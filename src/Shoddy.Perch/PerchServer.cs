@@ -241,8 +241,12 @@ public sealed class PerchServer : IDebugSink
                 }
                 catch (ShoddyError e)
                 {
+                    // A problem with a place is shown as mill check prints
+                    // it, so the editor's message names its file and column.
                     string where = e.Line > 0 ? $" (line {e.Line})" : "";
-                    Respond(req, success: false, message: $"ERROR{where}: {e.Message}");
+                    Respond(req, success: false, message: e.IsPlaced
+                        ? ShoddyError.Placed(e.File, e.Line, e.Col, e.Message)
+                        : $"ERROR{where}: {e.Message}");
                     Event("terminated");
                 }
                 break;

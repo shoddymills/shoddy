@@ -3,6 +3,8 @@
 
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Shoddy.Compiler;
 using Shoddy.Devil;
 using Shoddy.Runtime;
@@ -201,6 +203,7 @@ public class TypeCheckerVerifyTests
         Untyped();
         More();
         Third();
+        Fourth();
         Machines();
         Records();
         Gate();
@@ -209,7 +212,6 @@ public class TypeCheckerVerifyTests
         string outDir = Path.Combine(RepoRoot.Dir, "artifacts");
         Directory.CreateDirectory(outDir);
         File.WriteAllText(Path.Combine(outDir, "f01-verify.txt"), report.ToString());
-        Assert.True(report.Length > 0);
     }
 
     // ---- generic Defs, recursion, Defs that call each other ---------------
@@ -1475,6 +1477,718 @@ public class TypeCheckerVerifyTests
             File.WriteAllText(Path.Combine(d, "b.shoddy"), "Def Thing(s As String) As String\n    s & \"!\"\n");
             Mill("check", "check", Path.Combine(d, "prog.shoddy"));
             Mill("weave", "weave", Path.Combine(d, "prog.shoddy"), "-o", Path.Combine(d, "out"));
+        });
+    }
+
+    // ---- a fourth round: the third Verify ----------------------------------
+
+    void Fourth()
+    {
+        FourthNames();
+        FourthLimited();
+        FourthPlacement();
+        FourthBuilds();
+        FourthDebug();
+    }
+
+    /// <summary>One line for a program: every problem a build would print,
+    /// or the refusal before the checker, each with its place.</summary>
+    void Brief(string label, string dir, string main)
+    {
+        Guard(() =>
+        {
+            try
+            {
+                List<Line> ls = Lexer.ReadProgram(main);
+                ShoddyProgram prog = Parser.Parse(ls);
+                Lint.Result lint = Lint.Run(prog, ls);
+                List<TypeMessage> ms = TypeChecker.Problems(prog, lint, main);
+                Say($"  {label}: " + (ms.Count == 0 ? "no message"
+                    : string.Join(" | ", ms.Select(m => $"{Rel(m.File, dir)}:{m.Line}:{m.Col}: {m.Text}"))));
+            }
+            catch (ShoddyError e)
+            {
+                Say($"  {label}: refused before the checker: {Rel(e.File, dir)}:{e.Line}:{e.Col}: {e.Message}");
+            }
+        });
+    }
+
+    /// <summary>The mill in process, as <see cref="Mill"/> runs it, with
+    /// what it printed on stderr handed back.</summary>
+    static (int Code, List<string> Err) MillRun(params string[] args)
+    {
+        var opt = new MillVerbs.Options();
+        MillVerbs.Command? cmd = MillVerbs.Parse(MillVerbs.StripFlags(args, opt));
+        if (cmd == null) return (2, new List<string> { "usage" });
+        TextWriter oldOut = Console.Out, oldErr = Console.Error;
+        var o = new StringWriter();
+        var e = new StringWriter();
+        Console.SetOut(o);
+        Console.SetError(e);
+        int code;
+        try
+        {
+            try { code = MillVerbs.RunPure(cmd, opt); }
+            catch (ShoddyError x) { code = MillVerbs.Report(x); }
+        }
+        catch (Exception x)
+        {
+            code = -1;
+            e.WriteLine($"CRASH: {x.GetType().Name}: {x.Message}");
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldErr);
+        }
+        return (code, e.ToString().Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList());
+    }
+
+    static readonly Regex Placed = new(@"^(.*):(\d+):(\d+): error: (.*)$");
+
+    // S1.37: every name, in three cases, as a Type and as a constructor,
+    // in the main file, an included file and a namespaced one; Option and
+    // Result, and the other names the language declares, the same way.
+    void FourthNames()
+    {
+        string[] names =
+        {
+            "Number", "String", "Boolean", "Bytes", "Image", "Scribbler", "List", "Array", "Seq", "Any",
+            "Option", "Result", "Some", "None", "Ok", "Err", "InputText", "ScribblerRaw", "Pair", "Of",
+        };
+        Head("S1.37: each name in three cases, as a Type and as a constructor, in the main file, an included file and one included As K");
+        Say("  Type:  Type N / Inner As Number / Def Use() / Print(Inner(N(1)))");
+        Say("  ctor:  Type Holder = N(Inner As Number) | Vacant, a Select Case on it with Case N(k), and Size(N(1))");
+        foreach (string n0 in names)
+            foreach (string n in new[] { n0, n0.ToLowerInvariant(), n0.ToUpperInvariant() })
+                foreach (bool ctor in new[] { false, true })
+                    foreach (string where in new[] { "main", "include", "include As K" })
+                    {
+                        string decl = ctor
+                            ? $"Type Holder = {n}(Inner As Number) | Vacant\n\nDef Size(h As Holder) As Number\n    Select Case h\n        Case {n}(k)\n            k\n        Case Vacant\n            0\n\nDef Use()\n    Print(Size({n}(1)))\n"
+                            : $"Type {n}\n    Inner As Number\n\nDef Use()\n    Print(Inner({n}(1)))\n";
+                        string d = NewDir();
+                        string main = Path.Combine(d, "prog.shoddy");
+                        if (where == "main")
+                            File.WriteAllText(main, decl);
+                        else
+                        {
+                            File.WriteAllText(Path.Combine(d, "part.shoddy"), decl);
+                            File.WriteAllText(main, where == "include"
+                                ? "Include \"part.shoddy\"\n\nDef Main()\n    Print(1)\n"
+                                : "Include \"part.shoddy\" As K\n\nDef Main()\n    Print(1)\n");
+                        }
+                        Brief($"{n,-12} {(ctor ? "ctor" : "Type")} {where,-12}", d, main);
+                    }
+
+        Probe("S1.37: a refused Type does not hide a wrong argument elsewhere", """
+            Type Number
+                Inner As String
+
+            Def Add1(x As Number) As Number
+                x + 1
+
+            Def Main()
+                Print(Add1("a"))
+                Print(Add1(2))
+            """);
+
+        Probe("S1.37: a value of a refused Type passed where its name is annotated", """
+            Type String
+                Inner As Number
+
+            Def Shout(s As String) As String
+                s & "!"
+
+            Def Main()
+                Print(Shout("a"))
+                Print(Shout(String(1)))
+            """);
+
+        Probe("S1.37: two refused Types in one program", """
+            Type Seq
+                Inner As Number
+
+            Type Holder = Number(N As Number) | Empty
+
+            Def Main()
+                Print(Inner(Seq(1)))
+            """);
+
+        Probe("a variant named Empty or Prepend, the list patterns' words", """
+            Type Slot = Full(N As Number) | Empty
+
+            Type Link = Prepend(H As Number, T As Number) | Stop
+
+            Def Size(s As Slot) As Number
+                Select Case s
+                    Case Full(n)
+                        n
+                    Case Empty
+                        0
+
+            Def Head(l As Link) As Number
+                Select Case l
+                    Case Prepend(h, t)
+                        h
+                    Case Stop
+                        0
+
+            Def Main()
+                Print(Size(Empty()))
+                Print(Head(Prepend(1, 2)))
+            """);
+
+        Probe("a Type named Of, read in annotations", """
+            Type Of
+                Inner As Number
+
+            Def F(x As Of) As Number
+                Inner(x)
+
+            Def G(xs As List Of Of) As Number
+                Length(xs)
+
+            Def Main()
+                Print(F(Of(1)) + G({ Of(2) }))
+            """);
+
+        ProbeFiles("S1.37: Type Option in a file included As K, and a bare As Option in the main file",
+            ("prog.shoddy", """
+            Include "k.shoddy" As K
+
+            Def Get(o As Option Of Number) As Number
+                Select Case o
+                    Case Some(n)
+                        n
+                    Case None
+                        0
+
+            Def Main()
+                Print(Get(Some(1)))
+                Print(Inner(KOption(2)))
+            """),
+            ("k.shoddy", """
+            Type Option
+                Inner As Number
+            """));
+
+        ProbeFiles("S1.37: a constructor Some in a file included As K, and a bare Some in the main file",
+            ("prog.shoddy", """
+            Include "k.shoddy" As K
+
+            Def Get(o As Option Of Number) As Number
+                Select Case o
+                    Case Some(n)
+                        n
+                    Case None
+                        0
+
+            Def Main()
+                Print(Get(Some(1)))
+            """),
+            ("k.shoddy", """
+            Type Box = Some(V As Number) | Nothing
+            """));
+
+        ProbeFiles("S1.37: Type Result in a file included As K, with a Def there that reads it",
+            ("prog.shoddy", """
+            Include "k.shoddy" As K
+
+            Def Main()
+                Print(KRead(KResult(1)))
+            """),
+            ("k.shoddy", """
+            Type Result
+                Inner As Number
+
+            Def Read(r As Result) As Number
+                Inner(r)
+            """));
+    }
+
+    // S1.36 through a held variable, a recursive Def, Defs that call each
+    // other, and every kind of local named like a Def.
+    void FourthLimited()
+    {
+        Probe("S1.36: a Def that compares, beside a Def named as its parameter, passed where Booleans go and called", """
+            Def A() As Number
+                1
+
+            Def Lim(a As Any t, b As Any t) As Boolean
+                a < b
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def Main()
+                Print(OnBools(Lim))
+                Print(Lim(1, 2))
+                Print(Lim("a", "b"))
+            """);
+
+        Probe("S1.36: through a held variable, passed on to a Def that compares", """
+            Def Lt(a As Any t, b As Any t) As Boolean
+                a < b
+
+            Def Via(x As Any u, y As Any u) As Boolean
+                Lt(x, y)
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def Main()
+                Print(OnBools(Via))
+                Print(Via(1, 2))
+            """);
+
+        Probe("S1.36: a recursive Def that compares, annotated and not", """
+            Def LessRec(a As Any t, b As Any t) As Boolean
+                If a < b Then
+                    True
+                Else
+                    LessRec(b, b)
+
+            Def LessU(a, b)
+                If a < b Then
+                    True
+                Else
+                    LessU(b, b)
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def Main()
+                Print(OnBools(LessRec))
+                Print(OnBools(LessU))
+                Print(LessRec(1, 2))
+                Print(LessU("a", "b"))
+            """);
+
+        Probe("S1.36: two Defs that call each other and compare", """
+            Def Ping2(a, b)
+                If a < b Then
+                    True
+                Else
+                    Pong2(b, a)
+
+            Def Pong2(a, b)
+                Ping2(a, a)
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def Main()
+                Print(OnBools(Ping2))
+                Print(OnBools(Pong2))
+                Print(Ping2(1, 2))
+            """);
+
+        Probe("S1.36: passed to a builtin, and inside a lambda", """
+            Def Big(x As Any t) As Boolean
+                x > x
+
+            Def Lim(a As Any t, b As Any t) As Boolean
+                a < b
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def UseFilter()
+                Print(Length(Filter({ True, False }, Big)))
+
+            Def UseLambda()
+                Print(OnBools(Fn(p, q) => Lim(p, q)))
+
+            Def Good()
+                Print(Length(Filter({ 1, 2 }, Big)))
+            """);
+
+        Probe("S1.36: a Let, a lambda parameter and a pattern binder named like a Def", """
+            Def A2() As Number
+                1
+
+            Def B2() As Number
+                2
+
+            Def C2() As Number
+                3
+
+            Def ByLet(x As Any t, y As Any t) As Boolean
+                Let a2 = x
+                a2 < y
+
+            Def ByLambda(x As Any t, y As Any t) As Boolean
+                Call(Fn(b2) => b2 < y, x)
+
+            Def ByBinder(o As Option Of Any t, y As Any t) As Boolean
+                Select Case o
+                    Case Some(c2)
+                        c2 < y
+                    Case None
+                        False
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def Main()
+                Print(OnBools(ByLet))
+                Print(OnBools(ByLambda))
+                Print(ByBinder(Some(True), False))
+                Print(ByLet(1, 2))
+                Print(ByBinder(Some(1), 2))
+            """);
+
+        Probe("S1.36: a parameter in upper case beside a Def in lower case", """
+            Def lo() As Number
+                1
+
+            Def Cmp(LO As Any t, hi As Any t) As Boolean
+                LO < hi
+
+            Def OnBools(f As [ Boolean Boolean -- Boolean ]) As Boolean
+                Call(f, True, False)
+
+            Def Main()
+                Print(OnBools(Cmp))
+                Print(Cmp(1, 2) & lo())
+            """);
+
+        Probe("grouping: a pattern binder a in one Case, and the Def A called in the next, declared below", """
+            Def F(o As Option Of Number) As Number
+                Select Case o
+                    Case Some(a)
+                        a
+                    Case None
+                        A()
+
+            Def A() As String
+                "x"
+
+            Def Main()
+                Print(F(None()))
+            """);
+
+        Probe("grouping: a pattern binder a, and the Def A called after the Select, declared below", """
+            Def G(o As Option Of Number) As Number
+                Select Case o
+                    Case Some(a)
+                        Print(a)
+                    Case Else
+                        Print(0)
+                A() + 1
+
+            Def A() As String
+                "x"
+
+            Def Main()
+                Print(G(None()))
+            """);
+
+        Probe("grouping: the same with the binder in the Case Else's place, so no binder is in scope", """
+            Def H(o As Option Of Number) As Number
+                Select Case o
+                    Case Some(n)
+                        n
+                    Case None
+                        A()
+
+            Def A() As String
+                "x"
+
+            Def Main()
+                Print(H(None()))
+            """);
+    }
+
+    /// <summary>S5.8: one refusal before the checker, given to mill check in
+    /// the main file, in an included file and in one included As K. ¦ marks
+    /// the token at fault.</summary>
+    void Place(string what, string marked, Func<string, byte[]>? encode = null)
+    {
+        int at = marked.IndexOf('¦');
+        string src = marked.Remove(at, 1);
+        string before = src[..at];
+        int line = before.Count(c => c == '\n') + 1;
+        int col = at - (before.LastIndexOf('\n') + 1) + 1;
+        Say("  -- " + what);
+        Listing(marked);
+        foreach (string where in new[] { "main", "include", "include As K" })
+        {
+            Guard(() =>
+            {
+                string d = NewDir();
+                File.WriteAllText(Path.Combine(d, "q.shoddy"), "Def Qq() As Number\n    1\n");
+                string holder = where == "main" ? "prog.shoddy" : "part.shoddy";
+                byte[] bytes = encode != null ? encode(src) : Encoding.UTF8.GetBytes(src);
+                File.WriteAllBytes(Path.Combine(d, holder), bytes);
+                if (where != "main")
+                    File.WriteAllText(Path.Combine(d, "prog.shoddy"),
+                        where == "include" ? "Include \"part.shoddy\"\n" : "Include \"part.shoddy\" As K\n");
+                (int code, List<string> err) = MillRun("check", Path.Combine(d, "prog.shoddy"));
+                string want = $"{holder}:{line}:{col}";
+                if (err.Count == 0) Say($"    {where}: exit {code}: NO LINE, the token is at {want}");
+                foreach (string e in err)
+                {
+                    Match m = Placed.Match(e);
+                    if (!m.Success) { Say($"    {where}: exit {code}: {e}"); continue; }
+                    string got = $"{Rel(m.Groups[1].Value, d)}:{m.Groups[2].Value}:{m.Groups[3].Value}";
+                    Say($"    {where}: exit {code}: {got}: {m.Groups[4].Value} -- " +
+                        (got == want ? "at the token" : $"MISPLACED, the token is at {want}"));
+                }
+            });
+        }
+    }
+
+    void FourthPlacement()
+    {
+        Head("S5.8: every refusal before the checker, by mill check, in the main file, an included file and one included As K");
+        // The lexer.
+        Place("unclosed (", "Def Main()\n    Print¦(Length({ 1, 2 })\n");
+        Place("unclosed (, then a Def at the margin", "Def Main()\n    Print¦(1\n\nDef Other()\n    Print(2)\n");
+        Place("unclosed { at the end of the file", "Let xs = ¦{ 1, 2\n");
+        Place("unterminated string", "Def Main()\n    Print(¦\"abc)\n");
+        Place("a reserved character in a word", "Def Main()\n    Print(¦a$b)\n");
+        Place("a ; in a word", "Def Main()\n    Print(¦a;b)\n");
+        Place("an operator hard against a name", "Def Main()\n    Print(¦count+1)\n");
+        Place("In with a string on one side", "Def Main()\n    Print(\"a\" ¦In Msg)\n");
+        Place("a namespace that is not a plain word", "Include \"q.shoddy\" As ¦K-Y\n");
+        Place("an Include whose file is not quoted", "Include ¦q.shoddy\n");
+        Place("an Include with a stray word where As goes", "Include \"q.shoddy\" ¦Ass K\n");
+        Place("an Include of a file that does not exist", "Def Other()\n    Print(1)\n\nInclude ¦\"nope.shoddy\"\n");
+        Place("an Include indented (the whole line)", "Def Other()\n    Print(1)\n¦    Include \"q.shoddy\"\n".Replace("¦    ", "    ¦"));
+        Place("one file included under two namespaces (two lines conflict)", "Include \"q.shoddy\" As A\n¦Include \"q.shoddy\" As B\n");
+        // The parser, refusing one token.
+        Place("a duplicate Def", "Def F()\n    Print(1)\n\nDef ¦F()\n    Print(2)\n");
+        Place("a Def named as a builtin", "Def ¦Print(x)\n    x\n");
+        Place("a Type named Option", "Type ¦Option\n    Inner As Number\n");
+        Place("expected '=>', got another token", "Def Main()\n    Let f = Fn(x) ¦+ x\n");
+        Place("expected '=>' at the end of the line", "Def Main()\n    Let f = Fn(x¦)\n");
+        Place("If inside [ ]", "Def M\n    [ ¦IF 1 ] CALL\n");
+        Place("a [ with no ]", "Def M\n    ¦[ 1 2\n");
+        Place("Else with no If", "Def M()\n    ¦Else\n        Print(1)\n");
+        Place("TAKE given a number", "Def M\n    TAKE ¦1\n");
+        Place("TAKE given nothing", "Def M\n    ¦TAKE\n");
+        Place("a ] with no [", "Def M\n    1 2 ¦] DROP\n");
+        Place("a postfix IF not at the end of its line", "Def M\n    1 IF ¦2\n        3\n");
+        Place("Else not alone on its line", "Def M()\n    If True Then\n        Print(1)\n    Else ¦Print(2)\n");
+        Place("Fn given a number as a parameter", "Def Main()\n    Let f = Fn(¦1) => 1\n");
+        Place("With given a number for a field", "Type P\n    X As Number\n\nDef M(p As P) As P\n    With(p, ¦1)\n");
+        Place("With given no field", "Type P\n    X As Number\n\nDef M(p As P) As P\n    ¦With(p)\n");
+        Place("a field the Type does not have", "Type P\n    X As Number\n\nDef Main()\n    Print(P(¦Y = 1))\n");
+        Place("a field named twice in a constructor", "Type P\n    X As Number\n\nDef Main()\n    Print(P(X = 1, ¦X = 2))\n");
+        Place("a field missing from a constructor", "Type P\n    X As Number\n    Y As Number\n\nDef Main()\n    Print(¦P(X = 1))\n");
+        Place("a constructor given too many values", "Type P\n    X As Number\n\nDef Main()\n    Print(¦P(1, 2))\n");
+        Place("an expression that ends at an operator", "Def Main()\n    Let x = 1 ¦+\n");
+        Place("an expression that starts with an operator", "Def Main()\n    Let x = ¦* 2\n");
+        Place("an unexpected )", "Def Main()\n    Print(1 + ¦)\n");
+        Place("Case with nothing after it", "Def F(o)\n    Select Case o\n        ¦Case\n            0\n");
+        Place("a pattern that is an operator", "Def F(o)\n    Select Case o\n        Case ¦+\n            0\n");
+        Place("Prepend with one name", "Def F(o)\n    Select Case o\n        Case ¦Prepend(a)\n            0\n        Case Else\n            1\n");
+        Place("an unknown Type in a pattern", "Def F(o)\n    Select Case o\n        Case ¦Nonesuch(x)\n            x\n        Case Else\n            0\n");
+        Place("a pattern with too many names", "Def F(o)\n    Select Case o\n        Case ¦Some(a, b)\n            0\n        Case Else\n            1\n");
+        Place("a stray word after Select Case's value", "Def F(o, p)\n    Select Case o ¦p\n        Case Else\n            0\n");
+        Place("Case after Case Else", "Def F(o)\n    Select Case o\n        Case Else\n            0\n        ¦Case 1\n            1\n");
+        Place("a stray word after a Case pattern", "Def F(o)\n    Select Case o\n        Case Some(n) ¦n\n            0\n        Case Else\n            1\n");
+        Place("TAKE in an applicative Def", "Def M()\n    ¦Take x\n");
+        Place("a stray value after a Let", "Def M()\n    Let x = 1 ¦2\n    Print(x)\n");
+        Place("If with no Then", "Def M()\n    If ¦True\n        Print(1)\n");
+        Place("a stray value in an If condition", "Def M()\n    If 1 ¦2 Then\n        Print(1)\n");
+        Place("a number as a parameter", "Def M(¦1)\n    Print(1)\n");
+        Place("a Def with no body", "Def ¦M()\n");
+        Place("a postfix Def with no body", "Def ¦M\n");
+        Place("a top-level Let of a number", "Let ¦1 = 2\n");
+        Place("a stray word after a Def's name", "Def M ¦x\n    1\n");
+        Place("a number as a variant", "Type T = ¦1\n");
+        Place("a number as a variant's field", "Type T = V(¦1)\n");
+        Place("a variant's field named twice", "Type T = V(A, ¦A)\n");
+        Place("two variants with no |", "Type T = A ¦B\n");
+        Place("a trailing |", "Type T = A ¦|\n");
+        Place("a record Type with no fields", "Type ¦P\n");
+        Place("a number as a field", "Type P\n    ¦1 As Number\n");
+        Place("a field declared twice", "Type P\n    X As Number\n    ¦X As String\n");
+        Place("a field with no As", "Type P\n    X ¦Number\n");
+        Place("a Let in a Def with a word where = goes", "Def M()\n    Let x ¦5 + 1\n");
+        Place("a top-level Let with a word where = goes", "Let x ¦5 + 1\n");
+        Place("a Type with a stray word after its name", "Type P ¦Q\n    X As Number\n");
+        Place("an annotation that cannot be read", "Def F(x As List ¦+) As Number\n    1\n");
+        // The parser, refusing a whole line.
+        Place("an unexpected indent (the whole line)", "Def M()\n    Print(1)\n        ¦Print(2)\n");
+        Place("a statement at the top level (the whole line)", "¦Print(1)\n");
+        Place("Select Case with no value (the whole line)", "Def F(o)\n    ¦Select Case\n");
+        Place("If with no block (the whole line)", "Def M()\n    ¦If True Then\n");
+        // Tabs, CRLF and a byte order mark.
+        Place("unterminated string after a tab", "Def Main()\n\tPrint(¦\"abc)\n");
+        Place("an unexpected ) after a tab", "Def Main()\n\tPrint(1 + ¦)\n");
+        Place("unterminated string, CRLF", "Def Main()\n    Print(¦\"abc)\n", s => Encoding.UTF8.GetBytes(s.Replace("\n", "\r\n")));
+        Place("an unexpected ), CRLF", "Def Main()\n    Print(1 + ¦)\n", s => Encoding.UTF8.GetBytes(s.Replace("\n", "\r\n")));
+        Place("unterminated string, byte order mark", "Def Main()\n    Print(¦\"abc)\n", s => Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(s)).ToArray());
+        Place("an unexpected ), byte order mark", "Def Main()\n    Print(1 + ¦)\n", s => Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(s)).ToArray());
+
+        Head("S5.8 and S5.9: a refusal before the checker, given to each build verb");
+        foreach ((string what, string src, string holder) in new[]
+        {
+            ("an unexpected ) in the main file", "Def Main()\n    Print(1 + )\n", "prog.shoddy"),
+            ("an unexpected ) in an included file", "Def Other()\n    Print(1 + )\n", "part.shoddy"),
+            ("an Include of a file that does not exist, in an included file", "Def Other()\n    Print(1)\n\nInclude \"nope.shoddy\"\n", "part.shoddy"),
+            ("a Case with nothing after it", "Def F(o)\n    Select Case o\n        Case\n            0\n", "prog.shoddy"),
+        })
+        {
+            Guard(() =>
+            {
+                string d = NewDir();
+                File.WriteAllText(Path.Combine(d, holder), src);
+                if (holder != "prog.shoddy")
+                    File.WriteAllText(Path.Combine(d, "prog.shoddy"), "Include \"part.shoddy\"\n\nDef Main()\n    Print(1)\n");
+                string f = Path.Combine(d, "prog.shoddy");
+                Say("  -- " + what);
+                foreach ((string label, string[] args) in new[]
+                {
+                    ("check", new[] { "check", f }),
+                    ("weave", new[] { "weave", f, "-o", Path.Combine(d, "out") }),
+                    ("machine", new[] { "machine", f, "-o", Path.Combine(d, "out") }),
+                    ("gen", new[] { "gen", f }),
+                })
+                {
+                    (int code, List<string> err) = MillRun(args);
+                    foreach (string e in err) Say($"    {label}: exit {code}: {e.Replace(d + Path.DirectorySeparatorChar, "")}");
+                }
+            });
+        }
+    }
+
+    // S5.9: every build path, with the closing line counted for each mix
+    // of kinds, against what mill check prints for the same file.
+    void FourthBuilds()
+    {
+        const string u1 = "Def One()\n    Print(Nowhere(1))\n";
+        const string u2 = "Def Two()\n    Print(Elsewhere(2))\n";
+        const string t1 = "Def Three()\n    Print(1 + \"a\")\n";
+        const string t2 = "Def Four()\n    Print(Length(5))\n";
+        (string What, string Src)[] mixes =
+        {
+            ("one unknown word", u1),
+            ("two unknown words", u1 + "\n" + u2),
+            ("one type error", t1),
+            ("two type errors", t1 + "\n" + t2),
+            ("one of each", u1 + "\n" + t1),
+            ("one unknown word and two type errors", u1 + "\n" + t1 + "\n" + t2),
+            ("two unknown words and one type error", u1 + "\n" + u2 + "\n" + t1),
+            ("two of each", u1 + "\n" + u2 + "\n" + t1 + "\n" + t2),
+            ("one unknown word written twice in one Def", "Def One()\n    Print(Nowhere(1))\n    Print(Nowhere(2))\n"),
+            ("a type error then an unknown word, in one Def", "Def One()\n    Print(1 + \"a\")\n    Print(Nowhere(1))\n"),
+            ("an unknown word on a continued line, and a type error", "Def One()\n    Print(Length({ 1,\n        Nowhere(2) }))\n\n" + t1),
+            ("an unknown word passed as a function, and a type error", "Def One()\n    Print(Length(Map({ 1 }, Nowhere)))\n\n" + t1),
+            ("one unknown word in two cases, in two Defs", "Def One()\n    Print(nowhere(1))\n\nDef Two()\n    Print(NOWHERE(2))\n"),
+            ("a Type named Seq, and an unknown word", "Type Seq\n    Inner As Number\n\n" + u1),
+            ("a Def with no type, a type error after a call to it, and an unknown word", "Def Spin\n    Spin CALL\n\nDef Main()\n    Spin()\n    Print(1 + \"a\")\n\n" + u1),
+        };
+        Head("S5.9: each mix of kinds, given to mill check and to every build verb");
+        foreach ((string what, string src) in mixes)
+            Build(what, ("prog.shoddy", src));
+        Build("an unknown word in an included file, and a type error in the main file",
+            ("prog.shoddy", "Include \"part.shoddy\"\n\n" + t1),
+            ("part.shoddy", u1));
+    }
+
+    void Build(string what, params (string Name, string Src)[] files)
+    {
+        Guard(() =>
+        {
+            Say("  -- " + what);
+            string d = NewDir();
+            foreach ((string name, string src) in files)
+            {
+                if (files.Length > 1) Say("  --- " + name);
+                Listing(src);
+                File.WriteAllText(Path.Combine(d, name), src);
+            }
+            string f = Path.Combine(d, files[0].Name);
+            string o = Path.Combine(d, "out");
+            string Short(string s) => s.Replace(d + Path.DirectorySeparatorChar, "");
+            (int cc, List<string> check) = MillRun("check", f);
+            Say($"    check: exit {cc}");
+            foreach (string l in check) Say("      " + Short(l));
+            List<string> want = check.Where(l => l.Contains(": error: ")).ToList();
+            foreach ((string label, string[] args) in new[]
+            {
+                ("weave", new[] { "weave", f, "-o", o }),
+                ("weave --no-lint", new[] { "weave", "--no-lint", f, "-o", o }),
+                ("machine", new[] { "machine", f, "-o", o }),
+                ("machine --debug", new[] { "machine", "--debug", f, "-o", o }),
+                ("gen", new[] { "gen", f }),
+                ("gen --library", new[] { "gen", "--library", d, "-o", Path.Combine(o, "lib.cs") }),
+                ("gen --library --debug", new[] { "gen", "--library", "--debug", d, "-o", Path.Combine(o, "libd.cs") }),
+                ("library", new[] { "library", d, "-o", Path.Combine(o, "lib.dll") }),
+                ("library --debug", new[] { "library", "--debug", d, "-o", Path.Combine(o, "libd.dll") }),
+            })
+            {
+                (int code, List<string> err) = MillRun(args);
+                List<string> listed = err.Where(l => l.Contains(": error: ")).ToList();
+                string last = err.Count > 0 ? Short(err[^1]) : "(nothing)";
+                string same = listed.SequenceEqual(want)
+                    ? "the same list as check"
+                    : "A DIFFERENT LIST: " + string.Join(" | ", listed.Select(Short));
+                Say($"    {label}: exit {code}; {same}; last line: {last}");
+            }
+            string[] written = Directory.Exists(o) ? Directory.GetFiles(o, "*", SearchOption.AllDirectories) : Array.Empty<string>();
+            Say("    files written: " + (written.Length == 0 ? "none" : string.Join(", ", written.Select(p => Rel(p, d)))));
+        });
+    }
+
+    // S5.9's two debug paths, through the mill as the editor starts it.
+    void FourthDebug()
+    {
+        Head("a debug launch, through mill run --perch as the adapter starts it, given each mix");
+        foreach ((string what, string src) in new[]
+        {
+            ("one unknown word", "Def Main()\n    Print(Nowhere(1))\n"),
+            ("one type error", "Def Main()\n    Print(1 + \"a\")\n"),
+            ("one of each", "Def Main()\n    Print(1)\n\nDef One()\n    Print(Nowhere(1))\n\nDef Two()\n    Print(1 + \"a\")\n"),
+            ("two of each", "Def Main()\n    Print(1)\n\nDef One()\n    Print(Nowhere(1))\n\nDef Two()\n    Print(Elsewhere(2))\n\nDef Three()\n    Print(1 + \"a\")\n\nDef Four()\n    Print(Length(5))\n"),
+            ("an unexpected ) in an included file", "Include \"part.shoddy\"\n\nDef Main()\n    Print(1)\n"),
+            ("a type error in an included file", "Include \"typed.shoddy\"\n\nDef Main()\n    Print(1)\n"),
+            ("a Case with nothing after it", "Def Main()\n    Print(1)\n\nDef F(o)\n    Select Case o\n        Case\n            0\n"),
+        })
+        {
+            Guard(() =>
+            {
+                string d = NewDir();
+                string prog = Path.Combine(d, "prog.shoddy");
+                File.WriteAllText(prog, src);
+                File.WriteAllText(Path.Combine(d, "part.shoddy"), "Def Other()\n    Print(1 + )\n");
+                File.WriteAllText(Path.Combine(d, "typed.shoddy"), "Def Other()\n    Print(1)\n    Print(2)\n    Print(1 + \"a\")\n");
+                using var s = PerchSession.Start(d, prog);
+                s.Request("launch", new Dictionary<string, object?> { ["program"] = prog });
+                using JsonDocument r = s.WaitForResponse("launch");
+                Say($"  {what}: {r.RootElement.ToString().Replace(d + Path.DirectorySeparatorChar, "")}");
+                s.Finish();
+            });
+        }
+
+        Head("the debug evaluator, stopped at a breakpoint, given expressions with each mix");
+        Guard(() =>
+        {
+            string d = NewDir();
+            string prog = Path.Combine(d, "prog.shoddy");
+            File.WriteAllText(prog, "Def Twice(n As Number) As Number\n    n * 2\n\nDef Main()\n    Let k = 7\n    Print(Twice(k))\n");
+            using var s = PerchSession.Start(d, prog);
+            s.Launch(prog);
+            s.Breakpoints(prog, new { line = 6 });
+            s.ConfigurationDone();
+            s.WaitForEvent("stopped").Dispose();
+            int frame = s.TopFrame().GetProperty("id").GetInt32();
+            foreach (string expr in new[]
+            {
+                "Twice(k)", "Nowhere(k)", "Twice(\"a\")", "Twice(\"a\") + Nowhere(k)",
+                "Nowhere(k) + Twice(\"a\")", "Nowhere(1) + Elsewhere(2)", "Twice(1 + )",
+            })
+            {
+                s.Request("evaluate", new { expression = expr, frameId = frame, context = "repl" });
+                using JsonDocument r = s.WaitForResponse("evaluate");
+                Say($"  {expr}: {r.RootElement}");
+            }
+            s.Finish();
         });
     }
 

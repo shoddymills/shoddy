@@ -31,4 +31,14 @@ public sealed class ShoddyError : Exception
         Line = line;
         File = file;
     }
+
+    /// <summary>Whether this refusal has a whole place: a file, a line and
+    /// a column.</summary>
+    public bool IsPlaced => File != null && Line > 0 && Col > 0;
+
+    /// <summary>The one form a placed problem is printed in, by
+    /// <c>mill check</c>, every build's list, and a refused debug launch:
+    /// <c>file:line:column: error: text</c>.</summary>
+    public static string Placed(string? file, int line, int col, string text) =>
+        $"{file ?? "?"}:{line}:{col}: error: {text}";
 }

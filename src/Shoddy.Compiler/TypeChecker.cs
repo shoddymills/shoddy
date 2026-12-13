@@ -11,7 +11,7 @@ namespace Shoddy.Compiler;
 /// <c>file:line:column: error: text</c>.</summary>
 public sealed record TypeMessage(string? File, int Line, int Col, string Text)
 {
-    public override string ToString() => $"{File ?? "?"}:{Line}:{Col}: error: {Text}";
+    public override string ToString() => ShoddyError.Placed(File, Line, Col, Text);
 }
 
 /// <summary>
@@ -581,8 +581,9 @@ sealed class Checker
     };
 
     /// <summary>The names an annotation gives a meaning of its own: the
-    /// language's types, and Any.</summary>
-    static readonly HashSet<string> AnnotationNames = new(Primitive) { "ANY" };
+    /// language's types, Any, and the Of that joins a type to its
+    /// argument.</summary>
+    static readonly HashSet<string> AnnotationNames = new(Primitive) { "ANY", "OF" };
 
     /// <summary>Whether a Type declared with <paramref name="written"/> as
     /// its name takes one an annotation already reads, said where the

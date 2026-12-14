@@ -413,10 +413,29 @@ public static class Lexer
     static void FuseQualified(List<Token> toks, int lineno, string path)
     {
         // An IN where a Type line names a Type or a variant is a name, not
-        // a qualifier: the parser refuses it there as a keyword.
+        // a qualifier: the parser refuses it there as a keyword. So is an
+        // IN an annotation reads as a type: straight after AS; after OF or
+        // ANY with no plain word after it; or inside the annotation's
+        // stack effect without a plain word on each side to qualify. The
+        // parser reads it as a type's name, and the Type line that
+        // declares In refuses that name.
         bool typeLine = toks.Count > 0 && !toks[0].IsStr && toks[0].Text == "TYPE";
-        bool NameSlot(int k) => typeLine && k > 0 && !toks[k - 1].IsStr &&
-                                toks[k - 1].Text is "TYPE" or "=" or "|";
+        bool Word(int k, string w) => k >= 0 && k < toks.Count && !toks[k].IsStr && toks[k].Text == w;
+        bool Plain(int k) => k >= 0 && k < toks.Count && !toks[k].IsStr && IsPlainWord(toks[k].Text);
+        var annotation = new bool[toks.Count];
+        var effect = new bool[toks.Count];
+        for (int k = 0, depth = 0; k < toks.Count; k++)
+        {
+            annotation[k] = k > 0 && (annotation[k - 1] || Word(k - 1, "AS"));
+            if (Word(k, "[") && (depth > 0 || Word(k - 1, "AS") || Word(k - 1, "OF"))) depth++;
+            else if (Word(k, "]") && depth > 0) depth--;
+            else effect[k] = depth > 0;
+        }
+        bool NameSlot(int k) =>
+            typeLine && (Word(k - 1, "TYPE") || Word(k - 1, "=") || Word(k - 1, "|"))
+            || annotation[k] && (Word(k - 1, "AS")
+                                 || (Word(k - 1, "OF") || Word(k - 1, "ANY")) && !Plain(k + 1)
+                                 || effect[k] && !(Plain(k - 1) && Plain(k + 1)));
         for (int k = 1; k + 1 < toks.Count; k++)
         {
             if (toks[k].IsStr || toks[k].Text != "IN" || NameSlot(k)) continue;

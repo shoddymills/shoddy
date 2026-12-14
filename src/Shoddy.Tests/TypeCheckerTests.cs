@@ -1859,6 +1859,111 @@ public class TypeCheckerTests
     }
 
     [Fact]
+    public void S5_19_ATypeNamedInThatAnAnnotationNamesIsRefusedAtItsName()
+    {
+        foreach (string name in new[] { "In", "in", "IN" })
+        {
+            string text = $"a Type cannot be named {name}, which is a keyword";
+            foreach (string ann in new[] { name, $"List Of {name}", $"Option Of {name}",
+                                           $"[ {name} -- {name} ]", $"[ Number {name} -- ]" })
+            {
+                // The Type above the annotation, and below it.
+                RefusedInEveryKindOfFile(J($"Type {name}", "    Inner As Number", "",
+                    $"Def F(x As {ann}) As Number", "    1"), 1, 6, text);
+                RefusedInEveryKindOfFile(J($"Def F(x As {ann}) As Number", "    1", "",
+                    $"Type {name}", "    Inner As Number"), 4, 6, text);
+                // A constructor of that name.
+                RefusedInEveryKindOfFile(J($"Type Kind = Other | {name}", "",
+                    $"Def F(x As {ann}) As Number", "    1"), 1, 21, text);
+            }
+        }
+
+        // With no Type of that name, In in an annotation is an unknown
+        // type, and the type variable its message names is read.
+        Assert.Equal("unknown type: In. For a type variable, write Any In",
+            Assert.Single(Check(J("Def F(x As In) As Number", "    1")).Messages).Text);
+        Assert.Empty(Check(J("Def F(x As Any In) As Any In", "    x", "",
+                             "Def Main()", "    Print(F(1))")).Messages);
+
+        // A qualified name is read as before, in an annotation and in a
+        // stack effect.
+        string main = Write(J("Include \"g.shoddy\" As K", "",
+            "Def F(g As Gauge In K) As Gauge In K", "    g", "",
+            "Def H(f As [ Gauge In K -- Gauge In K ], g As Gauge In K) As Gauge In K", "    Call(f, g)"));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(main)!, "g.shoddy"), J("Type Gauge", "    Level As Number"));
+        ShoddyProgram prog = Parser.Parse(Lexer.ReadProgram(main));
+        Assert.Empty(TypeChecker.Check(prog, main));
+    }
+
+    [Fact]
+    public void S5_20_ALibraryBuildPrintsTheMessagesOfEverySource()
+    {
+        string prog = Write(J("Include \"part.shoddy\"", "", "Def Three()", "    Print(1 + \"a\")"));
+        string dir = Path.GetDirectoryName(prog)!;
+        File.WriteAllText(Path.Combine(dir, "part.shoddy"), J("Def One()", "    Print(Nowhere(1))"));
+        string other = Path.Combine(dir, "other.shoddy");
+        File.WriteAllText(other, J("Def Four()", "    Print(\"b\" & 2)"));
+        string[] Errors(string err) => Lines(err).Where(l => !l.Contains(": warning: ")).ToArray();
+
+        // What mill check prints for each source: other.shoddy's, then
+        // prog.shoddy's, which holds part.shoddy's unknown word.
+        var want = new List<string>();
+        foreach (string f in new[] { other, prog })
+        {
+            (int code, _, string err) = Mill("check", f);
+            Assert.Equal(1, code);
+            want.AddRange(Errors(err));
+        }
+        Assert.Equal(3, want.Count);
+        want.Add("ERROR: 1 unknown word and 2 type errors: nothing was built");
+
+        string outDir = Path.Combine(dir, "out");
+        foreach (string[] args in new[]
+        {
+            new[] { "gen", "--library", "-o", Path.Combine(outDir, "lib.cs"), dir },
+            new[] { "gen", "--library", "--debug", "-o", Path.Combine(outDir, "libd.cs"), dir },
+            new[] { "library", "-o", Path.Combine(outDir, "lib.dll"), dir },
+            new[] { "library", "--debug", "-o", Path.Combine(outDir, "libd.dll"), dir },
+        })
+        {
+            (int code, string output, string err) = Mill(args);
+            Assert.Equal(1, code);
+            Assert.Equal("", output);
+            Assert.Equal(want, Errors(err));
+            Assert.False(Directory.Exists(outDir), $"{string.Join(' ', args)} wrote {outDir}");
+        }
+
+        // The real mill prints the same.
+        foreach (string[] args in new[]
+        {
+            new[] { "gen", "--library", "-o", Path.Combine(outDir, "lib.cs"), dir },
+            new[] { "library", "-o", Path.Combine(outDir, "lib.dll"), dir },
+        })
+        {
+            (int code, string err) = RealMill(null, args);
+            Assert.Equal(1, code);
+            Assert.Equal(want, Errors(err));
+            Assert.False(Directory.Exists(outDir), $"the real {args[0]} wrote {outDir}");
+        }
+    }
+
+    /// <summary>The VS Code page says what a real window showed: a
+    /// SHODDYLIB set only in a workspace's terminal.integrated.env reaches
+    /// none of the mills the extension starts, Weave File's among them, and
+    /// no statement on the page, the troubleshooting table's included, says
+    /// otherwise.</summary>
+    [Fact]
+    public void S3_7_TheVsCodePageAgreesWithTheLibraryEachCommandLinks()
+    {
+        string page = Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(
+            File.ReadAllText(Path.Combine(RepoRoot.Dir, "docs", "vscode.html")), "<[^>]+>", "")), @"\s+", " ");
+        Assert.Contains("A SHODDYLIB set in a workspace's terminal.integrated.env reaches none of them.", page);
+        Assert.Contains("Setting it only in a workspace's terminal.integrated.env changes none of the six", page);
+        Assert.DoesNotMatch("(?i)works on Weave File but fails", page);
+        Assert.Equal(2, Regex.Matches(page, @"terminal\.integrated\.env").Count);
+    }
+
+    [Fact]
     public void S5_16_ALibraryFolderHoldingAFileThatCannotBeReadIsAMessageNotACrash()
     {
         string dir = Path.GetDirectoryName(Write(J("Def Fine() As Number", "    1")))!;

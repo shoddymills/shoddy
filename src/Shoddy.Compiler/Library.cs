@@ -57,12 +57,21 @@ public sealed class LibraryGen
             byName[name] = full;
         }
 
+        // A source the gate refuses is not built, and every other source
+        // is still checked. One that includes a refused source reads it as
+        // source, as mill check does, so each source's messages are the
+        // ones mill check prints for it. Every message is printed once, in
+        // file, line and column order, and then the library is refused.
+        var problems = new List<TypeMessage>();
+        var refused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var warned = new HashSet<string>(StringComparer.Ordinal);
         foreach (string sb in Order(byName))
         {
             var set = new MachineSet(debug, libs);
             foreach (MachineInfo k in gen.Machines) set.Register(k);
             List<Line> lines = Lexer.ReadProgram(sb, (p, q) =>
             {
+                if (refused.Contains(Path.GetFullPath(p))) return false;
                 if (set.TryResolve(p, q)) return true;
                 throw new ShoddyError(0,
                     $"{Path.GetFileName(sb)} includes {Path.GetFileName(p)}, which is neither in this " +
@@ -72,8 +81,15 @@ public sealed class LibraryGen
             set.SeedInto(seeded);
             ShoddyProgram parsed = Parser.Parse(lines, seeded);
             Lint.Result lint = Lint.Run(parsed, lines);
-            foreach (string w in lint.Warnings) Console.Error.WriteLine(w);
-            TypeChecker.Gate(parsed, lint, sb);
+            foreach (string w in lint.Warnings)
+                if (warned.Add(w)) Console.Error.WriteLine(w);
+            List<TypeMessage> ms = TypeChecker.Problems(parsed, lint, sb);
+            if (ms.Count > 0)
+            {
+                problems.AddRange(ms);
+                refused.Add(sb);
+                continue;
+            }
             var cg = new CodeGen(parsed, MachineSet.ClassNameFor(sb), debug, set.Machines,
                                  ownFile: sb, dbgSourceDir: dbgSourceDir, standalone: false);
             string text = cg.Generate();
@@ -81,6 +97,16 @@ public sealed class LibraryGen
             gen.Machines.Add(cg.Manifest(assemblyName: "", dllPath: ""));
             foreach (MachineInfo m in set.Machines)
                 if (m.DllPath.Length > 0) gen.external.TryAdd(m.ClassName, m);
+        }
+        if (problems.Count > 0)
+        {
+            List<TypeMessage> all = problems
+                .Distinct()
+                .OrderBy(m => m.File ?? "", StringComparer.Ordinal)
+                .ThenBy(m => m.Line).ThenBy(m => m.Col)
+                .ToList();
+            foreach (TypeMessage m in all) Console.Error.WriteLine(m);
+            throw new ShoddyError(0, TypeChecker.Refusal(all));
         }
         return gen;
     }

@@ -1332,7 +1332,14 @@ sealed class Checker
             Push(f, local is Poly p ? Instantiate(p.S) : local);
             return;
         }
-        if (prog.Ambiguity(written, n.File) != null) Untypable($"ambiguous word {written}");
+        // A bare word two namespaces declare is the linter's unknown word,
+        // with the namespaces named: one message, and the Def goes on.
+        if (prog.Ambiguity(written, n.File) != null)
+        {
+            Report(n, Lint.Unknown(prog, written, written, n.File));
+            GoWild(f);
+            return;
+        }
         string name = prog.ResolveName(written, n.File);
 
         if (globalMono.ContainsKey(name))
@@ -1353,7 +1360,7 @@ sealed class Checker
         }
         // A word nothing defines: the message is the unknown word's own,
         // and what follows it is checked on a stack of unknowns.
-        Report(n, Lint.Unknown(prog, name, written));
+        Report(n, Lint.Unknown(prog, name, written, n.File));
         GoWild(f);
     }
 

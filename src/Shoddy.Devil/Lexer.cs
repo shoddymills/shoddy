@@ -412,9 +412,14 @@ public static class Lexer
     /// would not read as a call at all.</summary>
     static void FuseQualified(List<Token> toks, int lineno, string path)
     {
+        // An IN where a Type line names a Type or a variant is a name, not
+        // a qualifier: the parser refuses it there as a keyword.
+        bool typeLine = toks.Count > 0 && !toks[0].IsStr && toks[0].Text == "TYPE";
+        bool NameSlot(int k) => typeLine && k > 0 && !toks[k - 1].IsStr &&
+                                toks[k - 1].Text is "TYPE" or "=" or "|";
         for (int k = 1; k + 1 < toks.Count; k++)
         {
-            if (toks[k].IsStr || toks[k].Text != "IN") continue;
+            if (toks[k].IsStr || toks[k].Text != "IN" || NameSlot(k)) continue;
             Token nm = toks[k - 1], q = toks[k + 1];
             if (nm.IsStr || q.IsStr || !IsPlainWord(nm.Text) || !IsPlainWord(q.Text))
                 throw new ShoddyError(toks[k].Line, path,
@@ -424,10 +429,10 @@ public static class Lexer
             k--;                         // fuse again from the same slot
         }
         // A survivor is an IN with nothing usable beside it.
-        foreach (Token t in toks)
-            if (!t.IsStr && t.Text == "IN")
-                throw new ShoddyError(t.Line, path,
-                    "IN wants a plain name on each side, as in 'CaveNearby In Msg'") { Col = t.Col };
+        for (int k = 0; k < toks.Count; k++)
+            if (!toks[k].IsStr && toks[k].Text == "IN" && !NameSlot(k))
+                throw new ShoddyError(toks[k].Line, path,
+                    "IN wants a plain name on each side, as in 'CaveNearby In Msg'") { Col = toks[k].Col };
     }
 
     static string Show(string? qual) => qual == null ? "unqualified" : $"AS {qual}";

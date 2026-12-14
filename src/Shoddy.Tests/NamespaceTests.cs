@@ -62,9 +62,8 @@ public class NamespaceTests
             ("prog.shoddy",
              "Include \"a.shoddy\" As Tbl\nInclude \"b.shoddy\" As Hint\n\n" +
              "Def Main()\n    Print(Str(Hints()))\n"));
-        Assert.Contains("ambiguous", err);
-        Assert.Contains("TBLHINTS", err);
-        Assert.Contains("HINTHINTS", err);
+        Assert.Contains("unknown word: HINTS. It is declared in namespaces TBL and HINT. " +
+                        "Write HINTS In TBL or HINTS In HINT", err);
     }
 
     [Fact]

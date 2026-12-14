@@ -1082,6 +1082,70 @@ public class TypeCheckerTests
     }
 
     [Fact]
+    public void S1_42_ABareNameTwoNamespacesDeclareIsOneMessageThatNamesThem()
+    {
+        const string text = "unknown word: THING. It is declared in namespaces A and B. Write THING In A or THING In B";
+        string Program(string use)
+        {
+            string main = Write(J("Include \"a.shoddy\" As A", "Include \"b.shoddy\" As B", "", "Def Main()", "    Print(" + use + ")"));
+            string dir = Path.GetDirectoryName(main)!;
+            File.WriteAllText(Path.Combine(dir, "a.shoddy"), J("Def Thing() As Number", "    1"));
+            File.WriteAllText(Path.Combine(dir, "b.shoddy"), J("Def Thing() As Number", "    2"));
+            return main;
+        }
+
+        // mill check: one line, at the name, and nothing else for it.
+        string f = Program("Thing()");
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal((1, $"{f}:5:11: error: {text}"), (code, Lines(err).Single()));
+
+        // A build prints the same line, counts it as an unknown word, and
+        // writes nothing.
+        string outDir = Path.Combine(Path.GetDirectoryName(f)!, "out");
+        (int bc, _, string berr) = Mill("weave", f, "-o", outDir);
+        Assert.Equal(1, bc);
+        Assert.Equal(new[] { $"{f}:5:11: error: {text}" }, Lines(berr).Where(l => l.Contains(": error: ")));
+        Assert.Equal("ERROR: 1 unknown word: nothing was built", Lines(berr).Last());
+        Assert.False(Directory.Exists(outDir), $"weave wrote {outDir}");
+
+        // Passed as a value, the same.
+        string g = Program("Map({ 1 }, Thing)");
+        (int gc, _, string gerr) = Mill("check", g);
+        Assert.Equal((1, $"{g}:5:22: error: {text}"), (gc, Lines(gerr).Single()));
+
+        // Written In one of them, it is that one's.
+        foreach (string q in new[] { "A", "B" })
+        {
+            (int ok, _, string okErr) = Mill("check", Program($"Thing In {q}()"));
+            Assert.Equal((0, ""), (ok, okErr));
+        }
+    }
+
+    [Fact]
+    public void S1_43_AVariantNamedEmptyIsRefusedAtItsName()
+    {
+        foreach (string name in new[] { "Empty", "empty", "EMPTY" })
+        {
+            string text = $"a Type cannot be named {name}: Case Empty is the empty-list pattern";
+            RefusedInEveryKindOfFile(J($"Type Box = Full(Item) | {name}"), 1, 25, text);
+            RefusedInEveryKindOfFile(J($"Type Box = {name}(Item) | Full"), 1, 12, text);
+            RefusedInEveryKindOfFile(J($"Type {name}", "    Inner As Number"), 1, 6, text);
+        }
+
+        // The list pattern is read as before.
+        Assert.Empty(Check(J(
+            "Def Count(xs As List Of Number) As Number",
+            "    Select Case xs",
+            "        Case Empty",
+            "            0",
+            "        Case Prepend(h, t)",
+            "            1 + Count(t)",
+            "",
+            "Def Main()",
+            "    Print(Count({ 1, 2 }))")).Messages);
+    }
+
+    [Fact]
     public void S1_41_ATypeNamedTIsAcceptedBesideTheLanguagesOwnAnnotations()
     {
         string use = J(
@@ -1735,6 +1799,63 @@ public class TypeCheckerTests
 
         // A Type with nothing after its = is the line's own refusal.
         RefusedInEveryKindOfFile(J("Type P ="), 1, 1, "expected TYPE NAME or TYPE NAME = VARIANT | ...");
+    }
+
+    [Fact]
+    public void S5_17_ANameThatIsNotAWordIsRefusedAtThatToken()
+    {
+        // The name of a Let inside a Def.
+        RefusedInEveryKindOfFile(J("Def F()", "    Let 5 = 1", "    Print(1)"), 2, 9, "LET expects a name, got '5'");
+        RefusedInEveryKindOfFile(J("Def F()", "    Let \"x\" = 1", "    Print(1)"), 2, 9, "LET expects a name, got 'x'");
+
+        // The name of a Def.
+        RefusedInEveryKindOfFile(J("Def 5()", "    Print(1)"), 1, 5, "DEF expects a name, got '5'");
+        RefusedInEveryKindOfFile(J("Def \"F\"()", "    Print(1)"), 1, 5, "DEF expects a name, got 'F'");
+        RefusedInEveryKindOfFile(J("Def ,()", "    Print(1)"), 1, 5, "DEF expects a name, got ','");
+
+        // The name of a Type.
+        RefusedInEveryKindOfFile(J("Type 5", "    X As Number"), 1, 6, "TYPE expects a name, got '5'");
+        RefusedInEveryKindOfFile(J("Type \"P\"", "    X As Number"), 1, 6, "TYPE expects a name, got 'P'");
+        RefusedInEveryKindOfFile(J("Type 5 = A | B"), 1, 6, "TYPE expects a name, got '5'");
+
+        // A trailing comma in a constructor pattern, refused at the ) where
+        // the next pattern should stand.
+        RefusedInEveryKindOfFile(J(
+            "Def F(o As Option Of Number) As Number",
+            "    Select Case o",
+            "        Case Some(n,)",
+            "            n",
+            "        Case Else",
+            "            0"), 3, 21, "pattern expects names or TYPE(...), got ')'");
+
+        // Names that are words are read as before.
+        Assert.Empty(Check(J(
+            "Type P",
+            "    X As Number",
+            "",
+            "Def F(o As Option Of P) As Number",
+            "    Let n = 1",
+            "    Select Case o",
+            "        Case Some(P(x))",
+            "            x + n",
+            "        Case Else",
+            "            n",
+            "",
+            "Def Main()",
+            "    Print(F(Some(P(2))))")).Messages);
+    }
+
+    [Fact]
+    public void S5_18_ATypeNamedAsAKeywordIsRefusedAtItsName()
+    {
+        foreach (string kw in new[] { "As", "then", "DEF", "Redef", "If", "Else", "Case", "Select", "Where",
+                                      "Let", "Fn", "In", "With", "Take", "Type", "Include" })
+        {
+            string text = $"a Type cannot be named {kw}, which is a keyword";
+            RefusedInEveryKindOfFile(J($"Type {kw}", "    Inner As Number"), 1, 6, text);
+            RefusedInEveryKindOfFile(J($"Type Kind = Other | {kw}"), 1, 21, text);
+            RefusedInEveryKindOfFile(J($"Type Kind = {kw}(Inner) | Other"), 1, 13, text);
+        }
     }
 
     [Fact]

@@ -267,6 +267,7 @@ Def Cap2(n As Number) As Number
 
 <div class="err">
 <p class="emsg"><code>DEF needs a name</code>
+<code>DEF expects a name, got '{tok}'</code>
 <code>expected DEF at top level</code>
 <code>unexpected tokens after DEF name</code></p>
 <p>A malformed <code>Def</code> header, or a statement sitting at the left
@@ -630,13 +631,16 @@ Def Pick() As Quotation         ' computation stays in a Def
 <div class="err">
 <p class="emsg"><code>expected TYPE NAME or TYPE NAME = VARIANT | ...</code>
 <code>TYPE has no name</code>
+<code>TYPE expects a name, got '{tok}'</code>
 <code>duplicate field {name}</code>
 <code>expected field name, got '{tok}'</code>
 <code>expected AS after field name</code></p>
 <p>A malformed record. The shape: <code>Type Name</code> on its own line,
 then one <code>Field As Type</code> per indented line, each field named
 once. A <code>Type</code> line whose <code>=</code> comes straight after
-<code>Type</code> has no name, and is refused at the <code>=</code>.</p>
+<code>Type</code> has no name, and is refused at the <code>=</code>. A
+name is a word: a number, a string or a mark where the name goes is
+refused at that token.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Student
     Name As String
@@ -645,6 +649,24 @@ once. A <code>Type</code> line whose <code>=</code> comes straight after
 <div class="good"><b>Fixed</b><pre><code>Type Student
     Name  As String
     Score As Number</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>a Type cannot be named {Name}, which is a keyword</code>
+<code>a Type cannot be named {Name}: Case Empty is the empty-list pattern</code></p>
+<p>A Type or a constructor is named in patterns and annotations, so it
+cannot take a word that already means something there: a keyword a line
+is read with (<code>As</code>, <code>Then</code>, <code>Def</code>,
+<code>Redef</code>, <code>If</code>, <code>Else</code>, <code>Case</code>,
+<code>Select</code>, <code>Where</code>, <code>Let</code>, <code>Fn</code>,
+<code>In</code>, <code>With</code>, <code>Take</code>, <code>Type</code>,
+<code>Include</code>), in any case, or <code>Empty</code>, which
+<code>Case Empty</code> reads as the empty-list pattern, so no
+<code>Case</code> could match it. Rename it.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Type Box = Full(Item) | Empty</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Type Box = Full(Item) | Vacant</code></pre></div>
 </div>
 </div>
 
@@ -731,9 +753,11 @@ Def Fst(p As Pair) As Number
 </div>
 
 <div class="err">
-<p class="emsg"><code>'{name}' is ambiguous. It names {A} and {B}. Write '{name} In &lt;namespace&gt;' to choose one</code></p>
-<p>Two namespaces both declare the bare word, so the mill refuses to pick
-one silently. Qualify the use site.</p>
+<p class="emsg"><code>unknown word: {name}. It is declared in namespaces {A} and {B}. Write {name} In {A} or {name} In {B}</code></p>
+<p>Two namespaces both declare the bare word, so the word as written
+names nothing, and the mill does not pick one silently. The message names
+every namespace that declares it. Qualify the use site with
+<code>In</code>. A build counts it as an unknown word.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Include "north.shoddy" As N
 Include "south.shoddy" As S
@@ -947,7 +971,9 @@ at that word.</p>
 <code>malformed CASE pattern</code></p>
 <p>A destructuring <code>Case</code> (one that opens a record and
 names its fields) must name a declared type and bind every field.
-Use <code>_</code> for the ones you do not need. Patterns nest. The
+Use <code>_</code> for the ones you do not need. A comma stands between
+two patterns, so one with nothing after it is refused at the
+<code>)</code>. Patterns nest. The
 list patterns are <code>Empty</code>, which names nothing, and
 <code>Prepend(head, tail)</code>, which names exactly two parts.</p>
 <div class="fixpair">

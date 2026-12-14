@@ -739,10 +739,7 @@ public sealed class CodeGen
     {
         List<string>? amb = prog.Ambiguity(n.Str!, n.File);
         if (amb == null) return;
-        throw new ShoddyError(n.Line, n.File,
-            $"'{n.Str}' is ambiguous. It names " + string.Join(" and ",
-                amb.Select(c => $"{c} ({prog.DescribeSite(c)})")) +
-            $". Write '{n.Str} In <namespace>' to choose one");
+        throw new ShoddyError(n.Line, n.File, ShoddyProgram.AmbiguityText(n.Str!, amb));
     }
 
     void EmitWord(Node n, Scope sc, string? tailDef)

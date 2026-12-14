@@ -94,22 +94,6 @@ function millEnv() {
     return (mill && mill.lib && !process.env.SHODDYLIB) ? { SHODDYLIB: mill.lib } : {};
 }
 
-// A program runs from its own folder, wherever the workspace is opened,
-// so a relative path in it (`files/words.txt`) means the same thing in
-// VS Code as it does from the mill's build wrapper, which changes into
-// the mill folder first. That is one terminal per folder: a terminal's
-// starting folder is fixed when it is created, and moving one with a cd
-// would mean writing a different command for every shell.
-const terms = new Map();
-function terminal(dir) {
-    let t = terms.get(dir);
-    if (!t || t.exitStatus !== undefined) {
-        t = vscode.window.createTerminal({ name: `shoddy mill: ${path.basename(dir)}`, cwd: dir });
-        terms.set(dir, t);
-    }
-    return t;
-}
-
 /** Save and return the active editor's file path, or null. */
 async function activeFile() {
     const editor = vscode.window.activeTextEditor;
@@ -139,20 +123,29 @@ async function runFile() {
     });
 }
 
-function millInTerminal(subcommand) {
+/** Weave File and Build Machine from File: the mill as a task, its
+ * output in a terminal panel of its own. It is started with an argument
+ * list and no shell, as the check on save is, so nothing in the file's
+ * path is read as a command, whatever the shell. It runs from the file's
+ * own folder, so a relative path in the program (`files/words.txt`) means
+ * the same thing here as from the mill's build wrapper. */
+function millTask(subcommand) {
     return async () => {
         const mill = millFor(`mill ${subcommand}`);
         if (!mill) return;
         const file = await activeFile();
         if (!file) return;
-        const t = terminal(path.dirname(file));
-        t.show(true);
-        // PowerShell needs the call operator to run a quoted path;
-        // cmd and POSIX shells choke on it.
-        const call = /powershell|pwsh/i.test(vscode.env.shell || '') ? '& ' : '';
         const { cmd, args } = mill;
-        const lead = [cmd, ...args].map((a) => `"${a}"`).join(' ');
-        t.sendText(`${call}${lead} ${subcommand} "${file}"`);
+        const exec = new vscode.ProcessExecution(cmd, [...args, subcommand, file],
+            { cwd: path.dirname(file), env: millEnv() });
+        const task = new vscode.Task({ type: 'shoddy-mill', subcommand }, vscode.TaskScope.Workspace,
+            `${subcommand} ${path.basename(file)}`, 'shoddy', exec);
+        task.presentationOptions = {
+            reveal: vscode.TaskRevealKind.Always,
+            panel: vscode.TaskPanelKind.Dedicated,
+            clear: true,
+        };
+        await vscode.tasks.executeTask(task);
     };
 }
 
@@ -241,8 +234,9 @@ exports.activate = (ctx) => {
     if (mill && mill.cmd !== 'dotnet' && process.platform !== 'win32') {
         try { fs.chmodSync(mill.cmd, 0o755); } catch { /* read-only install */ }
     }
-    // Terminals are launched by VS Code, not by us, so the terminal
-    // commands get SHODDYLIB through the environment collection instead.
+    // Every mill the extension starts gets SHODDYLIB in its own
+    // environment. A mill typed at VS Code's integrated terminal gets it
+    // through the environment collection, so it links the same library.
     // The collection is persisted across restarts — clear it when the
     // user has their own SHODDYLIB, or a stale one would shadow it, and
     // when the workspace is not trusted and no mill goes with it.
@@ -269,8 +263,8 @@ exports.activate = (ctx) => {
             for (const doc of vscode.workspace.textDocuments) checkDocument(doc);
         }),
         vscode.commands.registerCommand('shoddy.run', runFile),
-        vscode.commands.registerCommand('shoddy.weave', millInTerminal('weave')),
-        vscode.commands.registerCommand('shoddy.machine', millInTerminal('machine')),
+        vscode.commands.registerCommand('shoddy.weave', millTask('weave')),
+        vscode.commands.registerCommand('shoddy.machine', millTask('machine')),
         vscode.commands.registerCommand('shoddy.gen', showGenerated),
 
         // The debugger. A launch runs `mill dap` as the adapter: a child
@@ -343,6 +337,4 @@ exports.activate = (ctx) => {
     );
 };
 
-exports.deactivate = () => {
-    for (const t of terms.values()) t.dispose();
-};
+exports.deactivate = () => {};

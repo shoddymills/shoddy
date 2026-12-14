@@ -46,6 +46,17 @@ public sealed class Parser
     const string SelfDelim = "[](){},";
 
     static bool Is(Token t, string s) => !t.IsStr && t.Text == s;
+
+    /// <summary>A number, a string or a mark, where a name goes.</summary>
+    static bool NotAName(Token t) => t.IsStr || IsNum(t, out _) || IsPunct(t);
+
+    /// <summary>The words a line is read with. None names a Type: a
+    /// builtin among them (NOT, AND, MOD) is refused as a builtin.</summary>
+    static readonly HashSet<string> TypeKeywords = new()
+    {
+        "AS", "THEN", "DEF", "REDEF", "IF", "ELSE", "CASE", "SELECT", "WHERE",
+        "LET", "FN", "IN", "WITH", "TAKE", "TYPE", "INCLUDE",
+    };
     static bool IsPunct(Token t) => !t.IsStr && t.Text.Length == 1 && SelfDelim.Contains(t.Text[0]);
     static bool IsNum(Token t, out double d)
     {
@@ -136,7 +147,25 @@ public sealed class Parser
     /// namespaces at all.</summary>
     string ClaimName(Line l, Token at, string kind, bool redef = false)
     {
+        // A name is a word: a number, a string or a mark names nothing.
+        if (NotAName(at))
+            throw kind switch
+            {
+                "Def" => Die(l, at, $"DEF expects a name, got '{at.Text}'"),
+                "Type" => Die(l, at, $"TYPE expects a name, got '{at.Text}'"),
+                _ => Die(l, at, $"LET expects a name, got '{at.Text}'"),
+            };
         string name = at.Text;
+        if (kind == "Type")
+        {
+            // A Type or constructor is named in patterns and annotations,
+            // where a keyword or the empty-list pattern already means
+            // something, so no Case and no annotation could reach it.
+            if (TypeKeywords.Contains(name))
+                throw Die(l, at, $"a Type cannot be named {at.Orig}, which is a keyword");
+            if (name == "EMPTY")
+                throw Die(l, at, $"a Type cannot be named {at.Orig}: Case Empty is the empty-list pattern");
+        }
         string full = ShoddyProgram.Qualify(l.Qual, name);
         if (!redef)
         {
@@ -657,11 +686,7 @@ public sealed class Parser
         {
             p.List = true;
             cp += 2;
-            while (cp < c.Toks.Count && !Is(c.Toks[cp], ")"))
-            {
-                if (Is(c.Toks[cp], ",")) { cp++; continue; }
-                p.Subs.Add(ParsePat(c, ref cp));
-            }
+            ParseSubPats(c, ref cp, p);
             if (cp >= c.Toks.Count) throw Die(c, tok, "missing ) in pattern");
             cp++;
             if (p.Subs.Count != 2)
@@ -678,11 +703,7 @@ public sealed class Parser
             if (t == null) throw Die(c, tok, $"unknown type '{tok.Text}' in pattern");
             p.Type = tn;
             cp += 2;
-            while (cp < c.Toks.Count && !Is(c.Toks[cp], ")"))
-            {
-                if (Is(c.Toks[cp], ",")) { cp++; continue; }
-                p.Subs.Add(ParsePat(c, ref cp));
-            }
+            ParseSubPats(c, ref cp, p);
             if (cp >= c.Toks.Count) throw Die(c, tok, "missing ) in pattern");
             cp++;
             if (p.Subs.Count != t.Fields.Count)
@@ -694,6 +715,23 @@ public sealed class Parser
             cp++;
         }
         return p;
+    }
+
+    /// <summary>The patterns between a constructor's brackets, one after
+    /// each comma: a comma with no pattern after it, before the ), is
+    /// refused at the ), where the pattern should stand.</summary>
+    void ParseSubPats(Line c, ref int cp, Pat p)
+    {
+        while (cp < c.Toks.Count && !Is(c.Toks[cp], ")"))
+        {
+            p.Subs.Add(ParsePat(c, ref cp));
+            if (cp < c.Toks.Count && Is(c.Toks[cp], ","))
+            {
+                cp++;
+                if (cp < c.Toks.Count && Is(c.Toks[cp], ")"))
+                    throw Die(c, c.Toks[cp], $"pattern expects names or TYPE(...), got '{c.Toks[cp].Text}'");
+            }
+        }
     }
 
     static void CollectPatNames(Pat p, HashSet<string> sc)
@@ -914,6 +952,8 @@ public sealed class Parser
         {
             if (l.Toks.Count < 4 || !Is(l.Toks[2], "="))
                 throw BadLet(l);
+            if (NotAName(l.Toks[1]))
+                throw Die(l, l.Toks[1], $"LET expects a name, got '{l.Toks[1].Text}'");
             string name = l.Toks[1].Text;
             int lpos = 3;
             CompileExpr(l, ref lpos, 1, outq, sc);
@@ -1199,8 +1239,6 @@ public sealed class Parser
                 if (l.Toks.Count < 4 || !Is(l.Toks[2], "="))
                     throw BadLet(l);
                 Token gtok = l.Toks[1];
-                if (gtok.IsStr || IsNum(gtok, out _) || IsPunct(gtok))
-                    throw Die(l, gtok, $"LET expects a name, got '{gtok.Text}'");
                 string gname = ClaimName(l, gtok, "Let");
                 prog.InitQuot ??= new Quot();
                 int pos = 3;

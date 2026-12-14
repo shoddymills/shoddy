@@ -878,6 +878,25 @@ public sealed class ShoddyProgram
         return ByBare.TryGetValue(name, out List<string>? c) && c.Count > 1 ? c : null;
     }
 
+    /// <summary>The message for a bare word two or more namespaces declare:
+    /// the word is unknown as written, and the text names each namespace
+    /// and the IN that would choose it, as
+    /// <c>unknown word: THING. It is declared in namespaces A and B. Write
+    /// THING In A or THING In B</c>.</summary>
+    public static string AmbiguityText(string written, List<string> cands)
+    {
+        var ns = new List<string>();
+        foreach (string c in cands)
+            ns.Add(c.Length > written.Length && c.EndsWith(written, StringComparison.Ordinal)
+                ? c[..^written.Length] : c);
+        string names = ns.Count == 1 ? ns[0]
+            : string.Join(", ", ns.GetRange(0, ns.Count - 1)) + " and " + ns[^1];
+        var choices = new List<string>();
+        foreach (string q in ns) choices.Add($"{written} In {q}");
+        return $"unknown word: {written}. It is declared in namespaces {names}. " +
+               $"Write {string.Join(" or ", choices)}";
+    }
+
     public bool Declares(string name) =>
         HasDef(name) || FindType(name) != null || Sites.ContainsKey(name) ||
         Accessors.ContainsKey(name);

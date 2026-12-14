@@ -18,8 +18,8 @@ const doc = { languageId: 'shoddy', isUntitled: false, uri: { scheme: 'file' }, 
  *  `trusted` and `settings` are the workspace's; `settings` is what
  *  inspect('millPath') answers. Returns what the extension started and
  *  what it registered. */
-function activate({ trusted, settings }) {
-    const seen = { mills: [], terminals: [], debugs: [], adapters: [], warnings: [], handlers: {}, commands: {}, factory: null };
+function activate({ trusted, settings, active = doc }) {
+    const seen = { mills: [], tasks: [], terminals: [], debugs: [], adapters: [], warnings: [], handlers: {}, commands: {}, factory: null };
     const state = { trusted };
     const event = (name) => (fn) => { seen.handlers[name] = fn; return { dispose() {} }; };
     const vscode = {
@@ -38,7 +38,7 @@ function activate({ trusted, settings }) {
             onDidGrantWorkspaceTrust: event('trust'),
         },
         window: {
-            activeTextEditor: { document: doc },
+            activeTextEditor: { document: active },
             visibleTextEditors: [],
             createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
             createTerminal: (o) => { const t = { show() {}, sendText: (s) => seen.terminals.push(s), dispose() {} }; return t; },
@@ -55,6 +55,13 @@ function activate({ trusted, settings }) {
         },
         DebugAdapterExecutable: class { constructor(cmd, args) { seen.adapters.push([cmd, ...args]); } },
         DebugAdapterServer: class {},
+        ProcessExecution: class { constructor(process, args, options) { Object.assign(this, { process, args, options }); } },
+        ShellExecution: class { constructor() { throw new Error('a mill command was started through a shell'); } },
+        Task: class { constructor(definition, scope, name, source, execution) { Object.assign(this, { definition, scope, name, source, execution }); } },
+        TaskScope: { Workspace: 2 },
+        TaskRevealKind: { Always: 1 },
+        TaskPanelKind: { Dedicated: 2 },
+        tasks: { executeTask: async (t) => { seen.tasks.push(t); return {}; } },
         Uri: { file: (p) => ({ fsPath: p }) },
         env: { shell: '/bin/sh' },
     };
@@ -135,11 +142,32 @@ test('S3.5: in a workspace that is not trusted, no command and no debug launch s
     for (const name of ['shoddy.run', 'shoddy.weave', 'shoddy.machine', 'shoddy.gen']) await seen.commands[name]();
     assert.throws(() => seen.factory.createDebugAdapterDescriptor({ configuration: { request: 'launch' } }));
     assert.deepStrictEqual(seen.mills, []);
+    assert.deepStrictEqual(seen.tasks, []);
     assert.deepStrictEqual(seen.terminals, []);
     assert.deepStrictEqual(seen.debugs, []);
     assert.deepStrictEqual(seen.adapters, []);
     assert.strictEqual(seen.warnings.length, 5, 'each refusal says why');
     assert.strictEqual(route.millRoute({ trusted: false, inspected: { globalValue: '/home/me/mill' }, built: null, bundled: null }), null);
+});
+
+test('S3.6: Weave File and Build Machine from File start the mill with the path as one argument and no shell', async () => {
+    const names = ['$(touch pwned).shoddy', '`touch pwned`.shoddy', 'it\'s "quoted".shoddy', 'a name with spaces.shoddy'];
+    for (const name of names) {
+        const hostile = path.join(os.tmpdir(), 'shoddy-route-test', name);
+        const active = { ...doc, fileName: hostile };
+        const seen = activate({ trusted: true, settings: {}, active });
+        await seen.commands['shoddy.weave']();
+        await seen.commands['shoddy.machine']();
+        assert.deepStrictEqual(seen.terminals, [], 'no text is sent to a shell');
+        assert.deepStrictEqual(seen.tasks.map((t) => [t.execution.process, ...t.execution.args]),
+            [['mill', 'weave', hostile], ['mill', 'machine', hostile]]);
+        for (const t of seen.tasks) {
+            assert.strictEqual(t.execution.options.cwd, path.dirname(hostile));
+            assert.strictEqual(t.definition.type, 'shoddy-mill');
+        }
+    }
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    assert.ok(pkg.contributes.taskDefinitions.some((d) => d.type === 'shoddy-mill'));
 });
 
 test('S3.5: once the workspace is trusted, the open file is checked', () => {

@@ -39,8 +39,12 @@ public static class Lint
     /// hand you seq's words. Without this the scoping rule reads as an
     /// arbitrary refusal, and the reader has to go and learn the include
     /// graph to find out that seq is where ZipWith lives.</summary>
-    internal static string Unknown(ShoddyProgram prog, string name, string written)
+    internal static string Unknown(ShoddyProgram prog, string name, string written, string? file)
     {
+        // A bare word two namespaces declare is unknown as written, and
+        // the message says which namespaces, and how to choose one.
+        if (prog.Ambiguity(written, file) is { } amb)
+            return ShoddyProgram.AmbiguityText(written, amb);
         if (!prog.Unseeded.TryGetValue(name, out (string Declares, string? Via) a))
             return $"unknown word: {written}";
         string via = a.Via == null ? "" : $", which {a.Via} includes but does not export";
@@ -985,7 +989,7 @@ public static class Lint
                         else
                         {
                             r?.UnknownWords.Add((
-                                Unknown(prog, name, written), n.File, n.PLine > 0 ? n.PLine : n.Line, n.Col));
+                                Unknown(prog, name, written, n.File), n.File, n.PLine > 0 ? n.PLine : n.Line, n.Col));
                             return null;
                         }
                         break;
@@ -1047,8 +1051,8 @@ public static class Lint
                 // would turn a missing Include into a warning and defer
                 // the failure to runtime, at whatever line happened to
                 // reach it. Refuse it with the advice instead.
-                if (prog.Unseeded.ContainsKey(name))
-                    r.UnknownWords.Add((Unknown(prog, name, w), it.File, it.PLine > 0 ? it.PLine : it.Line, it.Col));
+                if (prog.Unseeded.ContainsKey(name) || prog.Ambiguity(w, it.File) != null)
+                    r.UnknownWords.Add((Unknown(prog, name, w, it.File), it.File, it.PLine > 0 ? it.PLine : it.Line, it.Col));
                 else
                     r.Warnings.Add($"{it.File ?? "?"}:{it.Line}: warning: bare name " +
                         $"'{w}' was passed as a function value, but nothing defines " +

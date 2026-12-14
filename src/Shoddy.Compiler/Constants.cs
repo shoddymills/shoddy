@@ -45,8 +45,8 @@ namespace Shoddy.Compiler;
 ///
 /// The prohibition is not conservatism. A quotation captures the
 /// environment it was made in, and a captured environment shared between
-/// two Engines in one process is a real hazard — the conformance suite
-/// runs its goldens in-process. A literal has no free variables, so
+/// two Engines in one process is a real hazard — the C# tests run
+/// their goldens in-process. A literal has no free variables, so
 /// there is nothing to capture, and the no-words rule is what guarantees
 /// it. The emitter enforces the same thing from the other side: a woven
 /// quotation body is a C# lambda closing over rt, and a static field

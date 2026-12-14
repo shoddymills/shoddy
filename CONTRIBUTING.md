@@ -19,10 +19,10 @@ that license (see the [Developer Certificate of Origin](https://developercertifi
 3. Build and run the tests locally:
    ```
    ./build.sh build                    # the mill, under artifacts/ (./build.ps1 build on Windows)
-   dotnet test src/Shoddy.Tests        # golden conformance suite
+   dotnet test src/Shoddy.Tests        # the C# tests
    ./build.sh run tst/libtest.shoddy   # ends: ALL ASSERTIONS PASSED
    ```
-   `./build.sh test` runs the whole suite (conformance, every machine,
+   `./build.sh test` runs the whole suite (the C# tests, every machine,
    every mill) and `./build.sh check` runs the same seven fast verify
    gates CI's checks job runs on your pull request, read-only.
    `./build.sh prove` runs everything CI does that your machine can, as CI

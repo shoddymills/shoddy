@@ -480,7 +480,8 @@ is in [the heritage of the name](https://shoddymills.github.io/shoddy/heritage.h
 | `machines/`| The standard library, one `.shoddy` file per machine, with the reckoner seeds under `machines/seeds/`. Every machine is tiled under "The machines" above and has a page in [the machines catalog](https://shoddymills.github.io/shoddy/machines/index.html). |
 | `mills/`| Complete example programs, one folder per mill, each with its own `build.sh` / `build.ps1` wrapper. Every mill is tiled under "See it run" above and has a page in [the mills catalog](https://shoddymills.github.io/shoddy/mills/index.html). |
 | `docs/`| The documentation site, published to GitHub Pages as it stands. `index.html` is the front door; the "Documentation" section below maps the rest; `machines/` and `mills/` hold one page each. |
-| `tst/`| The suites: `libtest.shoddy` (the assertion suite), the per-machine and per-seed suites, the `*-demo.shoddy` demos, and `golden/` (the conformance fixtures every run is graded against) |
+| `tst/`| The suites: `libtest.shoddy` (the assertion suite), the per-machine and per-seed suites, the `*-demo.shoddy` demos, and `golden/` (the golden fixtures every run is graded against) |
+| `conformance/`| The conformance suite: Shoddy programs beside the results they must give, for any engine to copy and run. [Its README](conformance/README.md) states the format. |
 | `vscode-shoddy/`| VS Code extension: highlighting, snippets, debugging, mill commands |
 
 ---
@@ -553,12 +554,12 @@ program and the tests:
 ```
 ./build.sh build                                   # the mill, under artifacts/ (./build.ps1 build on Windows)
 ./build.sh run tst/examples.shoddy                 # compile in memory and run
-dotnet test src/Shoddy.Tests                       # golden conformance suite
+dotnet test src/Shoddy.Tests                       # the C# tests
 ```
 
 Or use the build wrapper (`./build.sh <cmd>` on Linux/macOS/WSL,
 `./build.ps1 <cmd>` on Windows), which bundles the common tasks: `build`,
-`test` (the whole suite: conformance, every machine, every mill), `check`
+`test` (the whole suite: the C# tests, every machine, every mill), `check`
 (the fast verify gates), `prove` (the release proof: everything CI and the
 release run that this machine can), `reproducible`, `run FILE`,
 `weave FILE`, `machines`, `stage`, `vsix`, `install`, `all`, `clean`,
@@ -673,7 +674,8 @@ The toolchain is real: a 100%-compiled .NET language.
 Every program weaves to C# and compiles with Roslyn, either in memory
 (`mill run`) or to an assembly on disk (`mill weave`), with tail-call
 optimization, separately-compiled library machines, a self-hosted
-standard library, and a golden conformance suite graded byte-for-byte.
+standard library, golden fixtures graded byte-for-byte, and a conformance
+suite any engine can copy and run.
 The programs in `mills/` are not syntax demonstrations; they are
 complete, working software.
 

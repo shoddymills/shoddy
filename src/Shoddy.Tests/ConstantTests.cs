@@ -379,7 +379,7 @@ public class ConstantTests
 
         // The assertion the static-initializer choice rests on, and the
         // one that would catch a regression to per-Engine storage. The
-        // conformance suite runs its goldens in-process, so two Engines in
+        // C# tests run their goldens in-process, so two Engines in
         // one process is not a contrivance.
         Assert.Same(FromNewEngine(), FromNewEngine());
     }

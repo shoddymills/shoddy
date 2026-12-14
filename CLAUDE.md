@@ -53,7 +53,7 @@ workflows can change underneath a stale summary.
   reference behind it.
 - [RELEASING.md](RELEASING.md): the reasoning behind every release step
 - `./build.ps1` / `./build.sh`, the build and the proof: `test` runs the
-  whole suite (the C# conformance suite, every core and machine suite,
+  whole suite (the C# tests, every core and machine suite,
   every mill; ~20 minutes), `check` runs the seven fast verify gates
   (docs, errors, permissions, host-blind, suites, twins, lanes), and
   `prove` is the release proof: everything CI and the release run that

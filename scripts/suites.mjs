@@ -11,7 +11,7 @@
 // The harness is gone - CI is the proof now - but the roster's reason to
 // exist never depended on it, so it moved here whole.
 
-// The numerics and conformance suites that run before the machine sweep,
+// The numerics and golden suites that run before the machine sweep,
 // in order. Why each one is a suite at all:
 //
 //   libtest             the golden library suite

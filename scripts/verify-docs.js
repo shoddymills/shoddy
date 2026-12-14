@@ -335,7 +335,7 @@ const facts = [
   ["the bit builtins", /`BitAnd`[\s\S]*`BitOr`[\s\S]*`BitXor`[\s\S]*`BitCount`/],
   ["arrays vs lists", /recurse\s+over\s+lists/i],
   ["structural record equality", /compare\s+structurally/i],
-  ["mutual recursion costs stack", /mutual\s+recursion/i],
+  ["mutual recursion is a jump", /mutual\s+recursion/i],
   ["no exceptions", /no\s+exceptions/i],
   ["1-based indexing", /1-based/i],
   // A secured socket breaks the never-blocks promise the rest of the family

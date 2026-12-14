@@ -11,8 +11,9 @@ using Shoddy.Runtime;
 namespace Shoddy.Tests;
 
 /// <summary>
-/// Recursion has no practical limit. A non-tail recursion two million
-/// deep returns under every launcher: `mill run`, a woven program's own
+/// Recursion goes deep. The limit is Engine.MaxCallDepth calls waiting
+/// at once, and past it the program stops with a message (S02Tests). A
+/// non-tail recursion two million deep returns under every launcher: `mill run`, a woven program's own
 /// Main, the hosting surface's RunWovenAsync, and the perch's launch.
 /// Each gives the program a thread of Engine.ProgramStackBytes; before
 /// this they gave it a 1 MB thread or a thread-pool thread, and about

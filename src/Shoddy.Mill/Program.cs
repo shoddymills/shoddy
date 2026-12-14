@@ -77,6 +77,7 @@ try
     // returns without calling ScribblerClose would otherwise wait
     // forever on a window nobody can close. Same reasoning as the
     // perch's linger: false.
+    Engine.OwnsProcess = true;      // this process is the program
     return ScribblerWindows.Run(
         () => Weaver.Execute(prog, machines.Machines, Console.Out, Console.In, cmd.ProgArgs),
         linger: !ScribblerWindows.Hidden);

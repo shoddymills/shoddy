@@ -55,7 +55,8 @@ public sealed partial class Engine
     /// committed only as recursion deepens, so an ordinary program pays
     /// nothing for it; a non-tail recursion millions deep returns instead
     /// of killing the process at the twenty thousand frames a 1 MB thread
-    /// allowed. Past it a CLR stack overflow is still a process kill.</summary>
+    /// allowed. Calls deeper than MaxCallDepth, or than this stack holds,
+    /// stop the program with a message (Deepen).</summary>
     public const int ProgramStackBytes = 1 << 30;
 
     // ---- TLS ---------------------------------------------------------
@@ -309,9 +310,16 @@ public sealed partial class Engine
 
     /// <summary>Execute a quotation value: its body closure, or (for a
     /// constructed list) push each item.</summary>
-    public void CallQuot(Value f)
+    public void CallQuot(Value f, int line = 0)
     {
-        if (f.Body != null) { f.Body(); return; }
+        if (f.Body != null)
+        {
+            Deepen(line);
+            f.Body();
+            if (next != null) Land();
+            depth--;
+            return;
+        }
         for (Cell c = f.List!; c.Length > 0; c = c.Tail!)
         {
             QItem it = c.Head!;
@@ -319,6 +327,96 @@ public sealed partial class Engine
             else it.Act!();
         }
     }
+
+    // ---- jumps ---------------------------------------------------------
+    // A call in tail position is a jump. The body that makes it hands
+    // over the function to run next and returns, with the arguments left
+    // on the value stack. The nearest caller that waits for a result, the
+    // entry of a Def or CallQuot, then runs what was handed over, and
+    // whatever that hands over in turn. So a loop written as tail calls
+    // uses no stack, whether a call goes to a Def, into a compiled
+    // machine, or through CALL or IFTE.
+
+    // What runs next: an Action<Engine> for the body of a Def, an Action
+    // for the body of a quotation, null when nothing was handed over.
+    object? next;
+
+    /// <summary>Has a body handed over a function to run next?</summary>
+    public bool Jumping => next != null;
+
+    /// <summary>A tail call by name: the body of the Def, or the entry
+    /// of a machine's word, runs next.</summary>
+    public void JumpTo(Action<Engine> def) => next = def;
+
+    /// <summary>Run what was handed over, until nothing is.</summary>
+    public void Land()
+    {
+        while (next != null)
+        {
+            object n = next;
+            next = null;
+            if (n is Action<Engine> def) def(this);
+            else ((Action)n)();
+        }
+    }
+
+    /// <summary>CALL in tail position.</summary>
+    public void JumpCall(int line) => JumpInto(PopFunc(line, "CALL"), line);
+
+    /// <summary>IFTE in tail position.</summary>
+    public void JumpIfte(int line)
+    {
+        Value fe = PopFunc(line, "IFTE"), te = PopFunc(line, "IFTE");
+        bool c = PopBool(line, "IFTE");
+        JumpInto(c ? te : fe, line);
+    }
+
+    void JumpInto(Value f, int line)
+    {
+        if (f.Body != null) next = f.Body;
+        else CallQuot(f, line);     // a list of items: each is pushed or run here
+    }
+
+    /// <summary>How many calls may be waiting for a result at once. A
+    /// jump is not a call and does not count.</summary>
+    public const int MaxCallDepth = 2_500_000;
+
+    int depth;
+
+    /// <summary>Set by a launcher whose process is the program: `mill
+    /// run` and a woven program's own Main. There, calls that went too
+    /// deep end the process with the message and exit code of any other
+    /// stop, at once. Unwinding millions of frames takes .NET minutes,
+    /// and nothing is left to run after them. A host that runs a program
+    /// inside its own process leaves this off and gets the stop as a
+    /// ShoddyError, as it gets every other.</summary>
+    public static bool OwnsProcess;
+
+    /// <summary>The entry of each Def and each quotation makes this check
+    /// as it starts, and calls <see cref="Rise"/> as it ends. A run of
+    /// ordinary calls deeper than the limit, or one that has used the
+    /// stack, stops the program here, while there is still room to say
+    /// so.</summary>
+    public void Deepen(int line)
+    {
+        if (depth >= MaxCallDepth ||
+            !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            ShoddyError deep = Die(line, "the calls went too deep");
+            if (OwnsProcess && Sink == null)
+            {
+                O.Flush();
+                Console.Out.Flush();
+                Console.Error.WriteLine("ERROR" + (line > 0 ? $" (line {line})" : "") + ": " + deep.Message);
+                Environment.Exit(1);
+            }
+            throw deep;
+        }
+        depth++;
+    }
+
+    /// <summary>A call that <see cref="Deepen"/> counted has ended.</summary>
+    public void Rise() => depth--;
 
     /// <summary>One item's value: a value item as it is; a code item run
     /// on its own, which must leave exactly one value.</summary>
@@ -1757,13 +1855,13 @@ public sealed partial class Engine
 
             /* ---- combinators ---- */
             case "CALL":
-                CallQuot(PopFunc(line, w));
+                CallQuot(PopFunc(line, w), line);
                 return true;
             case "IFTE":
             {
                 Value fe = PopFunc(line, w), te = PopFunc(line, w);
                 bool c = PopBool(line, w);
-                CallQuot(c ? te : fe);
+                CallQuot(c ? te : fe, line);
                 return true;
             }
             case "MAP":                         // result has the input's kind
@@ -1775,7 +1873,7 @@ public sealed partial class Engine
                 {
                     Push(item);
                     int d0 = Stk.Count - 1;
-                    CallQuot(f);
+                    CallQuot(f, line);
                     if (Stk.Count != d0 + 1)
                         throw Die(line, "MAP quotation must leave exactly one value");
                     res.Add(Pop(line));
@@ -1792,7 +1890,7 @@ public sealed partial class Engine
                 {
                     Push(item);
                     int d0 = Stk.Count - 1;
-                    CallQuot(f);
+                    CallQuot(f, line);
                     if (Stk.Count != d0 + 1)
                         throw Die(line, "FILTER quotation must leave exactly one value");
                     if (PopBool(line, w)) res.Add(item);
@@ -1810,7 +1908,7 @@ public sealed partial class Engine
                 foreach (Value item in SeqValues(l, line, w))
                 {
                     Push(item);
-                    CallQuot(f);
+                    CallQuot(f, line);
                 }
                 return true;
             }
@@ -1821,7 +1919,7 @@ public sealed partial class Engine
                 foreach (Value item in SeqValues(l, line, w))
                 {
                     Push(item);
-                    CallQuot(f);
+                    CallQuot(f, line);
                 }
                 return true;
             }
@@ -1830,7 +1928,7 @@ public sealed partial class Engine
                 Value f = PopFunc(line, w);
                 int n = (int)PopNum(line, w);
                 for (int k = 0; k < n; k++)
-                    CallQuot(f);
+                    CallQuot(f, line);
                 return true;
             }
             case "RANGE":                       // ( a b -- [a..b] )
@@ -2011,7 +2109,7 @@ public sealed partial class Engine
                     Push(ex.Current);
                     Push(ey.Current);
                     int d0 = Stk.Count - 2;
-                    CallQuot(f);
+                    CallQuot(f, line);
                     if (Stk.Count != d0 + 1)
                         throw Die(line, "ZIPWITH quotation must leave exactly one value");
                     res.Add(Pop(line));
@@ -2908,7 +3006,7 @@ public sealed partial class Engine
                         int d0 = Stk.Count;
                         PushNum(x);
                         PushNum(y);
-                        CallQuot(f);
+                        CallQuot(f, line);
                         if (Stk.Count != d0 + 1)
                             throw Die(line, "IMAGEFROM: the function must yield exactly one value");
                         Value v = Pop(line);

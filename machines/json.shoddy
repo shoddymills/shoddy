@@ -95,11 +95,11 @@ Def JBs() As String
 Def JNl() As String
     Chr(10)
 
-Rem Deeper than any real document, and it fails long before the CLR
-Rem stack does. Value recursion is genuinely mutual and so is NOT
-Rem compiled to a loop; [[[[[... is a two-byte-per-level stack bomb, and
-Rem a .NET stack overflow cannot be caught. JsonReadDepth is the
-Rem explicit escape hatch.
+Rem Deeper than any real document, and it fails long before the program
+Rem stack does. Each nested value is called for its result, so the call
+Rem costs a frame per level, and [[[[[... costs a frame per two bytes.
+Rem Unchecked, that ends in the stop "the calls went too deep".
+Rem JsonReadDepth is the explicit escape hatch.
 Def JsonMaxDepth() As Number
     200
 
@@ -292,7 +292,7 @@ Def JNumExp(s As String, i As Number, c As Number) As JTake
             JTook(JNum(Val(Mid(s, i, g - i))), g)
 
 Rem ---- values, arrays, objects -----------------------------------------
-Rem These three are genuinely mutually recursive and so consume stack in
+Rem These three call one another for a result and so consume stack in
 Rem proportion to NESTING DEPTH, which is small for real documents and
 Rem unbounded on adversarial input — hence the depth budget d, spent one
 Rem level at a time. The item and member loops, by contrast, call only
@@ -363,7 +363,7 @@ Def JObjectAt(s As String, i As Number, d As Number) As JTake
         Else
             JObjMembers(s, k, d, { })
 
-Rem One Def, not two, so the member loop is a SELF tail call and a wide
+Rem The member loop ends in a tail call to itself, so a wide
 Rem object costs no stack. The nested pattern Case JTook(JStr(key), n)
 Rem destructures the parsed key and the position it ended in one clause.
 Def JObjMembers(s As String, i As Number, d As Number, acc As List Of Pair) As JTake

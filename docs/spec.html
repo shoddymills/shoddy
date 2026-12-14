@@ -685,18 +685,37 @@ on both.</p>
 </tbody>
 </table>
 <h2 id="tail-calls-and-errors">12. Tail calls and errors</h2>
-<p>Tail calls are the language&rsquo;s loop. When a function&rsquo;s
-last act is a call, to itself or to any other <code>Def</code> in the
-program, the mill compiles that call into a jump, so the
-<code>Fact</code>-with-accumulator shape runs in constant stack space
-and so does mutual recursion (two functions calling each other). A call
-into a separately compiled machine stays a call. A recursion that is
-not in tail position costs a frame per level; every launcher gives a
-program a 1 GB stack, reserved rather than committed, which takes
-millions of frames, and past it a stack overflow is still a process
-kill rather than an <code>Error</code>. Runtime errors (stack underflow,
+<p>Tail calls are the language&rsquo;s loop. A call that is the last act
+of a function is in tail position, and every call in tail position is a
+jump. A jump uses no stack, so a loop written as calls runs in constant
+stack space however it is written. The rule holds for a call to the same
+<code>Def</code>, to any other <code>Def</code>, and to a word of a
+compiled machine. It holds for <code>Call</code> and <code>Ifte</code>,
+which jump to the function they chose. It holds for the last act of a
+lambda and of a quotation.</p>
+<p>The tail positions are the last act of a <code>Def</code>, of each
+branch of an <code>If</code>, of each arm of a <code>Select Case</code>,
+and of a body after its <code>Let</code> and <code>Where</code> lines.</p>
+<p>A call whose result is used afterwards, as in
+<code>1 + F(n - 1)</code>, is not a jump. It is an ordinary call and
+costs a frame for each level. On the desktop engine 2,500,000 calls may
+wait for a result at once, or fewer when the program&rsquo;s 1 GB stack
+fills first. Past that the program stops with
+<code>the calls went too deep</code>. Runtime errors (stack underflow,
 type mismatch, unknown word, division by zero) stop the program with a
 message and a source line number.</p>
+<p id="limits">A limit is the engine&rsquo;s own. This table gives each
+one for the desktop engine.</p>
+<table>
+<thead>
+<tr><th>Limit</th><th>Desktop engine</th><th>Past it</th></tr>
+</thead>
+<tbody>
+<tr><td>Calls waiting for a result at once</td><td>2,500,000, or fewer
+when the 1 GB stack fills first</td><td>The program stops with
+<code>the calls went too deep</code>.</td></tr>
+</tbody>
+</table>
 <h2 id="include-and-the-standard-library">13. Include and the standard library</h2>
 <p><code>Include &quot;FILE.SHODDY&quot;</code> at the left margin
 splices another source file in at that point, once per file however

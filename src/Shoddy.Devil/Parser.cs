@@ -718,9 +718,12 @@ public sealed class Parser
     {
         Line l = lines[i];
         int line = l.LineNo;
-        if (l.Toks.Count < 3 || !Is(l.Toks[1], "CASE"))
+        // A word where Case goes is the fault. A Select with nothing after
+        // it, or nothing after its Case, is the line's.
+        int pos = 1;
+        if (l.Toks.Count > 1) ExpectTok(l, ref pos, "CASE");
+        if (l.Toks.Count < 3)
             throw Die(l, "expected SELECT CASE expression");
-        int pos = 2;
         CompileExpr(l, ref pos, 1, outq, sc);
         if (pos != l.Toks.Count) throw Die(l, l.Toks[pos], "malformed SELECT CASE expression");
 
@@ -750,8 +753,11 @@ public sealed class Parser
             if (c.Toks.Count < 2) throw Die(c, c.Toks[0], MalformedCase(c));
             int cline = c.LineNo;
             Quot? cond = null;
-            if (c.Toks.Count == 2 && Is(c.Toks[1], "ELSE"))
+            if (Is(c.Toks[1], "ELSE"))
             {
+                // Case Else ends its line: a token after it is the fault.
+                if (c.Toks.Count > 2)
+                    throw Die(c, c.Toks[2], $"unexpected '{c.Toks[2].Text}' after CASE ELSE");
                 hasElse = true;
                 info.HasElse = true;
             }
@@ -925,13 +931,14 @@ public sealed class Parser
         {
             if (!Is(l.Toks[^1], "THEN"))
                 throw Die(l, l.Toks[^1], "IF line must end with THEN");
+            // Only a postfix body takes its condition from the stack: here
+            // it stands between If and Then.
+            if (l.Toks.Count == 2)
+                throw Die(l, l.Toks[0], "IF needs a condition before THEN");
             int ipos = 1;
-            if (l.Toks.Count > 2)                // IF cond THEN
-            {
-                CompileExpr(l, ref ipos, 1, outq, sc);
-                if (ipos != l.Toks.Count - 1)
-                    throw Die(l, l.Toks[ipos], "malformed IF condition");
-            }
+            CompileExpr(l, ref ipos, 1, outq, sc);
+            if (ipos != l.Toks.Count - 1)
+                throw Die(l, l.Toks[ipos], "malformed IF condition");
             var n = At(new Node(NType.If, l.LineNo) { File = l.File }, l.Toks[0]);
             i++;
             if (i >= lines.Count || lines[i].Indent <= indent)
@@ -1260,6 +1267,10 @@ public sealed class Parser
     void ParseTypeDecl()
     {
         Line l = lines[i];
+        // A Type with no name is refused at the = that stands where the
+        // name goes, before the = can be claimed as a name.
+        if (l.Toks.Count > 1 && Is(l.Toks[1], "="))
+            throw Die(l, l.Toks[1], "TYPE has no name");
         if (l.Toks.Count != 2 && !(l.Toks.Count > 3 && Is(l.Toks[2], "=")))
         {
             // A word after the name that is not = is the fault. A Type

@@ -138,10 +138,11 @@ public sealed class LibraryGen
     static readonly Regex IncludeLine = new(@"^\s*Include\s+""([^""]+)""", RegexOptions.IgnoreCase);
 
     /// <summary>The file names a source includes, read textually: enough
-    /// to order a build, with the Lexer doing the real resolution.</summary>
+    /// to order a build, with the Lexer doing the real resolution. A
+    /// source that cannot be opened is refused as the Lexer refuses it.</summary>
     static IEnumerable<string> IncludesOf(string path)
     {
-        foreach (string line in File.ReadLines(path))
+        foreach (string line in Lexer.ReadSource(path))
         {
             Match m = IncludeLine.Match(line);
             if (m.Success) yield return Path.GetFileName(m.Groups[1].Value);

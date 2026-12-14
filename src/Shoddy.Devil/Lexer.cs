@@ -82,6 +82,20 @@ public static class Lexer
         return lines;
     }
 
+    /// <summary>The lines of a source file. One that cannot be opened is
+    /// refused at the Include that named it: its file name's token, in the
+    /// file that holds it. With no Include, the refusal has no place.</summary>
+    public static string[] ReadSource(string path, (Token Name, string In)? from = null)
+    {
+        ShoddyError CannotOpen() => from is (Token name, string holder)
+            ? new ShoddyError(name.Line, holder, $"cannot open '{path}'") { Col = name.Col }
+            : new ShoddyError(0, $"cannot open '{path}'");
+        try { return File.ReadAllLines(path); }
+        catch (IOException) { throw CannotOpen(); }
+        catch (UnauthorizedAccessException) { throw CannotOpen(); }
+        catch (SystemException) when (!File.Exists(path)) { throw CannotOpen(); }
+    }
+
     /// <summary><paramref name="qual"/> is the namespace this file was
     /// included under. Qualifiers do not compose through a chain of
     /// includes: an AS covers the surface of the file it names and nothing
@@ -100,14 +114,7 @@ public static class Lexer
         if (included.ContainsKey(path)) return;      // include-once semantics
         included[path] = qual;
 
-        ShoddyError CannotOpen() => from is (Token name, string holder)
-            ? new ShoddyError(name.Line, holder, $"cannot open '{path}'") { Col = name.Col }
-            : new ShoddyError(0, $"cannot open '{path}'");
-        string[] raw;
-        try { raw = File.ReadAllLines(path); }
-        catch (IOException) { throw CannotOpen(); }
-        catch (UnauthorizedAccessException) { throw CannotOpen(); }
-        catch (SystemException) when (!File.Exists(path)) { throw CannotOpen(); }
+        string[] raw = ReadSource(path, from);
 
         for (int lineno = 1; lineno <= raw.Length; lineno++)
         {

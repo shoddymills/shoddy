@@ -524,10 +524,13 @@ sealed class Checker
             if (u.File != null && TakesAnAnnotationName(u.Disp ?? u.Name, u.File, u.Line, u.Col))
                 refused.Add("P:" + u.Name);
 
-        // An annotation on a Type's field names a Type the checker must find.
+        // An annotation on a Type's field names a Type the checker must
+        // find. Only an annotation written in a source is the program's:
+        // the language's own carry no file, and a Type the program declares
+        // does not change how they read.
         foreach (TypeDef t in prog.Types)
             foreach (TypeExpr? fe in t.FieldTypes)
-                if (fe != null) Convert(fe, new Dictionary<string, Ty>(), Mode.Source, true);
+                if (fe is { File: not null }) Convert(fe, new Dictionary<string, Ty>(), Mode.Source, true);
 
         // Top-level Lets: InitQuot split at each Take.
         var segments = new Dictionary<string, List<Node>>();

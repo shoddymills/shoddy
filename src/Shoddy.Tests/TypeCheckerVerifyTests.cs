@@ -204,6 +204,7 @@ public class TypeCheckerVerifyTests
         More();
         Third();
         Fourth();
+        Fifth();
         Machines();
         Records();
         Gate();
@@ -2190,6 +2191,575 @@ public class TypeCheckerVerifyTests
             }
             s.Finish();
         });
+    }
+
+    // ---- a fifth round: the fourth Verify ----------------------------------
+
+    void Fifth()
+    {
+        FifthNames();
+        FifthIncludeShapes();
+        FifthEarlyEnds();
+        FifthMore();
+        FifthCannotOpen();
+        FifthDebug();
+        FifthTiming();
+    }
+
+    /// <summary>The mill in process, naming as its one library a file that
+    /// does not exist, so no compiled library is searched. An Include the
+    /// mill cannot open is otherwise looked for in the toolchain's lib/,
+    /// which loads Shoddy.Machines into this process, and MachineTests
+    /// weaves a library of that name and must be the one to load it.</summary>
+    static (int Code, List<string> Err) MillRunNoLib(params string[] args) =>
+        MillRun(new[] { "--lib", Path.Combine(Path.GetTempPath(), "f01-verify-no-library", "none.dll") }.Concat(args).ToArray());
+
+    /// <summary>Files laid out in <paramref name="d"/>, folders made; the
+    /// first is the main file, whose path is returned.</summary>
+    static string Lay(string d, params (string Name, string Src)[] files)
+    {
+        foreach ((string n, string s) in files)
+        {
+            string p = Path.Combine(d, n);
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, s.EndsWith('\n') ? s : s + "\n");
+        }
+        return Path.Combine(d, files[0].Name);
+    }
+
+    void Checked(string label, params (string Name, string Src)[] files) => CheckedIn(label, null, files);
+
+    /// <summary>mill check in process on a laid-out program, after
+    /// <paramref name="make"/> has added to its folder: one line of what it
+    /// printed, each path shown from the folder.</summary>
+    void CheckedIn(string label, Action<string>? make, (string Name, string Src)[] files)
+    {
+        Guard(() =>
+        {
+            string d = NewDir();
+            string main = Lay(d, files);
+            make?.Invoke(d);
+            (int code, List<string> err) = MillRunNoLib("check", main);
+            Say($"  {label}: exit {code}: " + (err.Count == 0 ? "nothing printed"
+                : string.Join(" | ", err.Select(e => e.Replace(d + Path.DirectorySeparatorChar, "")))));
+        });
+    }
+
+    /// <summary>The real mill, started as a terminal starts it, in
+    /// <paramref name="cwd"/>: its exit code, its stderr lines and how long
+    /// it took.</summary>
+    static (int Code, List<string> Err, long Ms) Real(string? lib, string cwd, params string[] args)
+    {
+        var psi = new ProcessStartInfo("dotnet") { WorkingDirectory = cwd };
+        psi.ArgumentList.Add(TestHost.MillDll);
+        foreach (string a in args) psi.ArgumentList.Add(a);
+        psi.Environment["SHODDYLIB"] = lib ?? Path.Combine(RepoRoot.Dir, "machines");
+        psi.Environment.Remove("SHODDYLIBBIN");
+        var sw = Stopwatch.StartNew();
+        (int code, _, string err) = ProcessRun.Capture(psi);
+        long ms = sw.ElapsedMilliseconds;
+        return (code, err.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList(), ms);
+    }
+
+    /// <summary>A debug launch through the real mill, as the editor's
+    /// adapter starts it: "launched", or "refused: " and what the editor
+    /// shows.</summary>
+    static string Launch(string prog, IReadOnlyDictionary<string, string>? env = null)
+    {
+        using var s = PerchSession.Start(Path.GetDirectoryName(prog)!, prog, null, env);
+        s.Request("launch", new Dictionary<string, object?> { ["program"] = prog });
+        string said;
+        using (JsonDocument r = s.WaitForResponse("launch"))
+            said = r.RootElement.GetProperty("success").GetBoolean()
+                ? "launched"
+                : "refused: " + (r.RootElement.TryGetProperty("message", out JsonElement m) ? m.GetString() : "(no message)");
+        s.Finish();
+        return said;
+    }
+
+    /// <summary>One program through every verb: mill check and each build
+    /// verb in process, the real mill's check and run, and a debug launch.
+    /// With <paramref name="libSub"/>, SHODDYLIB names that folder of the
+    /// program's, and only the real mill and the launch are run.</summary>
+    void VerbsIn(string what, string? libSub, Action<string>? make, (string Name, string Src)[] files)
+    {
+        Guard(() =>
+        {
+            Say("  -- " + what);
+            string d = NewDir();
+            string f = Lay(d, files);
+            make?.Invoke(d);
+            string? lib = libSub == null ? null : Path.Combine(d, libSub);
+            string o = Path.Combine(d, "out");
+            string Short(string s) => s.Replace(d + Path.DirectorySeparatorChar, "");
+            if (lib == null)
+                foreach ((string label, string[] args) in new[]
+                {
+                    ("check", new[] { "check", f }),
+                    ("weave", new[] { "weave", f, "-o", o }),
+                    ("weave --no-lint", new[] { "weave", "--no-lint", f, "-o", o }),
+                    ("machine", new[] { "machine", f, "-o", o }),
+                    ("machine --debug", new[] { "machine", "--debug", f, "-o", o }),
+                    ("gen", new[] { "gen", f }),
+                    ("gen --library", new[] { "gen", "--library", d, "-o", Path.Combine(o, "lib.cs") }),
+                    ("library", new[] { "library", d, "-o", Path.Combine(o, "lib.dll") }),
+                })
+                {
+                    (int code, List<string> err) = MillRunNoLib(args);
+                    Say($"    {label}: exit {code}: " + (err.Count == 0 ? "nothing printed" : string.Join(" | ", err.Select(Short))));
+                }
+            (int rc, List<string> rerr, _) = Real(lib, d, "check", f);
+            Say($"    real check: exit {rc}: " + string.Join(" | ", rerr.Select(Short)));
+            (int rr, List<string> rrun, _) = Real(lib, d, "run", f);
+            Say($"    real run: exit {rr}: " + string.Join(" | ", rrun.Select(Short)));
+            Say("    debug launch: " + Short(Launch(f, lib == null ? null : new Dictionary<string, string> { ["SHODDYLIB"] = lib })));
+            string[] written = Directory.Exists(o) ? Directory.GetFiles(o, "*", SearchOption.AllDirectories) : Array.Empty<string>();
+            Say("    files written: " + (written.Length == 0 ? "none" : string.Join(", ", written.Select(p => Rel(p, d)))));
+        });
+    }
+
+    /// <summary>One refusal before the checker, given to mill check in the
+    /// main file, a plain include, one included As K, and two deep under
+    /// each mix of plain and namespaced. ¦ marks the token at fault, or the
+    /// first token of a line refused whole.</summary>
+    void PlaceDeep(string what, string marked, Func<string, byte[]>? encode = null)
+    {
+        int at = marked.IndexOf('¦');
+        string src = marked.Remove(at, 1);
+        string before = src[..at];
+        int line = before.Count(c => c == '\n') + 1;
+        int col = at - (before.LastIndexOf('\n') + 1) + 1;
+        Say("  -- " + what);
+        Listing(marked);
+        const string tail = "\nDef Main()\n    Print(1)\n";
+        foreach ((string where, string? main, string? mid) in new (string, string?, string?)[]
+        {
+            ("main", null, null),
+            ("include", "Include \"part.shoddy\"\n" + tail, null),
+            ("include As K", "Include \"part.shoddy\" As K\n" + tail, null),
+            ("As M, then As K", "Include \"mid.shoddy\" As M\n" + tail, "Include \"part.shoddy\" As K\n\nDef Middle()\n    Print(1)\n"),
+            ("plain, then As K", "Include \"mid.shoddy\"\n" + tail, "Include \"part.shoddy\" As K\n\nDef Middle()\n    Print(1)\n"),
+            ("As M, then plain", "Include \"mid.shoddy\" As M\n" + tail, "Include \"part.shoddy\"\n\nDef Middle()\n    Print(1)\n"),
+        })
+        {
+            Guard(() =>
+            {
+                string d = NewDir();
+                File.WriteAllText(Path.Combine(d, "q.shoddy"), "Def Qq() As Number\n    1\n");
+                string holder = main == null ? "prog.shoddy" : "part.shoddy";
+                File.WriteAllBytes(Path.Combine(d, holder), encode != null ? encode(src) : Encoding.UTF8.GetBytes(src));
+                if (main != null) File.WriteAllText(Path.Combine(d, "prog.shoddy"), main);
+                if (mid != null) File.WriteAllText(Path.Combine(d, "mid.shoddy"), mid);
+                (int code, List<string> err) = MillRunNoLib("check", Path.Combine(d, "prog.shoddy"));
+                string want = $"{holder}:{line}:{col}";
+                if (err.Count == 0) Say($"    {where}: exit {code}: nothing printed (the mark is at {want})");
+                foreach (string e in err)
+                {
+                    Match m = Placed.Match(e);
+                    if (!m.Success) { Say($"    {where}: exit {code}: {e.Replace(d + Path.DirectorySeparatorChar, "")}"); continue; }
+                    string got = $"{Rel(m.Groups[1].Value, d)}:{m.Groups[2].Value}:{m.Groups[3].Value}";
+                    Say($"    {where}: exit {code}: {got}: {m.Groups[4].Value.Replace(d + Path.DirectorySeparatorChar, "")} -- " +
+                        (got == want ? "at the mark" : $"NOT AT THE MARK, which is at {want}"));
+                }
+            });
+        }
+    }
+
+    // S1.38 and S1.39: the language's own names in a namespaced file at
+    // every depth, Of everywhere, and words a line is read with as Types.
+    void FifthNames()
+    {
+        string[] own = { "Option", "Result", "Some", "None", "Ok", "Err", "InputText", "ScribblerRaw" };
+        (string Where, Func<string, (string, string)[]> Files)[] places =
+        {
+            ("As K", decl => new[] { ("prog.shoddy", "Include \"part.shoddy\" As K\n\nDef Main()\n    Print(1)\n"), ("part.shoddy", decl) }),
+            ("As K under As M", decl => new[] { ("prog.shoddy", "Include \"mid.shoddy\" As M\n\nDef Main()\n    Print(1)\n"), ("mid.shoddy", "Include \"part.shoddy\" As K\n\nDef Middle()\n    Print(1)\n"), ("part.shoddy", decl) }),
+            ("As K under plain", decl => new[] { ("prog.shoddy", "Include \"mid.shoddy\"\n\nDef Main()\n    Print(1)\n"), ("mid.shoddy", "Include \"part.shoddy\" As K\n\nDef Middle()\n    Print(1)\n"), ("part.shoddy", decl) }),
+            ("plain under As M", decl => new[] { ("prog.shoddy", "Include \"mid.shoddy\" As M\n\nDef Main()\n    Print(1)\n"), ("mid.shoddy", "Include \"part.shoddy\"\n\nDef Middle()\n    Print(1)\n"), ("part.shoddy", decl) }),
+        };
+        Head("S1.38: each of the language's own names in three cases, as a Type and as a constructor, in a namespaced file at every depth");
+        Say("  Type:  Type N / Inner As Number, in part.shoddy (the name at 1:6)");
+        Say("  ctor:  Type Holder = N(Inner As Number) | Vacant, in part.shoddy (the name at 1:15)");
+        foreach (string n0 in own)
+            foreach (string n in new[] { n0, n0.ToLowerInvariant(), n0.ToUpperInvariant() })
+                foreach (bool ctor in new[] { false, true })
+                    foreach ((string where, Func<string, (string, string)[]> files) in places)
+                        Checked($"{n,-12} {(ctor ? "ctor" : "Type")} {where,-17}",
+                            files(ctor ? $"Type Holder = {n}(Inner As Number) | Vacant\n" : $"Type {n}\n    Inner As Number\n"));
+
+        Head("S1.38: a Def or a top-level Let of each own name in a file included As K is the namespace's own");
+        foreach (string n0 in own)
+            foreach (string n in new[] { n0, n0.ToLowerInvariant() })
+            {
+                Checked($"Def {n,-12} in K, called as K{n}",
+                    ("prog.shoddy", $"Include \"part.shoddy\" As K\n\nDef Main()\n    Print(K{n}(1))\n"),
+                    ("part.shoddy", $"Def {n}(x As Number) As Number\n    x + 1\n"));
+                Checked($"Let {n,-12} in K, read as K{n}",
+                    ("prog.shoddy", $"Include \"part.shoddy\" As K\n\nDef Main()\n    Print(K{n} + 1)\n"),
+                    ("part.shoddy", $"Let {n} = 1\n"));
+            }
+        Checked("Let Option in the main file", ("prog.shoddy", "Let Option = 1\n\nDef Main()\n    Print(Option + 1)\n"));
+
+        ProbeFiles("S1.38: a Def Some and a Def None in a file included As K, and the language's Some and None in the main file",
+            ("prog.shoddy", """
+            Include "k.shoddy" As K
+
+            Def Get(o As Option Of Number) As Number
+                Select Case o
+                    Case Some(n)
+                        n
+                    Case None
+                        0
+
+            Def Main()
+                Print(Get(Some(1)) + Get(None()))
+                Print(KSome(2) + KNone())
+            """),
+            ("k.shoddy", """
+            Def Some(x As Number) As Number
+                x + 1
+
+            Def None() As Number
+                0
+            """));
+
+        (string Where, Func<string, (string, string)[]> Files)[] ofPlaces =
+        {
+            ("main", decl => new[] { ("prog.shoddy", decl + "\nDef Main()\n    Print(1)\n") }),
+            ("include", decl => new[] { ("prog.shoddy", "Include \"part.shoddy\"\n\nDef Main()\n    Print(1)\n"), ("part.shoddy", decl) }),
+            places[0], places[1], places[2], places[3],
+        };
+        Head("S1.39: Of in three cases, as a record Type, a constructor with fields and a bare constructor, in the main file, a plain include, a namespaced one and two deep");
+        Say("  record: Type N / Inner As Number (the name at 1:6)");
+        Say("  ctor:   Type Holder = N(Inner As Number) | Vacant (the name at 1:15)");
+        Say("  bare:   Type Holder = Vacant | N (the name at 1:24)");
+        foreach (string n in new[] { "Of", "of", "OF" })
+            foreach ((string form, string decl) in new[]
+            {
+                ("record", $"Type {n}\n    Inner As Number\n"),
+                ("ctor", $"Type Holder = {n}(Inner As Number) | Vacant\n"),
+                ("bare", $"Type Holder = Vacant | {n}\n"),
+            })
+                foreach ((string where, Func<string, (string, string)[]> files) in ofPlaces)
+                    Checked($"{n,-3} {form,-6} {where,-17}", files(decl));
+
+        Head("Of as a name that is not a Type, beside an annotation that reads Of");
+        Checked("a Def named Of", ("prog.shoddy", "Def Of(x As Number) As Number\n    x + 1\n\nDef Measure(xs As List Of Number) As Number\n    Length(xs)\n\nDef Main()\n    Print(Of(1) + Measure({ 1 }))\n"));
+        Checked("a parameter named of", ("prog.shoddy", "Def Measure(of As List Of Number) As Number\n    Length(of)\n\nDef Main()\n    Print(Measure({ 1 }))\n"));
+        Checked("a field named Of", ("prog.shoddy", "Type P\n    Of As List Of Number\n\nDef Main()\n    Print(Length(Of(P({ 1 }))))\n"));
+        Checked("a top-level Let named Of", ("prog.shoddy", "Let Of = 2\n\nDef Measure(xs As List Of Number) As Number\n    Length(xs) + Of\n\nDef Main()\n    Print(Measure({ 1 }))\n"));
+        Checked("a Let named of inside a Def", ("prog.shoddy", "Def Measure(xs As List Of Number) As Number\n    Let of = Length(xs)\n    of + 1\n\nDef Main()\n    Print(Measure({ 1 }))\n"));
+        Checked("a namespace named Of", ("prog.shoddy", "Include \"q.shoddy\" As Of\n\nDef Measure(xs As List Of Number) As Number\n    Length(xs) + OfQq()\n\nDef Main()\n    Print(Measure({ 1 }))\n"), ("q.shoddy", "Def Qq() As Number\n    1\n"));
+
+        Head("a Type named for a word a line is read with: declared alone, named in an annotation, and as a constructor");
+        foreach (string n in new[] { "As", "Then", "Def", "Redef", "If", "Else", "Case", "Select", "Let", "Fn", "In", "With", "Take", "Type", "Include", "Not", "And", "Or", "Mod", "True", "False", "Call" })
+        {
+            Checked($"Type {n,-8} alone    ", ("prog.shoddy", $"Type {n}\n    Inner As Number\n\nDef Main()\n    Print(1)\n"));
+            Checked($"Type {n,-8} annotated", ("prog.shoddy", $"Type {n}\n    Inner As Number\n\nDef F(x As {n}) As Number\n    Inner(x)\n\nDef Main()\n    Print(1)\n"));
+            Checked($"ctor {n,-8}          ", ("prog.shoddy", $"Type Holder = Vacant | {n}(Inner As Number)\n\nDef Main()\n    Print(1)\n"));
+        }
+    }
+
+    // S5.11 and S5.12: every shape an Include line can take, at every depth.
+    void FifthIncludeShapes()
+    {
+        Func<string, byte[]> crlf = s => Encoding.UTF8.GetBytes(s.Replace("\n", "\r\n"));
+        Func<string, byte[]> bom = s => Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(s)).ToArray();
+        Head("S5.11 and S5.12: every shape an Include line can take, by mill check, in the main file, a plain include, a namespaced one and two deep");
+        PlaceDeep("a file name not quoted", "Include ¦q.shoddy\n");
+        PlaceDeep("a file name in brackets", "Include ¦(\"q.shoddy\")\n");
+        PlaceDeep("two file names", "Include \"q.shoddy\"¦, \"q.shoddy\"\n");
+        PlaceDeep("a word where As goes", "Include \"q.shoddy\" ¦Under Q\n");
+        PlaceDeep("a word where As goes, and nothing after it", "Include \"q.shoddy\" ¦Under\n");
+        PlaceDeep("a namespace in quotes", "Include \"q.shoddy\" As ¦\"Q\"\n");
+        PlaceDeep("a word after the namespace", "Include \"q.shoddy\" As Q ¦R\n");
+        PlaceDeep("two words after the namespace", "Include \"q.shoddy\" As Q ¦R S\n");
+        PlaceDeep("a number as the namespace", "Include \"q.shoddy\" As ¦5\n");
+        PlaceDeep("an operator as the namespace", "Include \"q.shoddy\" As ¦+\n");
+        PlaceDeep("a keyword as the namespace", "Include \"q.shoddy\" As ¦Def\n");
+        PlaceDeep("nothing after As (the whole line)", "¦Include \"q.shoddy\" As\n");
+        PlaceDeep("nothing after As but a comment (the whole line)", "¦Include \"q.shoddy\" As ' the parts\n");
+        PlaceDeep("nothing after Include (the whole line)", "¦Include\n");
+        PlaceDeep("nothing after Include but a comment (the whole line)", "¦Include ' the parts\n");
+        PlaceDeep("an Include off the margin (the whole line)", "Def Pp()\n    Print(1)\n  ¦Include \"q.shoddy\"\n");
+        PlaceDeep("an Include off the margin, nothing after it (the whole line)", "Def Pp()\n    Print(1)\n  ¦Include\n");
+        PlaceDeep("an Include after a tab (the whole line)", "\t¦Include \"q.shoddy\"\n");
+        PlaceDeep("an Include on a line a bracket continues", "Def Pp()\n    Print(1 +\n¦Include \"q.shoddy\")\n");
+        PlaceDeep("an empty file name", "Include ¦\"\"\n");
+        PlaceDeep("a namespace in quotes, the line's words split by tabs", "Include\t\"q.shoddy\"\tAs\t¦\"Q\"\n");
+        PlaceDeep("a word where As goes, CRLF", "Include \"q.shoddy\" ¦Under Q\n", crlf);
+        PlaceDeep("a word after the namespace, byte order mark", "Include \"q.shoddy\" As Q ¦R\n", bom);
+        PlaceDeep("accepted: lower case, a namespace and a comment", "¦include \"q.shoddy\" as q ' the parts\n");
+    }
+
+    // Any other place a line can end early after a keyword, or put a word
+    // where a name goes, in a Def and at the top level.
+    void FifthEarlyEnds()
+    {
+        Head("lines that end early after a keyword, or put another token where a name goes, by mill check, in the main file, an included file and one included As K");
+        Place("If alone", "Def M()\n    ¦If\n        Print(1)\n");
+        Place("If Then with no condition", "Def M()\n    ¦If Then\n        Print(1)\n");
+        Place("Select alone", "Def M()\n    ¦Select\n        Case Else\n            Print(1)\n");
+        Place("Select with a value and no Case word", "Def M(o)\n    Select ¦o\n        Case Else\n            Print(1)\n");
+        Place("Let alone, in a Def", "Def M()\n    ¦Let\n");
+        Place("Let x alone, in a Def", "Def M()\n    ¦Let x\n");
+        Place("Let = 1, in a Def", "Def M()\n    ¦Let = 1\n");
+        Place("Let x = and nothing, in a Def", "Def M()\n    ¦Let x =\n");
+        Place("a string where a Let's name goes, in a Def", "Def M()\n    Let ¦\"x\" = 1\n    Print(1)\n");
+        Place("Fn alone", "Def M()\n    Let f = ¦Fn\n");
+        Place("Fn with nothing after =>", "Def M()\n    Let f = Fn(x) ¦=>\n");
+        Place("With alone", "Def M()\n    Print(¦With)\n");
+        Place("Not alone", "Def M()\n    Print(¦Not)\n");
+        Place("In with nothing after it", "Def M()\n    Print(1 ¦In)\n");
+        Place("Mod with nothing after it", "Def M()\n    Print(1 ¦Mod)\n");
+        Place("And with nothing after it", "Def M()\n    Print(True ¦And)\n");
+        Place("a minus alone", "Def M()\n    Print(¦-)\n");
+        Place("Call alone", "Def M()\n    Print(¦Call)\n");
+        Place("Case Else with a word after it", "Def F(o)\n    Select Case o\n        Case Else ¦1\n            0\n");
+        Place("Case with a trailing comma", "Def F(o)\n    Select Case o\n        Case 1¦,\n            0\n        Case Else\n            1\n");
+        Place("Case with only a comma", "Def F(o)\n    Select Case o\n        Case ¦,\n            0\n        Case Else\n            1\n");
+        Place("a pattern with a trailing comma", "Def F(o)\n    Select Case o\n        Case Some(n¦,)\n            0\n        Case Else\n            1\n");
+        Place("Case Else with no block", "Def F(o)\n    Select Case o\n        ¦Case Else\n\nDef Main()\n    Print(1)\n");
+        Place("Case Some(n) with no block", "Def F(o)\n    Select Case o\n        ¦Case Some(n)\n        Case Else\n            0\n");
+        Place("a postfix IF with no block", "Def M\n    1 ¦IF\n");
+        Place("a postfix ELSE alone", "Def M\n    ¦ELSE\n");
+        Place("Def alone", "¦Def\n");
+        Place("Redef alone", "¦Redef\n");
+        Place("a number as a Def's name", "Def ¦5()\n    Print(1)\n");
+        Place("a string as a Def's name", "Def ¦\"F\"()\n    Print(1)\n");
+        Place("a comma as a Def's name", "Def ¦,()\n    Print(1)\n");
+        Place("nothing after a parameter's As", "Def F(x As¦)\n    Print(1)\n");
+        Place("nothing after a return's As", "Def F(x) ¦As\n    x\n");
+        Place("nothing after Of", "Def F(xs As List Of¦)\n    Length(xs)\n");
+        Place("nothing after Seq Of", "Def F(xs As Seq Of¦)\n    Length(xs)\n");
+        Place("a stray word after a type variable", "Def F(x As Any t ¦u)\n    x\n");
+        Place("a stack effect with no --", "Def F(f As [ Number ¦])\n    1\n");
+        Place("nothing after a field's As", "Type P\n    X ¦As\n");
+        Place("nothing after a variant field's As", "Type T = V(A As¦)\n");
+        Place("Type alone", "¦Type\n");
+        Place("Type = alone", "¦Type =\n");
+        Place("Type = and a variant", "¦Type = A\n");
+        Place("Type = and two variants", "¦Type = A | B\n");
+        Place("a number as a Type's name", "Type ¦5\n    X As Number\n");
+        Place("a string as a Type's name", "Type ¦\"P\"\n    X As Number\n");
+        Place("a number as a sum type's name", "Type ¦5 = A | B\n");
+        Place("Let alone, at the top level", "¦Let\n");
+        Place("Let x alone, at the top level", "¦Let x\n");
+        Place("Let = 1, at the top level", "¦Let = 1\n");
+        Place("a string where a top-level Let's name goes", "Let ¦\"x\" = 1\n");
+    }
+
+    // What the first run of round five showed, looked at closer.
+    void FifthMore()
+    {
+        const string ifThen = "Def M()\n    If Then\n        Print(1)\n    Print(2)\n\nDef Main()\n    M()\n";
+        const string ifFive = "Def M()\n    5\n    If Then\n        Print(1)\n\nDef Main()\n    M()\n";
+        const string ifCompared = "Def M(n As Number)\n    n > 0\n    If Then\n        Print(1)\n\nDef Main()\n    M(3)\n";
+        Probe("If Then with no condition and nothing before it", ifThen);
+        Guard(() => Say("  run: " + RunProgram(ifThen, "")));
+        Checked("mill check", ("prog.shoddy", ifThen));
+        Probe("If Then with a Number left before it", ifFive);
+        Guard(() => Say("  run: " + RunProgram(ifFive, "")));
+        Probe("If Then with a comparison left before it", ifCompared);
+        Guard(() => Say("  run: " + RunProgram(ifCompared, "")));
+
+        Head("a variant field whose annotation cannot be read, by mill check");
+        Checked("Type T = V(A As)", ("prog.shoddy", "Type T = V(A As)\n"));
+        Checked("Type Q = V(A As)", ("prog.shoddy", "Type Q = V(A As)\n"));
+        Checked("Type t = V(A As)", ("prog.shoddy", "Type t = V(A As)\n"));
+        Checked("Type T = V(A As +)", ("prog.shoddy", "Type T = V(A As +)\n"));
+        Checked("Type T = V(A As List Of)", ("prog.shoddy", "Type T = V(A As List Of)\n"));
+        Checked("Type T = V(A, B As) | W", ("prog.shoddy", "Type T = V(A, B As) | W\n"));
+        Checked("Type T = V(A As Strng)", ("prog.shoddy", "Type T = V(A As Strng)\n"));
+        Checked("Type T = V(A) | W", ("prog.shoddy", "Type T = V(A) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T = V(A As Any) | W", ("prog.shoddy", "Type T = V(A As Any) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T = V(A As Any t) | W", ("prog.shoddy", "Type T = V(A As Any t) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T = V(A As) in a file included As K", ("prog.shoddy", "Include \"part.shoddy\" As K\n\nDef Main()\n    Print(1)\n"), ("part.shoddy", "Type T = V(A As)\n"));
+        Checked("Type T, a record, its field A As", ("prog.shoddy", "Type T\n    A As\n"));
+        VerbsIn("Type T = V(A As), every verb", null, null, new[] { ("prog.shoddy", "Type T = V(A As)\n\nDef Main()\n    Print(1)\n") });
+
+        Head("a field with no As, beside a Type named T, by mill check");
+        Checked("Type T / X As Number, and Type Box = V(A) | W", ("prog.shoddy", "Type T\n    X As Number\n\nType Box = V(A) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T / X As Number, and Type Box / Item", ("prog.shoddy", "Type T\n    X As Number\n\nType Box\n    Item\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T / X, its own field with no As", ("prog.shoddy", "Type T\n    X\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type Tree = Leaf | Node(L, V, R) beside Type T", ("prog.shoddy", "Type T\n    X As Number\n\nType Tree = Leaf | Node(L, V, R)\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T alone, its field annotated, and used", ("prog.shoddy", "Type T\n    X As Number\n\nDef Main()\n    Print(X(T(1)))\n"));
+        Checked("Type t alone, its field annotated", ("prog.shoddy", "Type t\n    X As Number\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T alone, in a file included As K", ("prog.shoddy", "Include \"part.shoddy\" As K\n\nDef Main()\n    Print(1)\n"), ("part.shoddy", "Type T\n    X As Number\n"));
+        Checked("Type T = A | B, no field anywhere", ("prog.shoddy", "Type T = A | B\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type U = V(A) | W", ("prog.shoddy", "Type U = V(A) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T1 = V(A) | W", ("prog.shoddy", "Type T1 = V(A) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T = V(A As Number) | W", ("prog.shoddy", "Type T = V(A As Number) | W\n\nDef Main()\n    Print(1)\n"));
+        Checked("Type T in a file included As K, Type Box / Item in the main file", ("prog.shoddy", "Include \"part.shoddy\" As K\n\nType Box\n    Item\n\nDef Main()\n    Print(1)\n"), ("part.shoddy", "Type T\n    X As Number\n"));
+        Checked("Type T in an included file, Type Box / Item in another", ("prog.shoddy", "Include \"part.shoddy\"\nInclude \"box.shoddy\"\n\nDef Main()\n    Print(1)\n"), ("part.shoddy", "Type T\n    X As Number\n"), ("box.shoddy", "Type Box\n    Item\n"));
+
+        Head("gen --library, library and check on a folder that holds a file that cannot be read, through the real mill");
+        Guard(() =>
+        {
+            string d = NewDir();
+            File.WriteAllText(Path.Combine(d, "fine.shoddy"), "Def Fine() As Number\n    1\n");
+            string p = Path.Combine(d, "locked.shoddy");
+            File.WriteAllText(p, "Def Locked() As Number\n    1\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(p, UnixFileMode.None);
+            string o = Path.Combine(NewDir(), "out");
+            foreach ((string label, string[] args) in new[]
+            {
+                ("gen --library", new[] { "gen", "--library", d, "-o", Path.Combine(o, "lib.cs") }),
+                ("library", new[] { "library", d, "-o", Path.Combine(o, "lib.dll") }),
+                ("check on the locked file", new[] { "check", p }),
+            })
+            {
+                (int code, List<string> err, _) = Real(null, d, args);
+                Say($"  real {label}: exit {code}: " + string.Join(" | ", err.Take(4).Select(e => e.Replace(d + Path.DirectorySeparatorChar, ""))) +
+                    (err.Count > 4 ? $" ... ({err.Count} lines)" : ""));
+            }
+        });
+
+        Head("Select and Case Else with a word out of place, by mill check");
+        Place("a word where Case goes, after Select", "Def M(o)\n    Select ¦Cas o\n        Case Else\n            Print(1)\n");
+        Place("Case Else and a call after it", "Def F(o)\n    Select Case o\n        Case Else ¦Print(1)\n            0\n");
+        Place("Case Else and a comma after it", "Def F(o)\n    Select Case o\n        Case Else¦,\n            0\n");
+    }
+
+    // S5.10: an Include that cannot be opened, of every kind, at every
+    // depth, and through every verb; and S5.12 through every verb.
+    void FifthCannotOpen()
+    {
+        void Lock(string p)
+        {
+            File.WriteAllText(p, "Def Locked()\n    Print(1)\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(p, UnixFileMode.None);
+        }
+        string Holder(string name, string ns) => $"Def Part()\n    Print(1)\n\nInclude \"{name}\"{ns}\n";
+        const string tail = "\nDef Main()\n    Print(1)\n";
+        const string mainM = "Include \"mid.shoddy\" As M\n" + tail;
+        const string mid = "Include \"part.shoddy\"\n\nDef Middle()\n    Print(1)\n";
+        (string What, string Name, Action<string> Make)[] kinds =
+        {
+            ("a missing file", "nope.shoddy", _ => { }),
+            ("a folder", "sub.shoddy", d => Directory.CreateDirectory(Path.Combine(d, "sub.shoddy"))),
+            ("a file that cannot be read", "locked.shoddy", d => Lock(Path.Combine(d, "locked.shoddy"))),
+            ("a missing file in a missing folder, with spaces", "no such/no pe.shoddy", _ => { }),
+            ("a missing file one folder up", "../nope-f01.shoddy", _ => { }),
+            ("an empty name", "", _ => { }),
+        };
+        (string Where, Func<string, (string, string)[]> Files)[] layouts =
+        {
+            ("main", n => new[] { ("prog.shoddy", $"' the parts\nInclude \"{n}\"\n" + tail) }),
+            ("include", n => new[] { ("prog.shoddy", "Include \"part.shoddy\"\n" + tail), ("part.shoddy", Holder(n, "")) }),
+            ("include As K", n => new[] { ("prog.shoddy", "Include \"part.shoddy\" As K\n" + tail), ("part.shoddy", Holder(n, "")) }),
+            ("include, the Include As G", n => new[] { ("prog.shoddy", "Include \"part.shoddy\"\n" + tail), ("part.shoddy", Holder(n, " As G")) }),
+            ("As M, then plain", n => new[] { ("prog.shoddy", mainM), ("mid.shoddy", mid), ("part.shoddy", Holder(n, "")) }),
+        };
+        Head("S5.10: an Include that cannot be opened, by mill check, at every depth; the file name is at prog.shoddy:2:9 in the main file, else at part.shoddy:4:9");
+        foreach ((string what, string name, Action<string> make) in kinds)
+            foreach ((string where, Func<string, (string, string)[]> files) in layouts)
+                CheckedIn($"{what}, {where}", make, files(name));
+        Guard(() =>
+        {
+            string d = NewDir();
+            string p = Path.Combine(d, "locked.shoddy");
+            Lock(p);
+            (int code, List<string> err) = MillRunNoLib("check", p);
+            Say($"  an unreadable file named on the command line: exit {code}: {string.Join(" | ", err.Select(e => e.Replace(d + Path.DirectorySeparatorChar, "")))}");
+        });
+
+        Head("S5.10 and S5.12: each through mill check and every build verb in process, the real mill's check and run, and a debug launch");
+        VerbsIn("a missing file, two deep", null, null, new[] { ("prog.shoddy", mainM), ("mid.shoddy", mid), ("part.shoddy", Holder("nope.shoddy", "")) });
+        VerbsIn("a folder, in a file included As K", null, d => Directory.CreateDirectory(Path.Combine(d, "sub.shoddy")), new[] { ("prog.shoddy", "Include \"part.shoddy\" As K\n" + tail), ("part.shoddy", Holder("sub.shoddy", "")) });
+        VerbsIn("a file that cannot be read, in an included file", null, d => Lock(Path.Combine(d, "locked.shoddy")), new[] { ("prog.shoddy", "Include \"part.shoddy\"\n" + tail), ("part.shoddy", Holder("locked.shoddy", "")) });
+        VerbsIn("a Case with nothing after it, in a file included As K", null, null, new[] { ("prog.shoddy", "Include \"part.shoddy\" As K\n" + tail), ("part.shoddy", "Def F(o)\n    Select Case o\n        Case\n            0\n") });
+        VerbsIn("an Include with nothing after it, two deep", null, null, new[] { ("prog.shoddy", mainM), ("mid.shoddy", mid), ("part.shoddy", "Def Part()\n    Print(1)\n\nInclude\n") });
+        VerbsIn("a word after the namespace, two deep", null, null, new[] { ("prog.shoddy", mainM), ("mid.shoddy", mid), ("part.shoddy", "Def Part()\n    Print(1)\n\nInclude \"q.shoddy\" As Q R\n"), ("q.shoddy", "Def Qq()\n    Print(1)\n") });
+
+        Head("S5.10: an Include of a machine in no compiled library, SHODDYLIB naming a folder that holds its source, through the real mill and a debug launch");
+        const string lonely = "Def Lonely()\n    Print(1)\n";
+        string Uses(string ns) => $"Def Part()\n    Lonely()\n\nInclude \"lonely.shoddy\"{ns}\n";
+        VerbsIn("in the main file", "lib", null, new[] { ("prog.shoddy", "Def Main()\n    Lonely()\n\nInclude \"lonely.shoddy\"\n"), ("lib/lonely.shoddy", lonely) });
+        VerbsIn("in an included file", "lib", null, new[] { ("prog.shoddy", "Include \"part.shoddy\"\n" + tail), ("part.shoddy", Uses("")), ("lib/lonely.shoddy", lonely) });
+        VerbsIn("in a file included As K", "lib", null, new[] { ("prog.shoddy", "Include \"part.shoddy\" As K\n" + tail), ("part.shoddy", Uses("")), ("lib/lonely.shoddy", lonely) });
+        VerbsIn("in an included file, the Include As G", "lib", null, new[] { ("prog.shoddy", "Include \"part.shoddy\"\n" + tail), ("part.shoddy", Uses(" As G")), ("lib/lonely.shoddy", lonely) });
+        VerbsIn("two deep", "lib", null, new[] { ("prog.shoddy", mainM), ("mid.shoddy", mid), ("part.shoddy", Uses("")), ("lib/lonely.shoddy", lonely) });
+    }
+
+    // S5.13: a refused debug launch against mill check, line for line.
+    void FifthDebug()
+    {
+        const string inc = "Include \"part.shoddy\"\n\nDef Main()\n    Print(1)\n";
+        const string incK = "Include \"part.shoddy\" As K\n\nDef Main()\n    Print(1)\n";
+        (string What, string Sub, (string, string)[] Files)[] cases =
+        {
+            ("a type error in the main file", "", new[] { ("prog.shoddy", "Def Main()\n    Print(1 + \"a\")\n") }),
+            ("a type error in an included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Def Other()\n    Print(1 + \"a\")\n") }),
+            ("a type error in a file included As K", "", new[] { ("prog.shoddy", incK), ("part.shoddy", "Def Other()\n    Print(1 + \"a\")\n") }),
+            ("a parse error in the main file", "", new[] { ("prog.shoddy", "Def Main()\n    Print(1 + )\n") }),
+            ("a parse error in a file included As K", "", new[] { ("prog.shoddy", incK), ("part.shoddy", "Def Other()\n    Print(1 + )\n") }),
+            ("a lexer refusal in an included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Def Other()\n    Print(\"abc)\n") }),
+            ("a whole-line refusal in the main file", "", new[] { ("prog.shoddy", "Def Main()\n    Print(1)\n  Let x = 2\n") }),
+            ("a whole-line refusal in an included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Def Other()\n    Print(1)\n  Let x = 2\n") }),
+            ("an Include with nothing after it, in an included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Def Other()\n    Print(1)\n\nInclude\n") }),
+            ("a Case with nothing after it, in a file included As K", "", new[] { ("prog.shoddy", incK), ("part.shoddy", "Def F(o)\n    Select Case o\n        Case\n            0\n") }),
+            ("an Include that cannot be opened, in an included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Def Other()\n    Print(1)\n\nInclude \"nope.shoddy\"\n") }),
+            ("a word after the namespace, in an included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Include \"q.shoddy\" As Q R\n"), ("q.shoddy", "Def Qq()\n    Print(1)\n") }),
+            ("a Type named Option in a file included As K", "", new[] { ("prog.shoddy", incK), ("part.shoddy", "Type Option\n    Inner As Number\n") }),
+            ("a Type named Of", "", new[] { ("prog.shoddy", "Type Of\n    Inner As Number\n\nDef Main()\n    Print(1)\n") }),
+            ("an unknown word alone", "", new[] { ("prog.shoddy", "Def Main()\n    Print(Nowhere(1))\n") }),
+            ("three problems in three files", "", new[] { ("prog.shoddy", "Include \"part.shoddy\"\nInclude \"other.shoddy\"\n\nDef Main()\n    Print(Nowhere(1))\n"), ("part.shoddy", "Def Other()\n    Print(1 + \"a\")\n"), ("other.shoddy", "Def Third()\n    Print(Length(5))\n") }),
+            ("two problems in one included file", "", new[] { ("prog.shoddy", inc), ("part.shoddy", "Def Other()\n    Print(1 + \"a\")\n\nDef Fourth()\n    Print(Elsewhere(1))\n") }),
+            ("a type error, the path with spaces", "my dir", new[] { ("pro g.shoddy", "Def Main()\n    Print(1 + \"a\")\n") }),
+            ("a type error in an included file, the paths with colons", "a:b", new[] { ("pr:og.shoddy", "Include \"pa:rt.shoddy\"\n\nDef Main()\n    Print(1)\n"), ("pa:rt.shoddy", "Def Other()\n    Print(1 + \"a\")\n") }),
+            ("a parse error, the path with spaces and colons", "my dir: v2", new[] { ("pro g:1:2.shoddy", "Def Main()\n    Print(1 + )\n") }),
+        };
+        Head("S5.13: a debug launch through the real mill, against the first line mill check prints and the count of the rest");
+        foreach ((string what, string sub, (string, string)[] files) in cases)
+            Guard(() =>
+            {
+                string d = Path.Combine(NewDir(), sub);
+                Directory.CreateDirectory(d);
+                string prog = Lay(d, files);
+                string Short(string s) => s.Replace(d + Path.DirectorySeparatorChar, "");
+                (_, List<string> check) = MillRunNoLib("check", prog);
+                (int rc, List<string> real, _) = Real(null, d, "check", prog);
+                string want = check.Count == 0 ? "(nothing)"
+                    : check.Count == 1 ? check[0]
+                    : $"{check[0]} (and {check.Count - 1} more: mill check lists them)";
+                string got = Launch(prog);
+                Say($"  -- {what}");
+                Say("    mill check: " + string.Join(" | ", check.Select(Short)));
+                Say($"    real mill check: exit {rc}: " + (real.SequenceEqual(check) ? "the same lines" : "DIFFERENT: " + string.Join(" | ", real.Select(Short))));
+                Say($"    launch: {Short(got)} -- " + (got == "refused: " + want ? "the same as mill check" : "NOT THE SAME"));
+            });
+        Guard(() =>
+        {
+            Say("  -- a launch whose program does not exist");
+            Say("    " + Launch(Path.Combine(NewDir(), "missing.shoddy")));
+        });
+    }
+
+    void FifthTiming()
+    {
+        Head("timing: the real mill check, started as a terminal starts it (through dotnet), on the largest mills in place and on a two-line file");
+        Guard(() =>
+        {
+            string small = Lay(NewDir(), ("prog.shoddy", "Def Main()\n    Print(1)\n"));
+            foreach (string f in new[]
+            {
+                small,
+                Path.Combine(RepoRoot.Dir, "mills", "mungo-caverns", "mungo-caverns.shoddy"),
+                Path.Combine(RepoRoot.Dir, "mills", "sophie", "sophie.shoddy"),
+                Path.Combine(RepoRoot.Dir, "mills", "devils-dust", "devils-dust.shoddy"),
+                Path.Combine(RepoRoot.Dir, "mills", "halifax", "test.shoddy"),
+            })
+                for (int pass = 1; pass <= 2; pass++)
+                {
+                    (int code, List<string> err, long ms) = Real(null, Path.GetDirectoryName(f)!, "check", f);
+                    string name = f == small ? "a two-line file" : Path.GetRelativePath(RepoRoot.Dir, f);
+                    Say($"  {name} pass {pass}: exit {code}, {err.Count} lines printed, {ms} ms" + (err.Count > 0 ? ": " + err[0] : ""));
+                }
+        });
+        Head("timing: each phase in process, on the other large mills");
+        Time("mills/devils-dust/devils-dust.shoddy");
+        Time("mills/sophie/test.shoddy");
     }
 
     // ---- a machine read from its manifest ---------------------------------

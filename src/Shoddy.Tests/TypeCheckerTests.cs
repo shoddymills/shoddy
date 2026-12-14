@@ -1046,6 +1046,107 @@ public class TypeCheckerTests
             (c.File, c.Line, c.Col, c.Text));
     }
 
+    [Fact]
+    public void S1_40_AnIfWithNoConditionInADefWithAParameterListIsRefused()
+    {
+        const string text = "IF needs a condition before THEN";
+        string f = Write(J("Def M()", "    If Then", "        Print(1)", "    Print(2)", "", "Def Main()", "    M()"));
+        (int code, _, string err) = Mill("check", f);
+        Assert.Equal((1, $"{f}:2:5: error: {text}"), (code, Lines(err).Single()));
+
+        // Nothing is built.
+        string outDir = Path.Combine(Path.GetDirectoryName(f)!, "out");
+        (int bc, _, string berr) = Mill("weave", f, "-o", outDir);
+        Assert.Equal((1, $"ERROR (prog.shoddy:2): {text}"), (bc, Lines(berr).Single()));
+        Assert.False(Directory.Exists(outDir), $"weave wrote {outDir}");
+
+        // A value left on the line above is no condition either.
+        string g = Write(J("Def M(n As Number)", "    n > 0", "    If Then", "        Print(1)", "", "Def Main()", "    M(3)"));
+        (int gc, _, string gerr) = Mill("check", g);
+        Assert.Equal((1, $"{g}:3:5: error: {text}"), (gc, Lines(gerr).Single()));
+
+        // A condition between If and Then is read as before.
+        Assert.Empty(Check(J("Def M(n As Number)", "    If n > 0 Then", "        Print(1)", "", "Def Main()", "    M(3)")).Messages);
+
+        // A postfix Def takes its condition from the stack, as before.
+        Assert.Empty(Check(J(
+            "Def Sign",
+            "    0 <",
+            "    If Then",
+            "        \"below\"",
+            "    Else",
+            "        \"not below\"",
+            "",
+            "Def Main()",
+            "    Print(Sign(3))")).Messages);
+    }
+
+    [Fact]
+    public void S1_41_ATypeNamedTIsAcceptedBesideTheLanguagesOwnAnnotations()
+    {
+        string use = J(
+            "Def Twice(v As T) As T",
+            "    T(Level(v) * 2)",
+            "",
+            "Def Get(o As Option Of T) As Number",
+            "    Select Case o",
+            "        Case Some(v)",
+            "            Level(v)",
+            "        Case None()",
+            "            0",
+            "",
+            "Def Main()",
+            "    Print(Level(Twice(T(2))))",
+            "    Print(Get(Some(T(1))))");
+        void Clean(string main)
+        {
+            ShoddyProgram prog = Parser.Parse(Lexer.ReadProgram(main));
+            Assert.Empty(TypeChecker.Check(prog, main));
+            (int code, _, string err) = Mill("check", main);
+            Assert.Equal((0, ""), (code, err));
+        }
+        foreach (string name in new[] { "T", "t" })
+        {
+            string decl = J($"Type {name}", "    Level As Number", "");
+
+            // In the main file.
+            Clean(Write(decl + use));
+
+            // In an included file, plain and under a namespace.
+            foreach (string ns in new[] { "", " As K" })
+            {
+                string main = Write(J($"Include \"part.shoddy\"{ns}", "") + use);
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(main)!, "part.shoddy"), decl);
+                Clean(main);
+            }
+        }
+
+        // A sum type of that name.
+        Clean(Write(J(
+            "Type T = Leaf | Node(V As Number)",
+            "",
+            "Def Weigh(x As T) As Number",
+            "    Select Case x",
+            "        Case Leaf()",
+            "            0",
+            "        Case Node(v)",
+            "            v",
+            "",
+            "Def Main()",
+            "    Print(Weigh(Node(3)) + Weigh(Leaf()))")));
+
+        // The program's own annotation still may not name a variable for it.
+        var (_, ms, file) = Check(J(
+            "Type T",
+            "    Level As Number",
+            "",
+            "Def Bad(x As Any t) As Number",
+            "    1"));
+        TypeMessage m = Assert.Single(ms);
+        Assert.Equal((file, 4, 14, "a type variable cannot be named t, which is a Type"),
+            (m.File, m.Line, m.Col, m.Text));
+    }
+
     // ---- S2: a missing case in a match on a sum type ---------------------
 
     [Fact]
@@ -1578,6 +1679,99 @@ public class TypeCheckerTests
         // Two problems: the first, and the count of the rest.
         string e = Write(J("Def Main()", "    Print(Nowhere(1))", "", "Def Two()", "    Print(1 + \"a\")"));
         Same(e, $"{e}:2:11: error: unknown word: NOWHERE");
+    }
+
+    /// <summary>What mill check prints for a fault written in the main file,
+    /// in a plain include and in a file included As a namespace: one line,
+    /// at the fault's own line and column, in the file that holds it.</summary>
+    static void RefusedInEveryKindOfFile(string src, int line, int col, string text)
+    {
+        void At(string main, string file, int at)
+        {
+            (int code, _, string err) = Mill("check", main);
+            Assert.Equal((1, $"{file}:{at}:{col}: error: {text}"), (code, Lines(err).Single()));
+        }
+        string tail = J("", "Def Main()", "    Print(1)");
+        string f = Write(src + tail);
+        At(f, f, line);
+        foreach (string ns in new[] { "", " As K" })
+        {
+            string main = Write(J($"Include \"part.shoddy\"{ns}") + tail);
+            string part = Path.Combine(Path.GetDirectoryName(main)!, "part.shoddy");
+            File.WriteAllText(part, J("Def Part()", "    Print(1)", "") + src);
+            At(main, part, line + 3);
+        }
+    }
+
+    [Fact]
+    public void S5_14_CheckPrintsAWordOutOfPlaceAfterSelectOrCaseElseAtThatWord()
+    {
+        // A word where Case goes, after Select.
+        RefusedInEveryKindOfFile(
+            J("Def F(o)", "    Select o", "        Case Else", "            0"), 2, 12, "expected 'CASE', got O");
+        RefusedInEveryKindOfFile(
+            J("Def F(o)", "    Select Cas o", "        Case Else", "            0"), 2, 12, "expected 'CASE', got CAS");
+
+        // A token after Case Else.
+        RefusedInEveryKindOfFile(
+            J("Def F(o)", "    Select Case o", "        Case Else 1", "            0"), 3, 19, "unexpected '1' after CASE ELSE");
+        RefusedInEveryKindOfFile(
+            J("Def F(o)", "    Select Case o", "        Case Else Print(1)", "            0"), 3, 19, "unexpected 'PRINT' after CASE ELSE");
+        RefusedInEveryKindOfFile(
+            J("Def F(o)", "    Select Case o", "        Case Else,", "            0"), 3, 18, "unexpected ',' after CASE ELSE");
+
+        // A Select with nothing after it, or nothing after its Case, is the
+        // line's own refusal.
+        foreach (string head in new[] { "Select", "Select Case" })
+            RefusedInEveryKindOfFile(
+                J("Def F(o)", "    " + head, "        Case Else", "            0"), 2, 5, "expected SELECT CASE expression");
+    }
+
+    [Fact]
+    public void S5_15_ATypeLineWithNoNameIsRefusedAtItsEqualsInEveryKindOfFile()
+    {
+        foreach (string src in new[] { "Type =", "Type = A", "Type = A | B" })
+            RefusedInEveryKindOfFile(J(src), 1, 6, "TYPE has no name");
+
+        // A Type with nothing after its = is the line's own refusal.
+        RefusedInEveryKindOfFile(J("Type P ="), 1, 1, "expected TYPE NAME or TYPE NAME = VARIANT | ...");
+    }
+
+    [Fact]
+    public void S5_16_ALibraryFolderHoldingAFileThatCannotBeReadIsAMessageNotACrash()
+    {
+        string dir = Path.GetDirectoryName(Write(J("Def Fine() As Number", "    1")))!;
+        string locked = Path.Combine(dir, "locked.shoddy");
+        File.WriteAllText(locked, J("Def Locked() As Number", "    1"));
+        // Windows has no mode to take away: the file is held open, unshared.
+        using FileStream? held = OperatingSystem.IsWindows()
+            ? new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None)
+            : null;
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            // A user who may read every file has none it cannot read.
+            try { File.ReadAllText(locked); return; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
+            string outDir = Path.Combine(dir, "out");
+            foreach (string[] args in new[]
+            {
+                new[] { "gen", "--library", "-o", Path.Combine(outDir, "lib.cs"), dir },
+                new[] { "library", "-o", Path.Combine(outDir, "lib.dll"), dir },
+            })
+            {
+                (int code, string err) = RealMill(null, args);
+                Assert.Equal((1, $"ERROR: cannot open '{locked}'"), (code, Lines(err).Single()));
+                Assert.False(Directory.Exists(outDir), $"{args[0]} wrote {outDir}");
+            }
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 
     [Fact]

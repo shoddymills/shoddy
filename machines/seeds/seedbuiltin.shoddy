@@ -46,22 +46,19 @@ Rem non-positive A — and those are the ordinary case R3.5(a) is about.
 Rem The dangerous ones are the builtins that DO NOT abort and answer
 Rem something wrong instead:
 Rem
-Rem   VAL is strtod. It answers 0 for anything it cannot read, so
-Rem   "twelve" VAL is 0 and nothing says so. It is registered here
-Rem   refusing unless ISNUMERIC agrees, which is the question VAL does
-Rem   not ask. VALOR is the total form and is registered as it stands,
+Rem   VAL stops the program on anything that is not a number, so
+Rem   "twelve" VAL would end the session. It is registered here
+Rem   refusing unless ISNUMERIC agrees, which is true exactly when VAL
+Rem   would not stop. VALOR is the total form and is registered as it stands,
 Rem   because a caller who supplied a fallback has said what they want.
 Rem
-Rem   WHERE THAT GUARD STOPS, and it stops deliberately: ISNUMERIC is
-Rem   "would VAL succeed", not "is this wholly a number", so "3kg" VAL
-Rem   passes it and answers 3. That laxity is strtod's and it is the
-Rem   LANGUAGE's — reckoner's own tokenizer inherits it rather than
-Rem   correcting it, so 3X on an entry line is 3 as well. A seed that
-Rem   disagreed with the tokenizer about what counts as a number would
-Rem   be a worse problem than the laxity is.
+Rem   ISNUMERIC and VAL read one form, the form of a number literal, so
+Rem   "3kg" is not a number to either, and reckoner's own tokenizer
+Rem   agrees with them about what counts as a number.
 Rem
-Rem   CHR casts to a 16-bit character, so 65536 CHR wraps silently to the
-Rem   empty string rather than failing. Refused outside 0 .. 65535.
+Rem   CHR and FROMCODES stop the program on a code that is not a Unicode
+Rem   code point. Refused first: below 0, above 1114111, or a surrogate
+Rem   (55296 .. 57343).
 Rem
 Rem   LEFT, RIGHT and MID clamp every argument rather than refusing, so a
 Rem   count of 2.5 truncates to 2 and a start of -3 becomes 1. The
@@ -176,10 +173,10 @@ Def BiSeedText(st As RckState) As RckState
     Let s4 = RckReg(s3, "MID", 3, RckPure(Fn(vs) => BiMid(vs)), "( s start len -- s2 )", "len characters from position start, counting from 1. A range past the end is trimmed to what is there.")
     Let s5 = RckReg(s4, "INSTR", 2, RckPure(Fn(vs) => BiInstr(vs)), "( s sub -- pos )", "Where sub first appears in s, counting from 1, or 0 when it does not. An empty sub answers 0.")
     Let s6 = RckReg(s5, "INSTRFROM", 3, RckPure(Fn(vs) => BiInstrFrom(vs)), "( s sub from -- pos )", "Where sub first appears at or after position from, or 0 when it does not.")
-    Let s7 = RckReg(s6, "CHR", 1, RckPure(Fn(vs) => BiChr(vs)), "( n -- s )", "The character with code n. 0 answers the empty string. Refuses outside 0 to 65535, where the code would wrap silently.")
+    Let s7 = RckReg(s6, "CHR", 1, RckPure(Fn(vs) => BiChr(vs)), "( n -- s )", "The character with code point n. 0 answers the NUL character. Refuses a code that is not a Unicode code point.")
     Let s8 = RckReg(s7, "ASC", 1, RckPure(Fn(vs) => BiAsc(vs)), "( s -- n )", "The code of the first character. Refuses on the empty string, which has none.")
     Let s9 = RckReg(s8, "CODES", 1, RckPure(Fn(vs) => BiCodes(vs)), "( s -- list )", "The code of every character, in order. An empty string answers an empty list.")
-    Let s10 = RckReg(s9, "FROMCODES", 1, RckPure(Fn(vs) => BiFromCodes(vs)), "( list -- s )", "The string those codes spell. Refuses a code outside 0 to 65535.")
+    Let s10 = RckReg(s9, "FROMCODES", 1, RckPure(Fn(vs) => BiFromCodes(vs)), "( list -- s )", "The string those codes spell. Refuses a code that is not a Unicode code point.")
     Let s11 = RckReg(s10, "CODEAT", 2, RckPure(Fn(vs) => BiCodeAt(vs)), "( s k -- n )", "The code of the character at position k, counting from 1. Refuses past the end, where MID would trim.")
     Let s12 = RckReg(s11, "STR", 1, RckPure(Fn(vs) => BiStr(vs)), "( n -- s )", "A number written out as text, the way the stack shows it.")
     Let s13 = RckReg(s12, "VAL", 1, RckPure(Fn(vs) => BiVal(vs)), "( s -- n )", "Text read back as a number. Refuses anything that is not one, rather than answering 0 as the builtin would.")
@@ -254,12 +251,11 @@ Def BiInstrFromOn(s As String, sub As String, from As Number) As RckWork
     Else
         RckVals({ CutNum(InstrFrom(s, sub, from)) })
 
-Rem The builtin casts to a 16-bit character, so a code above 65535 wraps
-Rem round and answers some other character, or the empty string. That is
-Rem a wrong answer and not an abort, which is exactly the kind this layer
-Rem exists to catch.
+Rem The builtin stops the program on a code that is not a Unicode code
+Rem point, and a stop would end the session, so this layer refuses it
+Rem first.
 Def BiChr(vs As List Of Cell) As RckWork
-    Select Case RckWholeArg("CHR", First(vs))
+    Select Case RckNumArg("CHR", First(vs))
         Case Ok(n)
             BiChrAt(n)
         Case Err(w, at)
@@ -268,8 +264,8 @@ Def BiChr(vs As List Of Cell) As RckWork
             RckWorkBad("CHR did not answer")
 
 Def BiChrAt(n As Number) As RckWork
-    If n > 65535 Then
-        RckWorkBad("CHR: NEEDS A CODE FROM 0 TO 65535, AND " & Str(n) & " WOULD WRAP")
+    If Not BiIsCodePoint(n) Then
+        RckWorkBad("CHR: " & Str(n) & " IS NOT A UNICODE CODE POINT")
     Else
         RckVals({ CutStr(Chr(n)) })
 
@@ -319,9 +315,14 @@ Def BiFromCodesOn(xs As List Of Cell) As RckWork
 Def BiIsCode(c As Cell) As Boolean
     Select Case c
         Case CutNum(x)
-            x = Floor(x) And x >= 0 And x <= 65535
+            BiIsCodePoint(x)
         Case Else
             False
+
+Rem Whole, from 0 to 1114111, and not a surrogate: what Chr and FromCodes
+Rem accept.
+Def BiIsCodePoint(x As Number) As Boolean
+    x = Floor(x) And x >= 0 And x <= 1114111 And (x < 55296 Or x > 57343)
 
 Rem Only ever reached for a cell BiIsCode has already turned down, so the
 Rem two branches are the two ways of being wrong: a number out of range,
@@ -329,7 +330,7 @@ Rem or not a number at all.
 Def BiCodeWhy(c As Cell) As String
     Select Case c
         Case CutNum(x)
-            "FROMCODES: NEEDS WHOLE CODES FROM 0 TO 65535, AND " & Str(x) & " IS NOT ONE"
+            "FROMCODES: " & Str(x) & " IS NOT A UNICODE CODE POINT"
         Case Else
             RckKindWhy("FROMCODES", "a LIST OF NUMBERs", c)
 
@@ -382,11 +383,9 @@ Def BiStr(vs As List Of Cell) As RckWork
         Case Else
             RckWorkBad("STR did not answer")
 
-Rem The most dangerous builtin in the runtime, at a prompt. Val is
-Rem strtod: it takes a leading number off a longer token and answers 0
-Rem for anything it cannot read at all, so "twelve" VAL is 0 and "3kg"
-Rem VAL is 3, and neither says so. IsNumeric is the question it does not
-Rem ask, so it is asked here first.
+Rem Val stops the program on text that is not a number, which at a
+Rem prompt would end the session. IsNumeric is true exactly when Val
+Rem would not stop, so it is asked here first.
 Def BiVal(vs As List Of Cell) As RckWork
     Select Case RckTextArg("VAL", First(vs))
         Case Ok(s)
@@ -589,11 +588,10 @@ Rem ---- whole files ------------------------------------------------------
 
 Rem All four builtins abort on a path they cannot use, so none of them
 Rem is called. READFILE goes through TRYREADFILE, WRITEFILE through
-Rem TRYWRITEFILE and DELETEFILE through TRYDELETEFILE; APPENDFILE has no
-Rem guarded twin at all, so it reads what is there and writes it back
-Rem with the new text on the end — the same honest emulation
-Rem seedfile.shoddy's APPENDLINE already makes, and not the real
-Rem O_APPEND.
+Rem TRYWRITEFILE, APPENDFILE through TRYAPPENDFILE and DELETEFILE
+Rem through TRYDELETEFILE. TRYAPPENDFILE adds to the file and never
+Rem reads it back, so a file it cannot write is left as it was and the
+Rem calculator shows why.
 Rem
 Rem These are the WHOLE-FILE pair to seedfile's line-oriented one:
 Rem READLINES splits, READFILE does not.
@@ -613,7 +611,7 @@ Rem when it did not.
 Def BiSeedFiles(st As RckState) As RckState
     Let s1 = RckReg(st, "READFILE", 1, RckTouch(Fn(vs) => BiReadfile(vs)), "( path -- s )", "The whole file as one string, newlines and all. READLINES is the one that splits it.")
     Let s2 = RckReg(s1, "WRITEFILE", 2, RckTouch(Fn(vs) => BiWritefile(vs)), "( path s -- ok )", "Write the string to path, replacing what was there; True on success.")
-    Let s3 = RckReg(s2, "APPENDFILE", 2, RckTouch(Fn(vs) => BiAppendfile(vs)), "( path s -- ok )", "Add the string to the end of path, making it if it is not there; True on success.")
+    Let s3 = RckReg(s2, "APPENDFILE", 2, RckTouch(Fn(vs) => BiAppendfile(vs)), "( path s -- ok )", "Add the string to the end of path, making it if it is not there; True on success, and a refusal naming why it could not be written.")
     RckReg(s3, "DELETEFILE", 1, RckTouch(Fn(vs) => BiDeletefile(vs)), "( path -- ok )", "Delete the file at path; True if it went, False if it was not there or could not be removed. FILEEXISTS asks whether one is there without touching it.")
 
 Def BiDeletefile(vs As List Of Cell) As RckWork
@@ -644,33 +642,27 @@ Def BiReadAt(r As Result) As RckWork
             RckWorkBad("READFILE did not answer")
 
 Def BiWritefile(vs As List Of Cell) As RckWork
-    BiWroteWith("WRITEFILE", vs, Fn(old, s) => s)
+    Select Case Pair(RckTextArg("WRITEFILE", Nth(vs, 1)), RckTextArg("WRITEFILE", Nth(vs, 2)))
+        Case Pair(Ok(path), Ok(s))
+            RckVals({ CutBool(TryWriteFile(path, s)) })
+        Case Else
+            RckWorkBad("WRITEFILE needs a path and a STRING")
 
 Def BiAppendfile(vs As List Of Cell) As RckWork
-    BiWroteWith("APPENDFILE", vs, Fn(old, s) => old & s)
-
-Def BiWroteWith(word As String, vs As List Of Cell, f As [ String String -- String ]) As RckWork
-    Select Case Pair(RckTextArg(word, Nth(vs, 1)), RckTextArg(word, Nth(vs, 2)))
+    Select Case Pair(RckTextArg("APPENDFILE", Nth(vs, 1)), RckTextArg("APPENDFILE", Nth(vs, 2)))
         Case Pair(Ok(path), Ok(s))
-            RckVals({ CutBool(TryWriteFile(path, Call(f, BiExisting(word, path), s))) })
+            BiAppended(TryAppendFile(path, s))
         Case Else
-            RckWorkBad(word & " needs a path and a STRING")
+            RckWorkBad("APPENDFILE needs a path and a STRING")
 
-Rem What is already at the path, or nothing when there is no file or it
-Rem cannot be read. WRITEFILE never asks for this — its own combiner
-Rem drops it — so only APPENDFILE pays for the read.
-Def BiExisting(word As String, path As String) As String
-    If word = "WRITEFILE" Then
-        ""
-    Else
-        BiTextOr(TryReadFile(path))
-
-Def BiTextOr(r As Result) As String
+Def BiAppended(r As Result) As RckWork
     Select Case r
-        Case Ok(text)
-            text
+        Case Ok(n)
+            RckVals({ CutBool(True) })
+        Case Err(w, at)
+            RckWorkBad(w)
         Case Else
-            ""
+            RckWorkBad("APPENDFILE did not answer")
 
 Rem ---- the session it is running in -------------------------------------
 
@@ -678,15 +670,16 @@ Rem NETALLOWED is the one word here from the socket family, and it is
 Rem here because it is the only one that carries no handle and needs no
 Rem capability. It is the QUESTION the capability answers, and it has to
 Rem stay askable when the answer is no: every other TCP builtin begins
-Rem by aborting if the network is off, so without this nothing could
+Rem by aborting if net is not granted, so without this nothing could
 Rem tell "no network" from "no answer" without ending the run. A session
 Rem that wants to know whether the mill was started with --allow-net can
 Rem simply ask.
 Def BiSeedSession(st As RckState) As RckState
-    Let s0 = RckReg(st, "NETALLOWED", 0, RckTouch(Fn(vs) => RckVals({ CutBool(NetAllowed()) })), "( -- flag )", "Whether this mill was started with --allow-net, and so whether anything can reach the network. A session cannot turn it on; it can only ask.")
-    Let s1 = RckReg(s0, "ARGS", 0, RckTouch(Fn(vs) => RckVals({ CutList(Map(Args(), CutStr)) })), "( -- list )", "The arguments the mill itself was started with, as a list of strings.")
-    Let s2 = RckReg(s1, "CLOCK", 0, RckTouch(Fn(vs) => RckVals({ CutList(Map(ToList(Clock()), CutNum)) })), "( -- list )", "The wall clock as seven numbers: year, month, day, hour, minute, second, millisecond. STAMP is the readable one.")
-    RckReg(s2, "SLEEP", 1, RckTouch(Fn(vs) => BiSleep(vs)), "( ms -- )", "Wait that many milliseconds and answer nothing. A count of 0 or less waits not at all.")
+    Let s0 = RckReg(st, "NETALLOWED", 0, RckTouch(Fn(vs) => RckVals({ CutBool(NetAllowed()) })), "( -- flag )", "Whether the net capability is granted, by --allow-net or by the host, and so whether anything can reach the network. A session cannot turn it on; it can only ask.")
+    Let s1 = RckReg(s0, "ARGS", 0, RckTouch(Fn(vs) => RckVals({ CutList(Map(Args(), CutStr)) })), "( -- list )", "The arguments given to the program that runs this calculator, after its file name, as a list of strings. A host that gives none answers the empty list.")
+    Let s2 = RckReg(s1, "CLOCK", 0, RckTouch(Fn(vs) => RckVals({ CutList(Map(ToList(Clock()), CutNum)) })), "( -- list )", "The local wall clock as seven numbers: year, month, day, hour, minute, second, millisecond. STAMP is the readable one.")
+    Let s3 = RckReg(s2, "CLOCKUTC", 0, RckTouch(Fn(vs) => RckVals({ CutList(Map(ToList(ClockUtc()), CutNum)) })), "( -- list )", "The wall clock in UTC, as the same seven numbers CLOCK gives.")
+    RckReg(s3, "SLEEP", 1, RckTouch(Fn(vs) => BiSleep(vs)), "( ms -- )", "Wait that many milliseconds and answer nothing. A count of 0 or less waits not at all.")
 
 Def BiSleep(vs As List Of Cell) As RckWork
     Select Case RckNumArg("SLEEP", First(vs))

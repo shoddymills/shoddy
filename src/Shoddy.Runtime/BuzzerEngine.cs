@@ -10,7 +10,13 @@ namespace Shoddy.Runtime;
 /// that sink — an anonymous steal-oldest pool for SOUND, and eight
 /// dedicated channels that either hold a looping note (NOTEON/NOTEOFF)
 /// or stream a queue of pre-baked notes back-to-back (SOUNDQUEUE), with
-/// sticky per-channel gain and waveform and ~5 ms ramped releases.
+/// sticky per-channel gain and waveform and ~5 ms faded releases.
+///
+/// The sound belongs to the run. A woven program's Run calls
+/// <see cref="BuzzerRegistry.RunStarts"/> as it begins, which silences
+/// every voice and puts every channel at its defaults, and
+/// <see cref="BuzzerRegistry.RunEnds"/> as it ends: held notes stop,
+/// and when Main returned, one-off and queued sound plays to its end.
 ///
 /// This is where all the observable behaviour lives, deliberately: the
 /// sink's whole job is "play this PCM on this voice at this volume", so
@@ -31,6 +37,9 @@ public static class BuzzerEngine
     const int PoolSize = 16;
     const int ChannelCount = 8;
     const int CacheCap = 256;                       // PCM entries, evict least-recent
+    const long CacheSampleCap = 16L * 1024 * 1024;  // and at most this many samples held
+    const double DrainSlackMs = 100;                // a drain waits at most this past the end
+    const double LoopKey = -1, TailKey = -2;        // cache keys for a held loop and its fade
     const double MinLoopMs = 50;                    // held-note loop: whole periods past this
 
     static Func<IAudioSink>? factory;
@@ -40,6 +49,7 @@ public static class BuzzerEngine
     // ---- anonymous effect pool (SOUND) ----
     static readonly int[] poolVoice = new int[PoolSize];
     static readonly long[] poolSeq = new long[PoolSize];    // steal the oldest start
+    static readonly double[] poolEndAt = new double[PoolSize];  // Ticker instant each blip ends
     static long seq;
 
     enum Mode { Idle, Held, Queue }
@@ -66,6 +76,7 @@ public static class BuzzerEngine
     }
     static readonly Dictionary<(double, double, int), LinkedListNode<CacheEntry>> cache = new();
     static readonly LinkedList<CacheEntry> lru = new();
+    static long cacheSamples;
 
     // ---- the seam -------------------------------------------------------
 
@@ -87,12 +98,16 @@ public static class BuzzerEngine
         : factory != null ? "ready: no sound requested yet"
         : "no audio backend installed";
 
-    /// <summary>Install the seven delegates over a sink the factory will
-    /// create on the first sound call. Costs nothing until then.</summary>
+    /// <summary>Install the delegates over a sink the factory will
+    /// create on the first sound call. Costs nothing until then. A sink
+    /// an earlier install made is silenced and closed first.</summary>
     public static void Install(Func<IAudioSink> sinkFactory)
     {
+        DropSink();
         factory = sinkFactory;
         failed = false;
+        BuzzerRegistry.RunStarts = RunStarts;
+        BuzzerRegistry.RunEnds   = RunEnds;
         BuzzerRegistry.Sound   = (f, ms)     => Guard(() => PoolPlay(f, ms));
         BuzzerRegistry.NoteOn  = (ch, f)     => Guard(() => NoteOnCh(ch, f));
         BuzzerRegistry.NoteOff = ch          => Guard(() => NoteOffCh(ch));
@@ -102,34 +117,91 @@ public static class BuzzerEngine
         BuzzerRegistry.Wave    = (ch, wv)    => Guard(() => WaveCh(ch, wv));
     }
 
-    /// <summary>Host exit: held notes stop immediately — they would never
-    /// end — but with <paramref name="drain"/> queued notes are allowed
-    /// to finish, polled at ~10 ms, capped at the queued duration plus a
-    /// second. "Queue a tune, return from Main" is a complete program,
-    /// the audio sibling of "draw a picture, return".</summary>
+    /// <summary>Host exit: the run ends as <see cref="RunEnds"/> ends
+    /// it, then the delegates go and the sink is closed.</summary>
     public static void Shutdown(bool drain)
     {
+        RunEnds(drain);
         BuzzerRegistry.Sound = null; BuzzerRegistry.NoteOn = null;
         BuzzerRegistry.NoteOff = null; BuzzerRegistry.Queue = null;
         BuzzerRegistry.Stop = null; BuzzerRegistry.Gain = null;
         BuzzerRegistry.Wave = null;
+        BuzzerRegistry.RunStarts = null; BuzzerRegistry.RunEnds = null;
         factory = null;
+        DropSink();
+    }
+
+    /// <summary>A run begins: whatever an earlier run left sounding is
+    /// silenced, and every channel is back at gain 1 and the square
+    /// wave, with nothing held or queued.</summary>
+    public static void RunStarts()
+    {
+        if (sink == null) return;
+        try { ResetVoices(); }
+        catch { /* sound never fails the program */ }
+    }
+
+    /// <summary>A run ends. Held notes stop, with their fade. When Main
+    /// returned (<paramref name="drain"/>), every one-off sound and
+    /// every queue plays to its end first, and this returns at that end,
+    /// or <see cref="DrainSlackMs"/> past it at the latest. "Queue a
+    /// tune, return from Main" is a complete program, the audio sibling
+    /// of "draw a picture, return". With no sound device this returns at
+    /// once. Then every channel is reset, as <see cref="RunStarts"/>
+    /// leaves it.</summary>
+    public static void RunEnds(bool drain)
+    {
         if (sink == null) return;
         try
         {
+            bool released = false;
             for (int ch = 1; ch <= ChannelCount; ch++)
-                if (chans[ch].Mode == Mode.Held) ReleaseHeld(chans[ch]);
+                if (chans[ch].Mode == Mode.Held) { ReleaseHeld(chans[ch]); released = true; }
+            if (released) Thread.Sleep((int)RampMs + 1);     // the fade plays out
             if (drain)
+            {
+                for (int i = 0; i < PoolSize; i++)
+                    while (sink.IsPlaying(poolVoice[i]) && Ticker.Now < poolEndAt[i] + DrainSlackMs)
+                        Thread.Sleep(5);
                 for (int ch = 1; ch <= ChannelCount; ch++)
                 {
                     Channel c = chans[ch];
                     if (c.Mode != Mode.Queue) continue;
-                    double deadline = c.QueueEndAt + 1000;
-                    while (sink.IsPlaying(c.Voice) && Ticker.Now < deadline)
-                        Thread.Sleep(10);
+                    while (sink.IsPlaying(c.Voice) && Ticker.Now < c.QueueEndAt + DrainSlackMs)
+                        Thread.Sleep(5);
                 }
-            for (int ch = 1; ch <= ChannelCount; ch++)
-                if (chans[ch].Mode == Mode.Queue) Flush(chans[ch]);
+            }
+            ResetVoices();
+        }
+        catch { /* teardown must not fail the host */ }
+    }
+
+    /// <summary>Silence every voice and put every channel at its
+    /// defaults. The voices themselves are kept.</summary>
+    static void ResetVoices()
+    {
+        for (int i = 0; i < PoolSize; i++)
+        {
+            sink!.Stop(poolVoice[i]);
+            poolSeq[i] = 0;
+            poolEndAt[i] = 0;
+        }
+        for (int ch = 1; ch <= ChannelCount; ch++)
+        {
+            int voice = chans[ch].Voice;
+            sink!.Stop(voice);
+            sink.SetGain(voice, 1);
+            chans[ch] = new Channel { Voice = voice };
+        }
+    }
+
+    /// <summary>Silence and close the sink, if one is open.</summary>
+    static void DropSink()
+    {
+        if (sink == null) return;
+        try
+        {
+            ResetVoices();
             sink.Dispose();
         }
         catch { /* teardown must not fail the host */ }
@@ -180,6 +252,7 @@ public static class BuzzerEngine
         if (pick < 0) pick = oldestI;                // steal, silently
         sink!.Play(poolVoice[pick], e.Pcm, SampleRate, loop: false, gain: 1, pitch: 1);
         poolSeq[pick] = ++seq;
+        poolEndAt[pick] = Ticker.Now + ms;
     }
 
     static void NoteOnCh(int ch, double freq)
@@ -193,9 +266,10 @@ public static class BuzzerEngine
             sink!.SetPitch(c.Voice, freq / c.HeldBufFreq);
             return;
         }
-        if (c.Mode == Mode.Held) ReleaseHeld(c);     // timbre changed: rebuild the loop
-        if (c.Mode == Mode.Queue) Flush(c);          // deterministic replace
-        CacheEntry e = Synth(freq, -1, c.WaveSet);
+        // A timbre change or a queue on the channel: Play below replaces
+        // whatever the voice held or queued.
+        CacheEntry e = Synth(freq, LoopKey, c.WaveSet);
+        c.QueueEndAt = 0;
         sink!.Play(c.Voice, e.Pcm, SampleRate, loop: true,
                    gain: c.GainSet, pitch: freq / e.BufFreq);
         c.Mode = Mode.Held;
@@ -212,12 +286,15 @@ public static class BuzzerEngine
     static void QueueCh(int ch, double freq, double ms)
     {
         Channel c = chans[ch];
-        if (c.Mode == Mode.Held) ReleaseHeld(c);     // queueing releases a held note first
         CacheEntry e = Synth(freq, ms, c.WaveSet);
-        if (e.Pcm.Length == 0) return;               // 0 ms: nothing to queue
+        if (e.Pcm.Length == 0) return;               // 0 ms: nothing queued, a held note goes on
+        if (c.Mode == Mode.Held) ReleaseHeld(c);     // queueing releases a held note first
+        // The gain is the voice's, so a SoundGain after this reaches
+        // every note still waiting in the queue.
+        if (c.Mode != Mode.Queue) sink!.SetGain(c.Voice, c.GainSet);
         // The sink reclaims finished entries and restarts a queue that
         // ran dry — the classic streaming bug lives behind the seam.
-        sink!.Queue(c.Voice, e.Pcm, SampleRate, c.GainSet);
+        sink!.Queue(c.Voice, e.Pcm, SampleRate);
         c.QueueEndAt = Math.Max(c.QueueEndAt, Ticker.Now) + ms;
         c.Mode = Mode.Queue;
     }
@@ -258,10 +335,9 @@ public static class BuzzerEngine
 
     // ---- channel plumbing --------------------------------------------------
 
-    /// <summary>The ~5 ms release: step the gain down on the calling
-    /// thread — imperceptible, and it buys click-free releases without an
-    /// envelope engine. Engine-side on purpose: every platform releases
-    /// identically.</summary>
+    /// <summary>SoundStop on a queue: step the gain down over ~5 ms on
+    /// the calling thread, so the cut does not click. Engine-side on
+    /// purpose: every platform stops identically.</summary>
     static void RampGainDown(Channel c)
     {
         if (!sink!.IsPlaying(c.Voice)) return;
@@ -275,11 +351,14 @@ public static class BuzzerEngine
         }
     }
 
+    /// <summary>Release a held note without waiting: the voice plays a
+    /// ~5 ms fade of the same note in place of the loop, and the word
+    /// that released it returns at once. Every platform fades the same,
+    /// because the fade is PCM like any other.</summary>
     static void ReleaseHeld(Channel c)
     {
-        RampGainDown(c);
-        sink!.Stop(c.Voice);
-        sink.SetGain(c.Voice, c.GainSet);
+        CacheEntry fade = Synth(c.HeldFreq, TailKey, c.HeldWave);
+        sink!.Play(c.Voice, fade.Pcm, SampleRate, loop: false, gain: c.GainSet, pitch: 1);
         c.Mode = Mode.Idle;
     }
 
@@ -320,12 +399,19 @@ public static class BuzzerEngine
             lru.AddFirst(node);
             return node.Value;
         }
-        CacheEntry e = ms < 0 ? SynthLoop(freq, wave) : SynthFixed(freq, ms, wave);
+        CacheEntry e = ms == LoopKey ? SynthLoop(freq, wave)
+                     : ms == TailKey ? SynthFade(freq, wave)
+                     : SynthFixed(freq, ms, wave);
         e.Key = key;
         cache[key] = lru.AddFirst(e);
-        if (cache.Count > CacheCap)
+        cacheSamples += e.Pcm.Length;
+        // Bounded by count and by samples, so a few long notes cannot
+        // hold memory the way 256 of them would. The newest stays.
+        while (cache.Count > 1 && (cache.Count > CacheCap || cacheSamples > CacheSampleCap))
         {
-            cache.Remove(lru.Last!.Value.Key);      // PCM only — no live object dies here
+            CacheEntry old = lru.Last!.Value;
+            cache.Remove(old.Key);                  // PCM only — no live object dies here
+            cacheSamples -= old.Pcm.Length;
             lru.RemoveLast();
         }
         return e;
@@ -355,6 +441,21 @@ public static class BuzzerEngine
                 pcm[i] = (short)v;
                 phase += step;
             }
+        }
+        return new CacheEntry { Pcm = pcm, BufFreq = freq };
+    }
+
+    /// <summary>A held note's release: ~5 ms of the same wave, from full
+    /// level down to silence.</summary>
+    static CacheEntry SynthFade(double freq, int wave)
+    {
+        int n = (int)(SampleRate * RampMs / 1000.0);
+        var pcm = new short[n];
+        double step = freq / SampleRate, phase = 0;
+        for (int i = 0; i < n; i++)
+        {
+            pcm[i] = (short)(Sample(phase - Math.Floor(phase), wave) * (1 - i / (double)n));
+            phase += step;
         }
         return new CacheEntry { Pcm = pcm, BufFreq = freq };
     }

@@ -44,7 +44,6 @@ public sealed class CodeGen
     readonly Dictionary<string, string> typeField = new();  // internal type -> member
     readonly Dictionary<string, string> globalIds = new();
     readonly HashSet<string> usedIds = new() { "MT", "Run", "Main", "rt" };
-    readonly List<string> siteDecls = new();
 
     // during initQuot emission: which globals are assigned so far, so a
     // forward reference resolves the way the interpreter's env would
@@ -59,6 +58,9 @@ public sealed class CodeGen
     // Bind/Mark/Release for the variables view. Output is unchanged —
     // only the instrumentation calls are added.
     readonly bool debug;
+    // `mill weave --allow-net`: the woven program's own Main grants the
+    // network. Nothing at run time can grant it otherwise.
+    readonly bool allowNet;
     readonly IReadOnlyList<MachineInfo>? deps;
     // A machine's own source file, when weaving one. Only names declared
     // *here* go in the manifest: what a machine includes is its own
@@ -109,11 +111,12 @@ public sealed class CodeGen
 
     public CodeGen(ShoddyProgram prog, string? machineClass, bool debug,
                    IReadOnlyList<MachineInfo>? deps = null, string? ownFile = null,
-                   string? dbgSourceDir = null, bool standalone = true)
+                   string? dbgSourceDir = null, bool standalone = true, bool allowNet = false)
     {
         this.prog = prog;
         this.machineClass = machineClass;
         this.debug = debug;
+        this.allowNet = allowNet;
         this.deps = deps;
         this.ownFile = ownFile == null ? null : Path.GetFullPath(ownFile);
         this.dbgSourceDir = dbgSourceDir;
@@ -228,6 +231,24 @@ public sealed class CodeGen
     /// preamble registers at offset 0), offset by the per-engine base
     /// for an instrumented machine (each word's prologue binds _fb).</summary>
     string Fid(int id) => machineClass != null && debug ? $"_fb + {id}" : id.ToString();
+
+    /// <summary>The name a stop in code from <paramref name="file"/> is
+    /// placed in: the file's own name, never its folder, so a woven program
+    /// is the same wherever it was built. Null in a debug weave, whose
+    /// debugger places every stop itself.</summary>
+    string? Tag(string? file) => debug || file == null ? null : Path.GetFileName(file);
+
+    /// <summary>The catch that places a stop in the file of the code that
+    /// raised it. Every body and every quotation has one, so the innermost
+    /// piece of woven code names its own file, and a stop that already
+    /// names one passes through.</summary>
+    static string TagCatch(string tag) =>
+        $"catch (ShoddyError __e) when (__e.File == null) {{ throw __e.In({StrLit(tag)}); }}";
+
+    /// <summary>The file argument a Def's entry passes to Deepen: the
+    /// file's name, for a Def outside the program's own file.</summary>
+    string DeepFile(string? file) =>
+        file == null || (machineClass == null && file == prog.MainFile) ? "" : $", {StrLit(Path.GetFileName(file))}";
 
     // ---- top level -----------------------------------------------------
 
@@ -444,7 +465,7 @@ public sealed class CodeGen
             W("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
             W($"{(machine || debug ? "public " : "")}static void {defIds[name]}(Engine rt)  // {name}");
             Open();
-            W($"rt.Deepen({(body.Items.Count > 0 ? body.Items[0].Line : 0)});");
+            W($"rt.Deepen({(body.Items.Count > 0 ? body.Items[0].Line : 0)}{DeepFile(body.Items.Count > 0 ? body.Items[0].File : null)});");
             // A debug weave is also run by the debugger's evaluator, which
             // goes on after an error, so its count is put back whatever
             // happens.
@@ -467,12 +488,15 @@ public sealed class CodeGen
                 W("try");
                 Open();
             }
+            string? tag = Tag(body.Items.Count > 0 ? body.Items[0].File : null);
+            if (tag != null) { W("try"); Open(); }
             W("while (true)");
             Open();
             if (debug) W("rt.Release(0);   // fresh bindings per (tail-call) iteration");
             EmitQuotBody(body, new Scope(), name);
             W("return;");
             Close();
+            if (tag != null) { Close(); W(TagCatch(tag)); }
             if (debug)
             {
                 Close();
@@ -487,30 +511,47 @@ public sealed class CodeGen
 
         if (!machine)
         {
-            W("public static int Run(TextWriter o, TextReader i, string[] args)");
+            // The three-argument Run is a host's (Mode T): the engine takes
+            // the process's grants. The four-argument Run takes them given.
+            W("public static int Run(TextWriter o, TextReader i, string[] args) => Run(o, i, args, Shoddy.Runtime.Grants.Process);");
+            W("");
+            W("public static int Run(TextWriter o, TextReader i, string[] args, Shoddy.Runtime.Grants grants)");
             Open();
-            W("var rt = new Engine(o, i, args);");
+            W("var rt = new Engine(o, i, args, grants);");
             if (debug)
             {
                 W("rt.Sink = Engine.PendingSink;");
                 W($"rt.Files({StrArr(fileList)});");
             }
+            // The sound belongs to the run: it starts silent, at the
+            // defaults, whatever a run before it left.
+            W("BuzzerRegistry.RunStarts?.Invoke();");
+            W("bool __returned = false;");
             W("try");
             Open();
             EmitInit();
             W($"{defIds["MAIN"]}(rt);");
+            W("__returned = true;");
             W("return 0;");
             Close();
             // An error in a top-level Let has no Def frame to report it:
             // the program frame's filter does, before anything unwinds.
             if (debug) W("catch (Exception __e) when (rt.DbgError(__e)) { throw; }");
+            // A stop in the program's own file gives its line, and a stop
+            // in a file it includes gives that file and the line.
             W("catch (ShoddyError e)");
             Open();
             W("Console.Error.Write(\"ERROR\");");
-            W("if (e.Line > 0) Console.Error.Write(\" (line \" + e.Line + \")\");");
+            W($"if (e.Line > 0) Console.Error.Write(e.File == null || e.File == {StrLit(Tag(prog.MainFile) ?? "")} " +
+              "? \" (line \" + e.Line + \")\" : \" (\" + e.File + \":\" + e.Line + \")\");");
             W("Console.Error.WriteLine(\": \" + e.Message);");
             W("return 1;");
             Close();
+            // Every handle the program left open is closed when it ends,
+            // however it ends, so what it wrote reaches the file. Held
+            // notes stop, and when Main returned, the rest of the sound
+            // plays to its end before the run is over.
+            W("finally { rt.CloseAll(); BuzzerRegistry.RunEnds?.Invoke(__returned); }");
             Close();
             W("");
             // The program runs on a thread with the program stack
@@ -520,15 +561,19 @@ public sealed class CodeGen
             W("public static int Main()");
             Open();
             W("Engine.OwnsProcess = true;");
+            W("Engine.CloseOnExit();");
+            W("Engine.Utf8Console();");
             W("int rc = 0;");
-            W("var t = new System.Threading.Thread(() => rc = Run(Console.Out, Console.In, System.Environment.GetCommandLineArgs()[1..]), Engine.ProgramStackBytes);");
+            // Every argument is the program's, and the grants are fixed at
+            // weave time: no argument and no environment variable widens them.
+            W($"var grants = Shoddy.Runtime.Grants.Mill(net: {(allowNet ? "true" : "false")});");
+            W("var t = new System.Threading.Thread(() => rc = Run(Console.Out, Console.In, System.Environment.GetCommandLineArgs()[1..], grants), Engine.ProgramStackBytes);");
             W("t.Start();");
             W("t.Join();");
             W("return rc;");
             Close();
             W("");
         }
-        foreach (string s in siteDecls) W(s);
         Close();
         if (machine && !standalone) Close();      // the namespace block
         return sb.ToString();
@@ -540,8 +585,18 @@ public sealed class CodeGen
         inInit = true;
         var sc = new Scope();
         (string File, int Line)? last = null;
+        // The Lets of a file the program includes run inside a catch that
+        // places a stop in that file.
+        string? openTag = null;
         foreach (Node n in prog.InitQuot.Items)
         {
+            string? tag = n.File == prog.MainFile ? null : Tag(n.File);
+            if (tag != openTag)
+            {
+                if (openTag != null) { Close(); W(TagCatch(openTag)); }
+                if (tag != null) { W("try"); Open(); }
+                openTag = tag;
+            }
             // Top-level lines are lines like any other: a breakpoint on a
             // top-level Let stops there, and stepping walks through them.
             if (debug && n.File != null && (last == null || last.Value != (n.File, n.Line)))
@@ -550,7 +605,9 @@ public sealed class CodeGen
                 EmitReloads(sc);
                 last = (n.File, n.Line);
             }
-            if (n.T == NType.Take)      // a top-level Let binding
+            // A top-level Let binding. A Take of a hidden name is a value
+            // the Let holds while it is worked out, and is a local.
+            if (n.T == NType.Take && n.Names[0][0] != '\u0001')
             {
                 for (int k = n.Names.Count - 1; k >= 0; k--)
                 {
@@ -565,6 +622,7 @@ public sealed class CodeGen
                 EmitNode(n, sc, null);
             }
         }
+        if (openTag != null) { Close(); W(TagCatch(openTag)); }
         inInit = false;
     }
 
@@ -837,27 +895,29 @@ public sealed class CodeGen
         Close();
     }
 
-    /// <summary>A quotation literal: a per-site identity object (mirrors
-    /// the C's parse-time Quot pointer, so `=` works the same), an item
-    /// array for sequence ops and printing, and the whole body as one
-    /// closure — items resolve without locals, exactly as the interpreter
-    /// evaluates extracted items outside their quotation's environment.</summary>
+    /// <summary>A quotation literal: an item array for sequence ops and
+    /// printing, and the whole body as one closure — items resolve without
+    /// locals, exactly as the interpreter evaluates extracted items outside
+    /// their quotation's environment. Each evaluation is a new function
+    /// with an identity of its own (Engine.PushCQuot).</summary>
     void EmitQuotLiteral(Node n, Scope sc)
     {
         int s = siteN++;
-        siteDecls.Add($"static readonly object site{s} = new object();");
         Open();
         W($"var it{s} = new QItem[{n.Q!.Items.Count}];");
         for (int k = 0; k < n.Q.Items.Count; k++)
             EmitQItem(n.Q.Items[k], $"it{s}[{k}]", sc);
-        W($"rt.PushCQuot(site{s}, it{s}, () =>");
+        W($"rt.PushCQuot(it{s}, () =>");
         Open();
         if (debug) W($"int qm{s} = rt.Mark();");
+        string? tag = Tag(n.File);
+        if (tag != null) { W("try"); Open(); }
         // The last act of the body is in tail position, as a Def's is.
         string? outer = tailExit;
         tailExit = debug ? $"rt.Release(qm{s});" : null;
         EmitQuotBody(n.Q, new Scope(sc), "");
         tailExit = outer;
+        if (tag != null) { Close(); W(TagCatch(tag)); }
         if (debug) W($"rt.Release(qm{s});");
         Close(");");
         Close();

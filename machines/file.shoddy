@@ -4,10 +4,13 @@ Rem Licensed under the MIT License. See the LICENSE file in the project root.
 Rem Capability: file
 Rem ==================================================================
 Rem file.shoddy — Shoddy standard library: text files, line-oriented
-Rem Built on the nine whole-file builtins, each documented one by one
+Rem Built on the eleven whole-file builtins, each documented one by one
 Rem immediately below: ReadFile TryReadFile TryReadLines WriteFile
-Rem TryWriteFile AppendFile FileExists DeleteFile TryDeleteFile — plus
-Rem str.shoddy. Normalizes \r\n on read.
+Rem TryWriteFile AppendFile TryAppendFile TryAppendLine FileExists
+Rem DeleteFile TryDeleteFile — plus str.shoddy. Normalizes \r\n on read.
+Rem Every text word reads and writes UTF-8, with no byte order mark.
+Rem A read passes over a mark at the start, and stops on bytes that are
+Rem not UTF-8; the Bytes words read any file whole.
 Rem File words are effectful, like Print/Input: keep them at the edges.
 Rem ==================================================================
 
@@ -21,7 +24,14 @@ Rem 10 of docs/spec.html, and the stack effects below are the ones the
 Rem compiler's own Effects.cs table declares.
 Rem
 Rem NO HANDLES: a text file is read or written WHOLE. Paths resolve
-Rem against the working directory. Everything here is effectful.
+Rem against the working directory. When a host gives the run a file
+Rem root, a relative path is taken against the root instead, and a path
+Rem that lands outside it (by .., by an absolute path or through a
+Rem symbolic link), or an empty path, is refused: an aborting word stops
+Rem with "WORD: 'path' is outside the file root", and a guarded word
+Rem answers OUTSIDE THE FILE ROOT or False. Without the file capability
+Rem an aborting word stops, and a guarded word answers FILE IS NOT
+Rem GRANTED or False. Everything here is effectful.
 Rem
 Rem THE Try* WORDS ARE NOT DUPLICATES, and the reason is the whole
 Rem shape of error handling in this language. Shoddy has no catchable
@@ -34,21 +44,23 @@ Rem is there when you ask can be locked by the time the delete lands.
 
 Rem ReadFile(path As String) As String                ( path -- s )
 Rem     The whole file as one string, newlines and all. Aborts if the
-Rem     path cannot be read. ReadLines below is the one that splits it.
+Rem     path cannot be read, and with "READFILE: not valid UTF-8: path"
+Rem     if its bytes are not UTF-8. ReadLines below is the one that
+Rem     splits it.
 
 Rem TryReadFile(path As String) As Result             ( path -- result )
 Rem     The same read with the failure REPORTED rather than fatal:
 Rem     Ok(text), or Err(why, 0) where why is CANNOT READ 'path' (…)
-Rem     ending in one of NO SUCH FILE, IS A DIRECTORY, ACCESS DENIED or
-Rem     UNREADABLE. That phrase is a closed set of Shoddy's own and
+Rem     ending in one of NO SUCH FILE, IS A DIRECTORY, ACCESS DENIED,
+Rem     UNREADABLE, NOT VALID UTF-8, OUTSIDE THE FILE ROOT or FILE IS NOT
+Rem     GRANTED. That phrase is a closed set of Shoddy's own and
 Rem     never the host platform's exception text, which varies by OS and
 Rem     locale. At is 0 — a failure to open a file has no position IN
 Rem     it. It answers a Result rather than a Boolean because, unlike
 Rem     TryWriteFile, it has a payload to carry on success.
 
 Rem TryReadLines(path As String) As Result            ( path -- result )
-Rem     The file as its lines, read natively one line at a time:
-Rem     Ok(lines), a List Of String, or the same Err(why, 0) that
+Rem     The file as its lines: Ok(lines), a List Of String, or the same Err(why, 0) that
 Rem     TryReadFile answers. A line ends at \n, \r\n or a bare \r, so a
 Rem     file written on Windows reads back the same as one written
 Rem     anywhere else; a final newline closes the last line rather than
@@ -56,9 +68,8 @@ Rem     opening an empty one; an empty file is Ok({ }). ReadLines below
 Rem     is the aborting form, defined over this one.
 Rem
 Rem     IT IS A BUILTIN AND NOT A DEF because a line-oriented read
-Rem     belongs beside TryReadFile: one pass over the file, the same
-Rem     root guard and the same Err phrases, rather than a whole-file
-Rem     read split afterwards.
+Rem     belongs beside TryReadFile: the same decoding, the same root
+Rem     guard and the same Err phrases, and one rule for what a line is.
 
 Rem WriteFile(path As String, s As String)            ( path s -- )
 Rem     Write the string to path, replacing whatever was there. Aborts
@@ -71,11 +82,27 @@ Rem     A Boolean and not a Result: a write has nothing to hand back.
 
 Rem AppendFile(path As String, s As String)           ( path s -- )
 Rem     Add the string to the end of path, creating the file if it is
-Rem     not there. Aborts on failure, and has no guarded twin.
+Rem     not there. Aborts on failure.
+
+Rem TryAppendFile(path As String, s As String) As Result
+Rem                                                   ( path s -- result )
+Rem     The same append with the failure reported: Ok(n), the count of
+Rem     bytes added, or Err(why, 0) where why is CANNOT WRITE 'path' (…)
+Rem     ending in one of NO SUCH FOLDER, IS A DIRECTORY, ACCESS DENIED,
+Rem     UNWRITABLE, OUTSIDE THE FILE ROOT or FILE IS NOT GRANTED. The file is opened to add to and is never read and
+Rem     written back, so a file that cannot be written is left as it was.
+
+Rem TryAppendLine(path As String, s As String) As Result
+Rem                                                   ( path s -- result )
+Rem     TryAppendFile for one line: s and a line end. When the file's
+Rem     last line has no line end, one goes first, so the new line starts
+Rem     on a line of its own. A line that holds a line end stops.
 
 Rem FileExists(path As String) As Boolean             ( path -- flag )
-Rem     Whether there is a readable file at path. A directory answers
-Rem     False. This is NOT a pre-flight for the aborting words — see the
+Rem     Whether there is a file at path. It does not test whether the
+Rem     file can be read or written. A directory answers False, and so do
+Rem     a path outside the file root and a run without the file
+Rem     capability. This is NOT a pre-flight for the aborting words — see the
 Rem     note above.
 
 Rem DeleteFile(path As String)                        ( path -- )
@@ -97,8 +124,29 @@ Def ReadLines(path As String) As List Of String
         Case Err(why, at)
             Error(why)
 
+Rem Each line and its line end, so ReadLines gives back the same list:
+Rem the empty list writes an empty file, and a list of one empty string
+Rem writes one line end. A line that holds a line end would read back
+Rem as two lines, so it stops.
 Def WriteLines(path As String, xs As List Of String)
-    WriteFile(path, Join(xs, "\n") & "\n")
+    If Not IsEmpty(Filter(xs, Fn(x) => InStr(x, "\n") > 0 Or InStr(x, "\r") > 0)) Then
+        Error("WriteLines: a line holds a line end")
+    Else
+        If IsEmpty(xs) Then
+            WriteFile(path, "")
+        Else
+            WriteFile(path, Join(xs, "\n") & "\n")
 
+Rem The aborting form over TryAppendLine, which says why it failed.
 Def AppendLine(path As String, s As String)
-    AppendFile(path, s & "\n")
+    Let why = AppendLineWhy(TryAppendLine(path, s))
+    If why <> "" Then
+        Error(why)
+
+Rem Why an append failed, or "" when it did not.
+Def AppendLineWhy(r As Result Of Number) As String
+    Select Case r
+        Case Err(why, at)
+            why
+        Case Else
+            ""

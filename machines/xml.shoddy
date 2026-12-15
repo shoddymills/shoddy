@@ -48,10 +48,9 @@ Rem read, so a document that declares its own entities is rejected with
 Rem UNKNOWN ENTITY rather than silently losing them.
 Rem
 Rem The five predefined entities and numeric character references, and
-Rem nothing else. &amp; &lt; &gt; &quot; &apos; &#NN; and &#xNN;. NUL
-Rem cannot be carried — Chr(0) is the empty string in Shoddy — so &#0;
-Rem is rejected rather than silently dropped, which would hand back a
-Rem string shorter than the document said it was.
+Rem nothing else. &amp; &lt; &gt; &quot; &apos; &#NN; and &#xNN;. &#0;
+Rem is rejected by name, because NUL is not a character XML allows in
+Rem a document.
 Rem
 Rem Text is decoded, so a round trip is CANONICAL rather than literal.
 Rem &#65; comes back as A and a single-quoted attribute comes back
@@ -279,36 +278,20 @@ Def XEntLen(s As String, i As Number) As Number
         0
     Else
         Let name = XEntName(s, i)
-        If XEntNamed(name) <> "" Or XEntCode(name) > 0 Then
+        If XEntNamed(name) <> "" Or XIsXmlChar(XEntCode(name)) Then
             e - i + 1
         Else
             0
 
-Rem A code point as its UTF-8 BYTES, one per character.
-Rem
-Rem This is the load-bearing decision in the whole machine, and it comes
-Rem from the runtime rather than from XML. ReadFile is Latin-1: one byte
-Rem in the file is one character in the string, which is what lets the
-Rem same words read a PNG. So an em dash sitting literally in a UTF-8
-Rem document arrives as the three characters 226 128 148 — and if this
-Rem decoded &#8212; to Chr(8212) instead, the same character written two
-Rem ways would give two different strings, XEqual would say they differ,
-Rem and WriteFile would turn the second into a question mark, because a
-Rem character above 255 has no byte to be written as.
-Rem
-Rem Encoding to UTF-8 here means the entity and the literal agree, and
-Rem what comes out is a valid UTF-8 file again.
-Def XUtf8(n As Number) As String
-    If n < 128 Then
-        Chr(n)
-    Else
-        If n < 2048 Then
-            Chr(192 + Fix(n / 64)) & Chr(128 + (n Mod 64))
-        Else
-            If n < 65536 Then
-                Chr(224 + Fix(n / 4096)) & Chr(128 + (Fix(n / 64) Mod 64)) & Chr(128 + (n Mod 64))
-            Else
-                Chr(240 + Fix(n / 262144)) & Chr(128 + (Fix(n / 4096) Mod 64)) & Chr(128 + (Fix(n / 64) Mod 64)) & Chr(128 + (n Mod 64))
+Rem Whether a code point is a character XML allows: tab, line feed,
+Rem carriage return, and the rest of Unicode but the other control
+Rem characters, the surrogates, and U+FFFE and U+FFFF. A reference to
+Rem anything else is refused, so what comes out is always a document
+Rem that can be written and read again. ReadFile reads UTF-8, so a
+Rem reference and the same character written literally give the same
+Rem string.
+Def XIsXmlChar(n As Number) As Boolean
+    n = 9 Or n = 10 Or n = 13 Or (n >= 32 And n <= 55295) Or (n >= 57344 And n <= 65533) Or (n >= 65536 And n <= 1114111)
 
 Rem The text the reference at i stands for. Only ever called when
 Rem XEntLen said there was one.
@@ -317,7 +300,7 @@ Def XEntText(s As String, i As Number) As String
     If XEntNamed(name) <> "" Then
         XEntNamed(name)
     Else
-        XUtf8(XEntCode(name))
+        Chr(XEntCode(name))
 
 Rem Why the reference at i is not one we can resolve. Only ever called
 Rem when XEntLen said it was not.
@@ -328,12 +311,19 @@ Def XEntWhy(s As String, i As Number) As String
     Else
         Let name = XEntName(s, i)
         If XEntCode(name) = 0 Then
-            "&#0; IS NOT REPRESENTABLE. A SHODDY STRING CANNOT HOLD THE NUL CHARACTER"
+            "&#0; IS NUL, WHICH IS NOT AN XML CHARACTER"
         Else
-            If Left(name, 1) = "#" Then
-                "MALFORMED NUMERIC CHARACTER REFERENCE &" & name & ";"
+            If XEntCode(name) > 0 Then
+                "&" & name & "; IS NOT AN XML CHARACTER"
             Else
-                "UNKNOWN ENTITY &" & name & ";. ONLY amp, lt, gt, quot, apos AND NUMERIC REFERENCES ARE RESOLVED"
+                XEntWhyNot(name)
+
+Rem Why a name that is no numeric reference to a character is refused.
+Def XEntWhyNot(name As String) As String
+    If Left(name, 1) = "#" Then
+        "MALFORMED NUMERIC CHARACTER REFERENCE &" & name & ";"
+    Else
+        "UNKNOWN ENTITY &" & name & ";. ONLY amp, lt, gt, quot, apos AND NUMERIC REFERENCES ARE RESOLVED"
 
 Rem ---- text runs -------------------------------------------------------
 Rem The scanner tracks the start of the current undecoded RUN so ordinary
@@ -495,8 +485,9 @@ Rem ---- elements --------------------------------------------------------
 Rem Elements and their children call one another for a result and so
 Rem consume stack in proportion to NESTING DEPTH, which is small for real
 Rem documents and unbounded on adversarial input — hence the depth budget
-Rem d, spent one level at a time. The child loop, by contrast, calls only
-Rem itself in tail position, so a wide element costs no stack at all.
+Rem d, spent one level at a time. The child loop, by contrast, calls
+Rem itself in tail position, and every call in tail position is a jump,
+Rem so a wide element costs no stack at all.
 
 Def XElemAt(s As String, i As Number, d As Number) As XTake
     If d <= 0 Then

@@ -117,7 +117,8 @@ within microseconds, and the mixer does the rest.</li>
 until <code>NoteOff(ch)</code>. This is a held key on a synthesizer.
 <code>NoteOn</code> on a channel already holding a note retunes it
 <em>in place</em>, with no re-attack, which is what a pitch bend or a
-glissando (a smooth slide between pitches) wants.</li>
+glissando (a smooth slide between pitches) wants. On a channel that holds no
+note, it starts a new one.</li>
 <li><strong>Sequenced: the score owns it.</strong>
 <code>SoundQueue(ch, freq, ms)</code> appends a note to a channel's queue.
 Queued notes play strictly back-to-back, sample-accurately (timed to the
@@ -136,7 +137,8 @@ sticky until set again. <code>SoundWave(ch, wave)</code> picks a channel's
 timbre (its tone colour) the same sticky way: 0 square (the default),
 1 triangle, 2 sine. This machine names them
 <code>WaveSquare</code>/<code>WaveTriangle</code>/<code>WaveSine</code>.
-Changing the wave re-voices a held note in place at its current pitch. The
+Changing the wave re-voices a held note in place at its current pitch, and
+notes already queued keep the wave they were queued with. The
 anonymous pool always speaks square.</p>
 <p>This machine turns music notation into those calls:</p>
 <pre><code>Include "buzzer.shoddy"
@@ -171,25 +173,34 @@ string raises an error naming the offending position. (GW-BASIC's
 sound word returns immediately. A beep cannot stall a game loop, and a
 machine with no sound card cannot kill a program whose logic is fine.
 Argument errors still raise, because those are program bugs: channel 0, a
-negative duration, a frequency of 0 where a pitch is required. They raise
-even when the program runs silently.</li>
+duration outside 0 to 300000 ms, a frequency outside 1 to 20000 Hz where a
+pitch is required. They raise even when the program runs silently.
+<code>NoteOff</code> returns at once, and the note fades over about 5 ms on
+its own.</li>
 <li><strong>Where sound is audible.</strong> Sound plays under
 <code>mill run</code> and <code>mill dap</code> (yes, sound works under the
 debugger). Woven output run via bare <code>dotnet</code>, and any machine
 with no audio device, is <em>silent</em>: every sound word there is a no-op
-(a call that does nothing), never an error. This is the one deliberate
+(a call that does nothing), never an error, though bad arguments and the
+five-minute queue cap below still stop the program. This is the one deliberate
 divergence from the <a href="scribbler.html">scribbler</a>, which fails
 loudly when headless (when no display is attached). It must,
 because a headless <code>ScribblerWait</code> would hang forever. Sound has
 no wait, so silence is safe, and your tests never fail because the build
 agent has no speakers.</li>
 <li><strong>Queue a tune, return from Main: that is a complete program.</strong>
-The mill lets queued notes finish before it exits. Held notes stop
-immediately; they would never end. This is the audio sibling of "draw a
-picture, return".</li>
+When <code>Main</code> returns, queued notes and <code>Sound</code> blips
+play to their end before the program exits. Held notes stop then, even if a
+window is still open; they would never end. This is the audio sibling of
+"draw a picture, return". A program that stops with an error does not
+wait for its sound.</li>
+<li><strong>Each run starts fresh.</strong> The sound belongs to the run. A
+host that runs one program after another starts each one silent, with
+every channel at gain 1 and the square wave.</li>
 <li><strong>The queue looks ahead five minutes, no more.</strong> Queueing
-more than five minutes of music ahead on one channel raises, with the fix in
-the message: feed long scores incrementally from Tick events. Blocking would
+more than five minutes of music ahead on one channel stops the program, with
+a sound device or without one, and the message gives the fix: queue a long
+score a part at a time from Tick events. Blocking would
 break "sound never blocks". Dropping notes would corrupt the music. Failing loudly is
 right.</li>
 <li><strong>Mixing rules.</strong> A held note and a queue are alternatives
@@ -212,11 +223,13 @@ tail-recursive means each word's last act is to call the next. They thread
 octave, default length, and tempo through as arguments, the way a purely
 functional language carries state: in plain sight.</p>
 <p><strong>The seam.</strong> The runtime validates arguments and calls
-through six nullable delegates (<code>BuzzerRegistry</code>, following the
+through nullable delegates (<code>BuzzerRegistry</code>, following the
 <code>ScribblerRegistry</code> precedent). A delegate is a slot holding a
 function, and nullable means the slot may be empty. The mill installs them
-at startup and owns the audio library entirely: OpenAL, which mixes
-all voices in its own output thread. Null delegates are what "silent"
+at startup and owns the audio library entirely. The desktop mill uses
+OpenAL, which mixes all voices in its own output thread. The MAUI host on
+Windows has its own sink over the Windows audio graph, and on its other
+platforms it installs no sink, so it is silent there. Null delegates are what "silent"
 means: headless, every word validates and then does nothing. The audio
 device opens lazily, on the first sound call, so a program that never beeps
 never pays for one. If the device fails to open (a server, a container,
@@ -237,7 +250,7 @@ Each fixed-duration note bakes in a few milliseconds of attack and release
 ramp; without them, every note edge clicks. Held notes loop a buffer of
 whole periods, so the seam is phase-continuous, and a retune just changes
 the playback pitch of the buffer already looping. That is why
-<code>NoteOn</code> on a sounding channel glides with no re-attack, and why
+<code>NoteOn</code> on a channel holding a note glides with no re-attack, and why
 a wave change can re-voice a held note mid-flight.</p>
 <p><strong>A note on names.</strong> The frequency word is
 <code>MidiFreq</code>, never <code>Freq</code>.
@@ -260,7 +273,8 @@ need no <code>Include</code>. The same eight are documented in
 <p><strong>Channels are 1 to 8, and all eight always exist.</strong> There is
 nothing to open and no handle anywhere in this family. That is what makes it
 the one device family a program can use without holding a resource.
-Frequencies are in hertz, durations in milliseconds.</p>
+Frequencies are in hertz, from 1 to 20000, and durations in milliseconds,
+from 0 to 300000. A value outside stops the program.</p>
 <p><strong>Three note-lifetime models</strong>, and picking the wrong
 one is the usual mistake. <code>Sound</code> is fire-and-forget from an
 anonymous pool. <code>NoteOn</code> holds a note until <code>NoteOff</code>
@@ -270,8 +284,8 @@ channel, sample-accurately. <code>Play</code> below is
 <p><strong>Audible under <code>mill run</code> and <code>mill dap</code>.</strong>
 Woven output run through bare <code>dotnet</code>, and any machine with no
 audio device, is <strong>silent</strong>: every word here is a no-op there and
-never an error. Bad arguments (channel 0, a negative duration, wave 3) still
-raise in silence. Nothing here blocks, and nothing here can fail the program
+never an error. Bad arguments (channel 0, a negative duration, wave 3) and more
+than five minutes queued ahead still stop the program in silence. Nothing here blocks, and nothing here can fail the program
 for want of a speaker.</p>
 
 <h3>Playing</h3>
@@ -282,15 +296,19 @@ pool, and return at once. This does <em>not</em> wait for the note to finish.
 The pool speaks square waves only; <code>SoundWave</code> does not reach
 it.</td></tr>
 <tr><td>NoteOn(ch, freq)</td><td>Start a note on that channel and
-<strong>hold</strong> it. Nothing stops it but <code>NoteOff</code>, another
-<code>NoteOn</code>, or the program ending.</td></tr>
+<strong>hold</strong> it. It sounds until <code>NoteOff</code>,
+<code>SoundStop</code>, a <code>SoundQueue</code> of more than 0&nbsp;ms on
+that channel, or the end of the run, whether <code>Main</code> returns or the
+program stops. Another <code>NoteOn</code> retunes it.</td></tr>
 <tr><td>NoteOff(ch)</td><td>Release whatever <code>NoteOn</code> is holding on
-that channel.</td></tr>
+that channel. The note fades over about 5&nbsp;ms, and <code>NoteOff</code>
+returns without waiting.</td></tr>
 <tr><td>SoundQueue(ch, freq, ms)</td><td>Add a note to the end of that
 channel's queue. It starts exactly when the one before it ends, which is what
 makes a tune sound like a tune rather than a sequence of separate calls.
 A <code>freq</code> of 0 is a <strong>rest</strong>. More than five minutes
-queued ahead aborts.</td></tr>
+queued ahead aborts, with a sound device or without one. A duration of 0 queues nothing, and a held note goes
+on; any other note releases what the channel holds first.</td></tr>
 <tr><td>SoundQueued(ch)</td><td>How many milliseconds are already queued ahead
 on that channel. The only way to see the five-minute cap coming, and so the
 way a long score paces itself rather than being refused half way.</td></tr>
@@ -302,8 +320,8 @@ had queued.</td></tr>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>SoundGain(ch, vol)</td><td>Set that channel's volume. It stays until
-changed, and applies to notes queued after it as well as the one
-sounding.</td></tr>
+changed, and applies to the note sounding and to every note queued, before
+it or after it.</td></tr>
 <tr><td>SoundWave(ch, wave)</td><td>Set that channel's timbre: 0 square (the
 default), 1 triangle, 2 sine. Sticky like the gain, and a <strong>held note
 re-voices in place</strong> at its current pitch. Squares are bright and
@@ -328,30 +346,34 @@ a rest) and <code>Ms</code>. What <code>MmlNotes</code> produces and
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>Sound(freq, ms)</td><td>Fire-and-forget blip from the anonymous
-voice pool. <code>freq</code> must be positive; <code>ms</code> &ge; 0 (0 is a
-legal no-op). Pool full: the oldest blip is quietly stolen.</td></tr>
+voice pool. <code>freq</code> is from 1 to 20000 Hz; <code>ms</code> from 0 to
+300000 (0 is a legal no-op). Pool full: the oldest blip is quietly stolen.</td></tr>
 <tr><td>NoteOn(ch, freq)</td><td>Channel <code>ch</code> starts sounding
 <code>freq</code> and holds it until <code>NoteOff</code>. On a channel
-already holding a note: retune in place, no re-attack. On a channel with a
-queue: the queue is flushed first.</td></tr>
-<tr><td>NoteOff(ch)</td><td>Release channel <code>ch</code>'s held note.
+already holding a note: retune in place, no re-attack. On any other channel
+a new note starts, and a queue there is flushed first.</td></tr>
+<tr><td>NoteOff(ch)</td><td>Release channel <code>ch</code>'s held note, which
+fades over about 5&nbsp;ms while <code>NoteOff</code> returns at once.
 Nothing held: no-op.</td></tr>
 <tr><td>SoundQueue(ch, freq, ms)</td><td>Append a note to channel
 <code>ch</code>'s queue; queued notes play strictly back-to-back,
 sample-accurate. <code>freq</code> 0 is a rest of <code>ms</code>
-milliseconds. Queueing onto a held note releases it first. More than five
-minutes queued ahead raises.</td></tr>
+milliseconds; any other <code>freq</code> is from 1 to 20000 Hz, and
+<code>ms</code> is from 0 to 300000. Queueing onto a held note releases it
+first, except that a duration of 0 queues nothing and leaves the note
+sounding. More than five minutes queued ahead stops the program, even in
+silence.</td></tr>
 <tr><td>SoundStop(ch)</td><td>Silence channel <code>ch</code> now: release
 any held note, flush any queue. (The anonymous <code>Sound</code> pool is
 not addressable and cannot be stopped.)</td></tr>
 <tr><td>SoundGain(ch, vol)</td><td>Set channel <code>ch</code>'s volume,
-0&ndash;1, default 1. Sticky: applies to what's playing and everything after,
-until set again. <code>SoundStop</code> flushes notes, not gain. The
+0&ndash;1, default 1. Sticky: applies to what's playing, to everything
+already queued, and to everything after, until set again. <code>SoundStop</code> flushes notes, not gain. The
 anonymous pool always plays at full gain.</td></tr>
 <tr><td>SoundWave(ch, wave)</td><td>Set channel <code>ch</code>'s timbre:
 0 square (default), 1 triangle, 2 sine, sticky like gain. A held note
-re-voices in place at its current pitch; queued and future notes use the
-new wave. The anonymous pool always speaks square. This machine names the
+re-voices in place at its current pitch; notes queued after this use the
+new wave, and notes already queued keep the wave they were queued with. The anonymous pool always speaks square. This machine names the
 argument: <code>WaveSquare()</code>, <code>WaveTriangle()</code>,
 <code>WaveSine()</code>.</td></tr>
 </table>

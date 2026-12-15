@@ -103,10 +103,17 @@ redirected script can therefore reprompt on a blank line, or stop at EOF, but
 not both. That is the whole reason <code>InputLine</code> exists. It answers
 an <code>InputText</code> record, <code>InEnded</code> and <code>InText</code>,
 and separates them.</li>
-<li><strong><code>InKey</code> never blocks and never echoes.</strong> It
-answers <code>""</code> when nothing is pending, which is what makes it usable
-inside a frame loop. The arrow keys and PF1&ndash;PF4 arrive as their VT100
-application-mode escape sequences, so <code>EvalKey(InKey())</code>, with
+<li><strong>The console is UTF-8.</strong> It reads and writes UTF-8 on
+every platform, and input that is not valid UTF-8 stops the word that reads
+it.</li>
+<li><strong><code>InKey</code> never waits and never echoes.</strong> It
+answers <code>""</code> when no key is ready, which is what makes it usable
+inside a frame loop, and <code>Chr(4)</code> once the input has ended. A key
+gives the same value on every platform, from the console or from a pipe, as
+the key table in <a href="../spec.html">the spec</a> lists. A lone Esc is
+held for 50 ms in case the rest of a longer key follows. The arrow keys and
+F1&ndash;F4 arrive as their VT100 application-mode escape sequences, so
+<code>EvalKey(InKey())</code>, with
 <a href="vt100.html">vt100</a>'s decoder, is a working keyboard poll. See
 <a href="../mills/pac-vt100.html">pac-vt100</a>.</li>
 <li><strong>These are effects, so keep them at the edges.</strong> Almost
@@ -160,9 +167,12 @@ line both collapse to <code>""</code>.</td></tr>
 genuine end of stream; <code>InText</code> is the line, empty at EOF. The
 record is the language's own, like <code>Option</code>, so it needs no
 Include.</td></tr>
-<tr><td>InKey()</td><td>One pending keystroke, read without blocking and
-without echo, or <code>""</code> when none is pending. Arrow keys and PF1&ndash;PF4
-arrive as their VT100 application-mode escape sequences, which is what
+<tr><td>InKey()</td><td>One key, read without waiting and without echo:
+the value the spec's key table gives for it, <code>""</code> when no key is
+ready, or <code>Chr(4)</code> at the end of the input, every time. Enter is
+<code>Chr(13)</code>, Backspace <code>Chr(127)</code>, a key the table does
+not list <code>Chr(27) &amp; "?"</code>. Arrow keys and F1&ndash;F4 arrive as
+their VT100 application-mode escape sequences, which is what
 <a href="vt100.html">vt100</a>'s <code>EvalKey</code> decodes.</td></tr>
 </table>
 

@@ -52,39 +52,20 @@ public static class MauiScribblerBackend
 
             handle.OnBlit = view.Present;
             handle.OnSetTitle = _ => { };          // the page owns its chrome (B1.4b)
-            handle.OnClose = () =>
-            {
-                // SCRIBBLERCLOSE from the mill: MarkClosed arbitrates
-                // with any user-initiated dismissal, the winner does the
-                // bookkeeping, and the view leaves the screen.
-                if (handle.MarkClosed())
-                {
-                    ScribblerRegistry.NoteClosed();
-                    handle.Signal.Release();
-                }
-                MainThread.BeginInvokeOnMainThread(() => dismiss(view));
-            };
+            // The program closed it (SCRIBBLERCLOSE or SCRIBBLERSHUT): the
+            // runtime has done the bookkeeping, and this view, the one
+            // that belongs to this handle, leaves the screen. No Quit is
+            // queued; the program asked for this.
+            handle.OnClose = () => MainThread.BeginInvokeOnMainThread(() => dismiss(view));
             return handle;
         };
     }
 
-    /// <summary>The app-side close — the user dismissed the page while
-    /// the mill still holds the scribbler. A Quit event goes first so a
+    /// <summary>The page left the screen. When the user dismissed it
+    /// while the program still holds the scribbler, a Quit is queued so a
     /// Wait loop reaches its exit branch (exactly the desktop window's
-    /// close), then the same arbitration; a later SCRIBBLERCLOSE finds
-    /// it already closed and does nothing twice.</summary>
-    public static void NoteDismissed(ScribblerHandle handle)
-    {
-        handle.Events.Enqueue(new ScribblerEvent
-        {
-            Type = ScribblerEvent.Kind.Quit,
-            At = Ticker.Now,
-        });
-        handle.Signal.Release();
-        if (handle.MarkClosed())
-        {
-            ScribblerRegistry.NoteClosed();
-            handle.Signal.Release();
-        }
-    }
+    /// close) and the handle is closed. When the program closed it
+    /// first, the page leaving is that close finishing, and nothing is
+    /// queued.</summary>
+    public static void NoteDismissed(ScribblerHandle handle) => handle.CloseByUser();
 }

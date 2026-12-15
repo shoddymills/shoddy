@@ -32,6 +32,11 @@ public sealed class ShoddyError : Exception
         File = file;
     }
 
+    /// <summary>The same stop, placed in <paramref name="file"/>. A woven
+    /// body names its own file on a stop that names none, so a stop in a
+    /// file the program includes says which file it is.</summary>
+    public ShoddyError In(string file) => new(Line, file, Message) { Col = Col };
+
     /// <summary>Whether this refusal has a whole place: a file, a line and
     /// a column.</summary>
     public bool IsPlaced => File != null && Line > 0 && Col > 0;

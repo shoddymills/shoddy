@@ -46,8 +46,10 @@ try {
             exit $LASTEXITCODE
         }
         'build' {
-            Invoke-Weave weather-glass.shoddy
-            Write-Host 'woven into bin/ - run with: dotnet bin/weather-glass.dll 63011 (needs SHODDY_ALLOW_NET=1)'
+            Assert-Mill
+            Invoke-Native { & $Mill weave --allow-net weather-glass.shoddy }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Host 'woven into bin/ - run with: dotnet bin/weather-glass.dll 63011'
         }
         'clean' {
             if (Test-Path bin) { Remove-Item -Recurse -Force bin }

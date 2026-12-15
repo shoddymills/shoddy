@@ -189,6 +189,7 @@ public static class TypeChecker
         Set("[ String -- Result Of List Of String ]", "TRYREADLINES");
         Set("[ String String -- ]", "WRITEFILE", "APPENDFILE");
         Set("[ String String -- Boolean ]", "TRYWRITEFILE");
+        Set("[ String String -- Result Of Number ]", "TRYAPPENDFILE", "TRYAPPENDLINE");
         Set("[ String -- Number ]", "BOPEN");
         Set("[ String -- Result Of Number ]", "TRYBOPEN");
         Set("[ Number Number -- ]", "SEEK", "SOUND", "NOTEON", "SOUNDGAIN", "SOUNDWAVE");
@@ -226,6 +227,8 @@ public static class TypeChecker
         Set("[ String Number -- Number ]", "TCPCONNECT", "TCPLISTEN");
         Set("[ String Number -- Result Of Number ]", "TRYTCPCONNECT");
         Set("[ String Number Boolean String -- Result Of String ]", "TRYTCPREQUEST");
+        Set("[ Number String -- Result Of Number ]", "TRYTCPSEND");
+        Set("[ Number Number -- Result Of String ]", "TRYTCPRECV");
         Set("[ Number -- Number ]", "TCPACCEPT");
         Set("[ Number String -- ]", "TCPSEND", "TCPSECURE");
         Set("[ Number -- Boolean ]", "TCPEOF", "TCPPOLL", "SCRIBBLERSHUT");
@@ -252,7 +255,7 @@ public static class TypeChecker
         Set("[ Any t List Of Any t -- List Of Any t ]", "PREPEND");
         Set("[ List Of Any t Number -- List Of Any t ]", "TAKEN", "DROPN", "DROPAT", "SAMPLE");
         Set("[ Any s Of Any t Any r Of Any u [ Any t Any u -- Any v ] -- List Of Any v ]", "ZIPWITH");
-        Set("[ -- Array Of Number ]", "CLOCK");
+        Set("[ -- Array Of Number ]", "CLOCK", "CLOCKUTC");
         Set("[ Number Number -- Scribbler ]", "SCRIBBLEROPEN", "SCRIBBLERCANVAS");
         Set("[ Number Number -- Result Of Number ]", "TRYSCRIBBLEROPEN");
         Set("[ Number -- Scribbler ]", "SCRIBBLEROF");

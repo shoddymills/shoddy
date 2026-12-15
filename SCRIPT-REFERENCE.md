@@ -208,7 +208,7 @@ Default command: `run`.
 | --- | --- | --- |
 | `run` | | `mill run --allow-net emley-moor.shoddy`. Serves on `http://127.0.0.1:8080/`, loopback only. |
 | `test` | | `mill run test.shoddy < /dev/null`. Routing tests; no network. |
-| `build` | | Weaves `emley-moor.shoddy` into `bin/`. The woven program needs `SHODDY_ALLOW_NET=1` to run. |
+| `build` | | Weaves `emley-moor.shoddy` into `bin/` with `--allow-net`, so the woven program has the network. |
 | `clean` | | `rm -rf bin`. |
 
 ### mills/halifax/build.sh
@@ -321,7 +321,7 @@ Default command: `run`.
 | --- | --- | --- |
 | `run` | `[ZIP]` | `mill run --allow-net weather-glass.shoddy ZIP`. ZIP defaults to `63011`. Four HTTPS GETs to zippopotam.us and api.weather.gov. |
 | `test` | | `mill run test.shoddy < /dev/null`. Offline, against captured responses in `files/`. |
-| `build` | | Weaves `weather-glass.shoddy` into `bin/`. The woven program needs `SHODDY_ALLOW_NET=1` to run. |
+| `build` | | Weaves `weather-glass.shoddy` into `bin/` with `--allow-net`, so the woven program has the network. |
 | `clean` | | `rm -rf bin`. |
 
 ## tutorials/spiro/build.sh

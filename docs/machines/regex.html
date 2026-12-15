@@ -243,31 +243,25 @@ character":</p>
 the two. That is how real libraries do it, and exactly the complexity this
 machine exists instead of. Refusing by name means <strong>a caller learns the
 ceiling from the tool rather than from a wrong answer</strong>.</p>
-<p><strong>The character domain is UTF-16 code units, classed as
-ASCII.</strong> A code unit is one 16-bit piece of a string, the unit
+<p><strong>The character domain is Unicode code points, classed as
+ASCII.</strong> A code point is one character, the unit
 <code>Len</code>, <code>Mid</code>, <code>Instr</code> and
 <code>Codes</code> count in the runtime, so subjects and patterns are indexed
-the same way. A non-BMP character (one outside the basic 16-bit range)
-is two code units, and <code>.</code> matches one of them.
+the same way. An emoji is one character, and <code>.</code> matches it
+whole. A range runs up to 1114111.
 <code>\d</code> is <code>0</code>&ndash;<code>9</code>. <code>\w</code> adds
 <code>A</code>&ndash;<code>Z</code>, <code>a</code>&ndash;<code>z</code> and
 <code>_</code>. <code>\s</code> is tab, LF, VT, FF, CR and space. Case
 folding maps <code>A</code>&ndash;<code>Z</code> to
-<code>a</code>&ndash;<code>z</code> and nothing else. That is exactly
-what the runtime's own <code>Upper</code> and <code>Lower</code> do, so no
-Turkish-dotless caveat is needed here: no such folding is claimed.
-Codepoint-level matching would need a codepoint-level <code>Mid</code> in the
-runtime, which is a different proposal.</p>
-<p><strong>NUL is matchable, and a reader who knows <code>Chr(0)</code> is
-the empty string should not assume otherwise.</strong> NUL is the character
-whose code is zero. <code>Codes</code>
-reports a NUL code unit as <code>0</code> like any other, and
-<code>FromCodes</code> builds one, so a Shoddy string can carry a NUL.
-The engine compares <em>numbers</em>, so it matches a NUL with no special
-case at all. <code>\0</code> and <code>\x00</code> are ordinary literals
-here. The one obligation that creates falls on the machine, which never calls
-<code>Chr</code>: a code turned into a character through <code>Chr</code>
-would lose a NUL silently and put the hole back.</p>
+<code>a</code>&ndash;<code>z</code> and nothing else. The runtime's own
+<code>Upper</code> and <code>Lower</code> map the whole of Unicode, so a
+case-insensitive pattern here is narrower than they are: it folds ASCII
+letters only, and says so.</p>
+<p><strong>NUL is matchable.</strong> NUL is the character whose code is
+zero. <code>Chr(0)</code> builds it, <code>Codes</code> reports it as
+<code>0</code> like any other, and the engine compares <em>numbers</em>, so
+it matches a NUL with no special case at all. <code>\0</code> and
+<code>\x00</code> are ordinary literals here.</p>
 <p><strong>Leftmost-first, not leftmost-longest.</strong> Among matches
 starting at the earliest position, the answer is the one a backtracker would
 have found first. Alternation prefers its left branch. A greedy quantifier
@@ -368,7 +362,7 @@ every program that includes this machine.</p>
 <h3>Reading a hit</h3>
 <table>
 <tr><th>Word</th><th>What it does</th></tr>
-<tr><td>RxHitAt(h) / RxHitLen(h) / RxHitText(h)</td><td>The 1-based start, the length in code units, and the matched text.</td></tr>
+<tr><td>RxHitAt(h) / RxHitLen(h) / RxHitText(h)</td><td>The 1-based start, the length in characters, and the matched text.</td></tr>
 <tr><td>RxHitCaps(h)</td><td>The captures, as a <code>List Of RxCap</code>: always exactly <code>RxCount(p)</code> of them, in group order.</td></tr>
 <tr><td>RxGroup(h, n)</td><td>One capture by number, as <code>Option Of String</code>. Group <code>0</code> is the whole match. A group that did not participate and a group that does not exist are both <code>None()</code>; <code>RxCount</code> tells those two apart.</td></tr>
 <tr><td>RxGroupOr(h, n, dflt)</td><td>The same with a fallback, for callers that do not need the distinction.</td></tr>

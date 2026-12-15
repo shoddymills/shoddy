@@ -16,8 +16,8 @@ this server's capability statement.
 | `terminal` | each session's own output writer, drained per turn into the turn's `printed` field | nothing; `PRINT` never reaches the console |
 | `clock` | acknowledgement only — the words are the runtime's | nothing |
 | `random` | acknowledgement only | nothing |
-| `scribbler` | a real RGBA buffer with no window, and a capture table that turns a blit into a PNG | nothing; no display, no GPU, no main thread |
-| `net` | outbound sockets, armed per-engine through `ShoddyHostOptions.AllowNet` | outbound network access, user-named URLs only |
+| `scribbler` | a real RGBA buffer with no window, and a capture table that keeps a copy of each surface's last blit and gives it as a PNG; `ScribblerTitle` and `ScribblerPlace` do nothing | nothing; no display, no GPU, no main thread |
+| `net` | outbound sockets, granted per-engine by adding `net` to `ShoddyHostOptions.Capabilities` | outbound network access, user-named URLs only |
 
 Five of the six cost nothing anywhere. Only `net` is a real permission,
 and only in the outbound direction.
@@ -52,20 +52,22 @@ same place as everything else.
 
 `seednet` registers `NETGET` and `NETREQUEST`. Its server half — listen,
 accept, serve — is not bridged, and neither are the raw socket builtins,
-so **there is no listening, accepting or blocking-wait word reachable
-from Sparky's dictionary**. This is a fact about which words exist, not a
+so **there is no listening, accepting or unbounded-wait word reachable
+from Sparky's dictionary**: `NETGET` and `NETREQUEST` wait at most 30
+seconds, the one deadline of `TryTcpRequest`. This is a fact about which words exist, not a
 rule applied on top of them, and the mill's own suite asserts it.
 
-`ShoddyHost.Load` arms the ambient switch inside a construction gate and
-restores it, so the grant applies to Sparky's Mode N engines and nothing
-else in the process. `ShoddyHost.ArmNetForProcess` is a Mode T concern
-and is never called.
+Each session's engine takes exactly the capabilities in its
+`ShoddyHostOptions.Capabilities`, so the grant applies to Sparky's Mode N
+engines and nothing else in the process. `ShoddyHost.ArmNetForProcess`
+is a Mode T concern and is never called.
 
 ## The three seeds that are not granted, and not folded
 
 `buzzer`, `keys` and `vt100` are neither granted nor seeded, so their
 absence is a fact about the dictionary rather than a warning in a build
-log.
+log. The engine is not granted `buzzer` either, so a sound word reached
+any other way stops with `{WORD} needs the buzzer capability, which this host did not grant`.
 
 | Not folded | Why |
 |---|---|

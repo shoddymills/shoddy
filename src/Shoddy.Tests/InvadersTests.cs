@@ -26,7 +26,7 @@ public class InvadersTests
             "    Let g1 = Fire(g)",
             "    Print(\"lasers=\" & Str(Length(Lasers(g1))))",
             // an alien sitting on the laser: collide clears both, scores one
-            "    Let hit = Collide(With(g1, Aliens = { Alien(Cx(g1), CannonY() - CannonHalf(), 200, 200, 200) }))",
+            "    Let hit = Collide(With(g1, Aliens = { Alien(Cx(g1), cannonY - cannonHalf, 200, 200, 200) }))",
             "    Print(\"hit score=\" & Str(Score(hit)) & \" aliens=\" & Str(Length(Aliens(hit))) & \" lasers=\" & Str(Length(Lasers(hit))))",
             // a far alien is missed: it survives, no score
             "    Let miss = Collide(With(g1, Aliens = { Alien(50, 50, 1, 2, 3) }))",
@@ -47,7 +47,7 @@ public class InvadersTests
             "    Let high = MoveAliens(With(NewGame(), Aliens = { Alien(100, 0, 1, 2, 3) }))",
             "    Print(\"y=\" & Str(Ay(First(Aliens(high)))) & \" ended=\" & YN(Ended(high)))",
             // one at the cannon line ends it
-            "    Let low = MoveAliens(With(NewGame(), Aliens = { Alien(100, CannonY(), 1, 2, 3) }))",
+            "    Let low = MoveAliens(With(NewGame(), Aliens = { Alien(100, cannonY, 1, 2, 3) }))",
             "    Print(\"ended=\" & YN(Ended(low)))",
             // once ended, Advance is a no-op (aliens freeze)
             "    Print(\"frozen=\" & YN(Ended(Advance(low, 999999))))");
@@ -69,13 +69,13 @@ public class InvadersTests
             "    Let far = MoveCannon(ActDown(NewGame(), ArrowLeft()))",
             "    Print(\"cx=\" & Str(Cx(far)) & \" vel=\" & Str(Vel(far)))",
             // near the gutter, a left step clamps to it and no further
-            "    Let deep = MoveCannon(With(NewGame(), Cx = Gutter() + 3, Vel = -1))",
+            "    Let deep = MoveCannon(With(NewGame(), Cx = gutter + 3, Vel = -1))",
             "    Print(\"clamped=\" & Str(Cx(deep)))",
             "    Print(\"released=\" & Str(Vel(ActUp(far, ArrowLeft()))))");
         Assert.Equal(string.Join('\n',
             "lasers=0",
             "cx=233 vel=-1",   // 240 - 7
-            "clamped=30",      // Gutter(): Clamp(33 - 7, 30, ...) = 30
+            "clamped=30",      // gutter: Clamp(33 - 7, 30, ...) = 30
             "released=0",
             ""), output);
     }
@@ -93,9 +93,9 @@ public class InvadersTests
             "    Print(\"aliens=\" & Str(Length(Aliens(s2))))",
             // the spawned alien is within the play field
             "    Let a = First(Aliens(s1))",
-            "    Print(\"inbounds=\" & YN(Ax(a) >= Gutter() And Ax(a) <= GameW() - Gutter()))");
+            "    Print(\"inbounds=\" & YN(Ax(a) >= gutter And Ax(a) <= gameW - gutter))");
         Assert.Equal(string.Join('\n',
-            "aliens=1 next=1950",   // 1000 + SpawnMs() 950
+            "aliens=1 next=1950",   // 1000 + spawnMs 950
             "aliens=1",
             "inbounds=Y",
             ""), output);

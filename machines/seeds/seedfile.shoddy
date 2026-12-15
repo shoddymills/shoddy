@@ -11,21 +11,17 @@ Rem bridged word must not be able to abort the session, and file.shoddy's
 Rem ReadLines, WriteLines and AppendLine all abort on a path they cannot
 Rem use — so this seed does NOT call them. READLINES goes straight to
 Rem the TRYREADLINES builtin, which answers the lines or the reason;
-Rem WRITELINES and APPENDLINE reimplement file.shoddy's line-joining over
-Rem TRYWRITEFILE, which is the guarded pair R3.1 exists to provide.
-Rem
-Rem APPENDLINE HAS NO GUARDED BUILTIN TWIN. There is a TRYWRITEFILE but
-Rem no TryAppendFile, so APPENDLINE reads what is there (nothing, if the
-Rem path does not yet exist or cannot be read) and writes it back with
-Rem the new line on the end — an honest emulation, not the real O_APPEND,
-Rem and the one place this seed's behaviour is not simply the builtin's.
+Rem WRITELINES writes file.shoddy's line text over TRYWRITEFILE, and
+Rem APPENDLINE goes to the TRYAPPENDLINE builtin, which adds to the
+Rem file and never reads it back, so a file it cannot write is left as
+Rem it was and the calculator shows why. A line that holds a line end
+Rem is refused here, before the builtin would stop on it.
 Rem
 Rem Every word here touches the world: reading a path answers something
 Rem different from one run to the next exactly as writing one does, so
 Rem all four are RckTouch, including FILEEXISTS.
 Rem ==================================================================
 
-Include "str.shoddy"
 Include "cuttle.shoddy"
 Include "reckoner.shoddy"
 Include "seq.shoddy"
@@ -94,16 +90,28 @@ Def FlWritelines(vs As List Of Cell) As RckWork
 Def FlWritelinesAt(path As String, c As Cell) As RckWork
     Select Case FlListStr("WRITELINES", c)
         Case Ok(lines)
-            RckVals({ CutBool(TryWriteFile(path, Join(lines, "\n") & "\n")) })
+            FlWritelinesText(path, lines)
         Case Err(w, at)
             RckWorkBad(w)
         Case Else
             RckWorkBad("WRITELINES did not answer")
 
+Def FlWritelinesText(path As String, lines As List Of String) As RckWork
+    If Not IsEmpty(Filter(lines, FlHasEnd)) Then
+        RckWorkBad("WRITELINES: a line holds a line end")
+    Else
+        If IsEmpty(lines) Then
+            RckVals({ CutBool(TryWriteFile(path, "")) })
+        Else
+            RckVals({ CutBool(TryWriteFile(path, Join(lines, "\n") & "\n")) })
+
+Def FlHasEnd(s As String) As Boolean
+    InStr(s, "\n") > 0 Or InStr(s, "\r") > 0
+
 Rem ---- APPENDLINE ---------------------------------------------------------
 
 Def FlSeedAppendline(st As RckState) As RckState
-    RckReg(st, "APPENDLINE", 2, RckTouch(Fn(vs) => FlAppendline(vs)), "( path s -- ok )", "Add s as a new last line of path (created if it does not exist); True on success.")
+    RckReg(st, "APPENDLINE", 2, RckTouch(Fn(vs) => FlAppendline(vs)), "( path s -- ok )", "Add s as a new last line of path (created if it does not exist); True on success, and a refusal naming why it could not be written.")
 
 Def FlAppendline(vs As List Of Cell) As RckWork
     Select Case RckTextArg("APPENDLINE", Nth(vs, 1))
@@ -117,24 +125,26 @@ Def FlAppendline(vs As List Of Cell) As RckWork
 Def FlAppendlineAt(path As String, c As Cell) As RckWork
     Select Case RckTextArg("APPENDLINE", c)
         Case Ok(s)
-            RckVals({ CutBool(TryWriteFile(path, FlExisting(path) & s & "\n")) })
+            FlAppendlineText(path, s)
         Case Err(w, at)
             RckWorkBad(w)
         Case Else
             RckWorkBad("APPENDLINE did not answer")
 
-Def FlExisting(path As String) As String
-    Select Case TryReadFile(path)
-        Case Ok(text)
-            FlWithNl(text)
-        Case Else
-            ""
-
-Def FlWithNl(text As String) As String
-    If text = "" Or EndsWith(text, "\n") Then
-        text
+Def FlAppendlineText(path As String, s As String) As RckWork
+    If FlHasEnd(s) Then
+        RckWorkBad("APPENDLINE: the line holds a line end")
     Else
-        text & "\n"
+        FlAppended(TryAppendLine(path, s))
+
+Def FlAppended(r As Result) As RckWork
+    Select Case r
+        Case Ok(n)
+            RckVals({ CutBool(True) })
+        Case Err(w, at)
+            RckWorkBad(w)
+        Case Else
+            RckWorkBad("APPENDLINE did not answer")
 
 Rem ---- FILEEXISTS ---------------------------------------------------------
 Rem Informational, not a guard (R5): True/False, never the pre-flight

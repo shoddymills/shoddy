@@ -38,7 +38,7 @@ public sealed class WindowsAudioSink : IAudioSink
         public double Pos;              // fractional read position
         public bool Loop;
         public double Pitch = 1.0;
-        public readonly Queue<(short[] Pcm, int Rate, double Gain)> Pending = new();
+        public readonly Queue<(short[] Pcm, int Rate)> Pending = new();
         public bool Playing;
     }
 
@@ -115,14 +115,16 @@ public sealed class WindowsAudioSink : IAudioSink
         EnsureStarted();
     }
 
-    public void Queue(int voice, short[] pcm, int sampleRate, double gain)
+    /// <summary>A queued entry carries no gain: the node's gain, which
+    /// SetGain sets, is what every entry plays at when it sounds.</summary>
+    public void Queue(int voice, short[] pcm, int sampleRate)
     {
         Voice v = voices[voice];
         lock (v.Gate)
         {
             if (v.Playing && v.Pcm != null)
             {
-                v.Pending.Enqueue((pcm, sampleRate, gain));
+                v.Pending.Enqueue((pcm, sampleRate));
                 return;
             }
             v.Pcm = pcm;
@@ -131,7 +133,6 @@ public sealed class WindowsAudioSink : IAudioSink
             v.Loop = false;
             v.Playing = true;
         }
-        v.Node.OutgoingGain = gain;
         EnsureStarted();
     }
 
@@ -204,10 +205,9 @@ public sealed class WindowsAudioSink : IAudioSink
                         }
                         else if (v.Pending.Count > 0)
                         {
-                            (v.Pcm, v.Rate, double gain) = Dequeued(v);
+                            (v.Pcm, v.Rate) = v.Pending.Dequeue();
                             v.Pos = 0;
                             step = (double)v.Rate * v.Pitch / graph.EncodingProperties.SampleRate;
-                            node.OutgoingGain = gain;
                         }
                         else
                         {
@@ -223,12 +223,6 @@ public sealed class WindowsAudioSink : IAudioSink
             }
         }
         node.AddFrame(frame);
-    }
-
-    static (short[], int, double) Dequeued(Voice v)
-    {
-        (short[] pcm, int rate, double gain) = v.Pending.Dequeue();
-        return (pcm, rate, gain);
     }
 
     [ComImport]

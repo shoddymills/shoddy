@@ -64,6 +64,7 @@ public static class ScribblerWindows
                 });
             }
             catch (ShoddyError) { throw; }
+            catch (NoDisplayException) { throw; }   // the engine names the cause
             catch (Exception e)
             {
                 throw new ShoddyError(0, $"ScribblerOpen: could not create a window: {e.Message}");
@@ -129,9 +130,9 @@ public static class ScribblerWindows
             win.ForceClose();
         dispatcher.Drain();
         ScribblerRegistry.CreateScribbler = null;
-        // Held notes stop now (they would never end); queued notes finish
-        // unless the program failed — "queue a tune, return from Main" is a
-        // complete program, the audio sibling of "draw a picture, return".
+        // The program's own Run ended its sound as Main returned, while a
+        // window may still have been open: held notes stopped, and the
+        // rest played to its end. This closes the device.
         Buzzer.Shutdown(drain: failure == null);
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         return exitCode;

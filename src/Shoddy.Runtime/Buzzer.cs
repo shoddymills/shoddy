@@ -14,7 +14,7 @@ namespace Shoddy.Runtime;
 
 /// <summary>Delegates the mill installs at startup; all null when no
 /// audio backend is running (woven output run via dotnet, headless
-/// tests). All seven are called from the Shoddy thread — OpenAL has no
+/// tests). The seven sound words are called from the Shoddy thread — OpenAL has no
 /// thread affinity, so there is no main-thread dispatch and no blocking
 /// marshal. Every call site is <c>?.Invoke</c>: null means silence.</summary>
 public static class BuzzerRegistry
@@ -26,4 +26,15 @@ public static class BuzzerRegistry
     public static Action<int>?            Stop;         // (ch) silence + flush
     public static Action<int, double>?    Gain;         // (ch, vol 0..1) sticky
     public static Action<int, int>?       Wave;         // (ch, 0 square / 1 triangle / 2 sine) sticky
+
+    /// <summary>A woven program's Run calls this as it begins: sound an
+    /// earlier run left is silenced, and every channel is at its
+    /// defaults. The sound belongs to the run.</summary>
+    public static Action? RunStarts;
+
+    /// <summary>A woven program's Run calls this as it ends, with true
+    /// when Main returned: held notes stop, and then one-off and queued
+    /// sound plays to its end before it returns. With false, everything
+    /// stops at once.</summary>
+    public static Action<bool>? RunEnds;
 }

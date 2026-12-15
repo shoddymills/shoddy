@@ -18,9 +18,9 @@ namespace Shoddy.Tests;
 /// pending client at once, so listen / connect / accept / send / recv /
 /// echo interleave on one thread with no second party to schedule. The
 /// port is handed in as a program argument so the test owns an ephemeral
-/// one and never collides. Both tests live in one class so the process-
-/// global --allow-net switch is set and cleared without racing itself
-/// (xUnit runs a class's tests sequentially).
+/// one and never collides. Each run is given its grants: the network when
+/// the test says so, and the tests' own root certificate, through which
+/// the TLS tests reach their server.
 /// </summary>
 public class NetTests
 {
@@ -71,8 +71,9 @@ public class NetTests
     // These cannot use the single-threaded trick above. A TLS handshake is
     // a multi-round-trip conversation, so AuthenticateAsClient blocks until
     // something pumps the other side: every test here stands up a real
-    // server on a background task, with a certificate minted in-process.
-    // No files, no certificate store, nothing machine-global, and no test
+    // server on a background task, with the tests' server certificate,
+    // which the run trusts through the tests' root (TestCertificate). No
+    // files, no certificate store, nothing machine-global, and no test
     // touches the internet.
 
     [Fact]
@@ -87,13 +88,13 @@ public class NetTests
             "    Let port = Val(First(Args()))\n" +
             "    Let s = TCPConnect(\"127.0.0.1\", port)\n" +
             "    TCPSecure(s, \"localhost\")\n" +
-            // A byte above 127 proves Latin-1 survived the TLS stream: it
-            // is the transport that changed, never the representation.
+            // A character above 127 proves UTF-8 survived the TLS stream:
+            // it is the transport that changed, never the representation.
             "    TCPSend(s, \"PING\" & Chr(200))\n" +
             "    Print(TCPRecv(s, 4096))\n" +
             "    TCPClose(s)\n";
 
-        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        string output = Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
         Assert.Equal("ECHO:PING" + (char)200 + "\n", output);
     }
@@ -115,7 +116,7 @@ public class NetTests
             "    Print(TCPEof(s))\n" +
             "    TCPClose(s)\n";
 
-        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        string output = Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
         Assert.Contains("True\nTrue", output.Replace("\r\n", "\n"));
     }
@@ -133,7 +134,7 @@ public class NetTests
             "    TCPSecure(s, \"localhost\")\n" +
             "    Print(TCPPoll(s))\n";
 
-        Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 1, $"expected exit 1 (poll refused), got {exit}");
     }
 
@@ -178,7 +179,7 @@ public class NetTests
             "    Let s = TCPConnect(\"127.0.0.1\", Val(First(Args())))\n" +
             "    TCPSecure(s, \"localhost\")\n";
 
-        Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 1, $"expected exit 1 (handshake failed), got {exit}");
     }
 
@@ -216,7 +217,7 @@ public class NetTests
             "    Print(HttpHeader(reply, \"Content-Type\", \"?\"))\n" +
             "    Print(HttpBody(reply))\n";
 
-        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        string output = Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
         string[] lines = output.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
         Assert.Equal("200", lines[0]);
@@ -229,40 +230,32 @@ public class NetTests
     /// <summary>A one-shot TLS server that speaks just enough HTTP: read a
     /// request, answer HTTP/1.0 with a Content-Type and a body naming the
     /// path, then close so read-to-EOF terminates.</summary>
-    static IDisposable TlsHttpServer(int port) => TlsServer(port, req =>
+    static IDisposable TlsHttpServer(int port) => TlsServer(port, bytes =>
     {
+        string req = System.Text.Encoding.UTF8.GetString(bytes);
         string path = "?";
         string first = req.Split('\n')[0].TrimEnd('\r');
         string[] bits = first.Split(' ');
         if (bits.Length > 1) path = bits[1];
-        return "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nyou asked for " + path;
+        return System.Text.Encoding.UTF8.GetBytes(
+            "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nyou asked for " + path);
     });
 
     /// <summary>A one-shot TLS echo server on the loopback: accept, do the
-    /// server handshake with a self-signed certificate minted here, echo one
+    /// server handshake with the tests' server certificate, echo one
     /// message back with an ECHO: prefix, then close so the client sees a
     /// clean EOF. Disposing it stops the listener.</summary>
     static IDisposable TlsEchoServer(int port) =>
-        TlsServer(port, req => "ECHO:" + req);
+        TlsServer(port, req => [.. System.Text.Encoding.UTF8.GetBytes("ECHO:"), .. req]);
 
     /// <summary>The shared TLS server: accept one connection, handshake as
-    /// server with a certificate minted here, read one message, hand it to
-    /// <paramref name="answer"/>, write the reply and close.</summary>
-    static IDisposable TlsServer(int port, Func<string, string> answer)
+    /// server with the tests' server certificate, read one message, hand it
+    /// to <paramref name="answer"/>, write the reply and close.</summary>
+    static IDisposable TlsServer(int port, Func<byte[], byte[]> answer)
     {
         var listener = new TcpListener(IPAddress.Loopback, port);
         listener.Start();
-        using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var req = new CertificateRequest("CN=localhost", rsa,
-            System.Security.Cryptography.HashAlgorithmName.SHA256,
-            System.Security.Cryptography.RSASignaturePadding.Pkcs1);
-        X509Certificate2 cert = req.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        // On Windows an SslStream server needs a certificate with an
-        // exportable private key attached, which round-tripping through
-        // PFX guarantees.
-        X509Certificate2 usable = X509CertificateLoader.LoadPkcs12(
-            cert.Export(X509ContentType.Pfx, "x"), "x");
+        X509Certificate2 usable = TestCertificate.Server;
 
         var task = Task.Run(() =>
         {
@@ -273,14 +266,13 @@ public class NetTests
                 ssl.AuthenticateAsServer(usable, false, checkCertificateRevocation: false);
                 var buf = new byte[4096];
                 int n = ssl.Read(buf, 0, buf.Length);
-                byte[] reply = System.Text.Encoding.Latin1.GetBytes(
-                    answer(System.Text.Encoding.Latin1.GetString(buf, 0, n)));
+                byte[] reply = answer(buf[..n]);
                 ssl.Write(reply, 0, reply.Length);
                 ssl.Flush();
             }
             catch (Exception) { /* the client's test asserts the outcome */ }
         });
-        return new ServerHandle(listener, task, cert, usable);
+        return new ServerHandle(listener, task, null, null);
     }
 
     /// <summary>Stops the listener and joins the pump. The wait lives here
@@ -371,7 +363,7 @@ public class NetTests
             "    Print(TCPEof(s))\n" +
             "    TCPClose(s)\n";
 
-        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        string output = Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
         Assert.Equal("True\n0\nTrue\n", output.Replace("\r\n", "\n"));
     }
@@ -395,7 +387,7 @@ public class NetTests
             "    Print(HttpHeader(HttpHeadOf(reply), \"Content-Type\", \"?\"))\n" +
             "    Print(BytesText(HttpBodyBytes(reply)))\n";
 
-        string output = Run(src, allowNet: true, out int exit, port: port, tlsInsecure: true);
+        string output = Run(src, allowNet: true, out int exit, port: port);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {output}");
         string[] lines = output.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
         Assert.Equal("200", lines[0]);
@@ -405,8 +397,7 @@ public class NetTests
 
     // ---- helpers -------------------------------------------------------
 
-    static string Run(string src, bool allowNet, out int exit, int port,
-                      bool tlsInsecure = false)
+    static string Run(string src, bool allowNet, out int exit, int port)
     {
         string ws = Path.Combine(Path.GetTempPath(), "shoddy-net", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(ws, "machines"));
@@ -424,22 +415,9 @@ public class NetTests
         Parser.Parse(lines, program);
 
         var output = new StringWriter();
-        string? prior = Environment.GetEnvironmentVariable("SHODDY_ALLOW_NET");
-        // Both switches are read at Engine construction, so they are set
-        // before Run and restored in finally. Same discipline, same reason.
-        string? priorTls = Environment.GetEnvironmentVariable("SHODDY_TLS_INSECURE");
-        Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", allowNet ? "1" : null);
-        Environment.SetEnvironmentVariable("SHODDY_TLS_INSECURE", tlsInsecure ? "1" : null);
-        try
-        {
-            exit = Weaver.Execute(program, machines.Machines, output,
-                                  TextReader.Null, new[] { port.ToString() });
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", prior);
-            Environment.SetEnvironmentVariable("SHODDY_TLS_INSECURE", priorTls);
-        }
+        Grants grants = allowNet ? TestCertificate.NetGrants() : Grants.Mill(net: false);
+        exit = Weaver.Execute(program, machines.Machines, output,
+                              TextReader.Null, new[] { port.ToString() }, grants);
         return output.ToString();
     }
 

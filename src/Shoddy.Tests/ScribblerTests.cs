@@ -138,11 +138,11 @@ public class ScribblerTests
     }
 
     [Fact]
-    public void SemigraphicGlyphRenders()
+    public void SextantGlyphRenders()
     {
-        // 129 = 128 + bit 0: the top-left sub-block only — x 0..3, y 0..2.
+        // U+1FB00, BLOCK SEXTANT-1: the top-left part only — x 0..3, y 0..2.
         ScribblerHandle h = NewHandle(16, 16);
-        Font8x8.DrawChar(h, 129, 0, 0, 1, 0, 255, 0);
+        Font8x8.DrawChar(h, 0x1FB00, 0, 0, 1, 0, 255, 0);
         Assert.Equal(((byte)0, (byte)255, (byte)0), Px(h, 0, 0));
         Assert.Equal(((byte)0, (byte)255, (byte)0), Px(h, 3, 2));
         Assert.Equal(((byte)0, (byte)0, (byte)0), Px(h, 4, 0));    // top-right empty
@@ -287,7 +287,7 @@ public class ScribblerTests
             "        Case Else",
             "            Print(\"wrong\")",
             ""));
-        string output = RunFile(program, preloaded: h => h.Events.Enqueue(new ScribblerEvent
+        string output = RunFile(program, preloaded: h => h.Enqueue(new ScribblerEvent
         {
             Type = ScribblerEvent.Kind.MouseDown, X = 3, Y = 1, Button = 1, At = 5,
         }));
@@ -608,7 +608,7 @@ public class ScribblerTests
         ScribblerRegistry.CreateScribbler = backend
             ? (w, h) =>
               {
-                  var handle = new ScribblerHandle();
+                  var handle = new ScribblerHandle { Width = w, Height = h };
                   preloaded?.Invoke(handle);
                   return handle;
               }

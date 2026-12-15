@@ -282,11 +282,11 @@ public class LintTests
     [Fact]
     public void SectionFeedingANumericSlotWarns()
     {
-        // The NormPdf shape, caught live in stats.shoddy: unary minus
-        // before parens is a section of binary minus.
+        // A binary operator written before parens is a section, so
+        // Mod(z, 2) is a function, not a number.
         Lint.Result r = LintSrc(J(
             "Def F(z As Number) As Number",
-            "    Exp(-(z * z) / 2)",
+            "    Exp(Mod(z, 2))",
             "",
             "Def Main()",
             "    Print(F(1))"));
@@ -538,11 +538,11 @@ public class LintTests
     // ---- geo-build-issues 1-3: binders shadowing builtins ---------------
 
     [Fact]
-    public void CallingABuiltinThroughItsOwnShadowWarns()
+    public void CallingABuiltinThroughItsOwnShadowIsNotALintWarning()
     {
-        // The geo hang: parameter `rest` IS the Rest builtin inside its
-        // own body, so Rest(rest) answers the list unchanged and the
-        // walker never advances. The call site is the live wound.
+        // A parameter named rest is the local in its own body, and
+        // Rest(rest) calls the local, which the type checker refuses. The
+        // lint has nothing to add at the call.
         Lint.Result r = LintSrc(J(
             "Def Walk(rest As List Of Number) As Number",
             "    If IsEmpty(rest) Then",
@@ -552,8 +552,7 @@ public class LintTests
             "",
             "Def Main()",
             "    Print(Walk({ 1, 2, 3 }))"));
-        Assert.Contains(r.Warnings,
-            w => w.Contains("REST") && w.Contains("local") && w.Contains("call"));
+        Assert.DoesNotContain(r.Warnings, w => w.Contains("written as a call"));
     }
 
     [Fact]

@@ -4,7 +4,7 @@
 #
 #   ./build.sh run 63011   fetch and draw the report for a US ZIP
 #   ./build.sh test        the offline suite - no network, no --allow-net
-#   ./build.sh build       weave the program into bin/
+#   ./build.sh build       weave the program into bin/, with the network granted
 #   ./build.sh clean       remove bin/
 #
 # The run target needs --allow-net: four HTTPS GETs, to api.zippopotam.us
@@ -29,8 +29,9 @@ case "${1:-run}" in
         "$MILL" run test.shoddy < /dev/null
         ;;
     build)
-        weave_and_move weather-glass.shoddy
-        echo "woven into bin/ - run with: dotnet bin/weather-glass.dll 63011 (needs SHODDY_ALLOW_NET=1)"
+        ensure_mill
+        "$MILL" weave --allow-net weather-glass.shoddy
+        echo "woven into bin/ - run with: dotnet bin/weather-glass.dll 63011"
         ;;
     clean)
         rm -rf bin

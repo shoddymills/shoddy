@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See the LICENSE file in the project root.
 
 using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
 using Shoddy.Runtime;
 
 namespace Shoddy.Hosting;
@@ -19,11 +20,21 @@ public sealed class ShoddyHostOptions
     public TextReader? Input { get; set; }
     public string[]? Args { get; set; }
 
-    /// <summary>Arm the gated TCP/IP builtins for this host's engine —
-    /// and only this one. Engine construction is serialized process-wide
-    /// so two hosts with different grants cannot race the ambient
-    /// switch the runtime reads at construction (D17).</summary>
-    public bool AllowNet { get; set; }
+    /// <summary>The capabilities this host's engine is granted, and no
+    /// other engine: each one of terminal, clock, random, file, net,
+    /// scribbler and buzzer (<see cref="Grants.Names"/>). Every one but
+    /// net to begin with; add net with <c>Capabilities = { "net" }</c> in
+    /// an initializer, and take one away with Remove. A plain word whose
+    /// capability is not granted stops the program, naming the word and
+    /// the capability, and a guarded word answers Err.</summary>
+    public HashSet<string> Capabilities { get; } =
+        new(Grants.Names.Where(n => n != "net"), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Root certificates a server's certificate may chain to,
+    /// beside those the system trusts: for a host that runs its own
+    /// certificate authority. A certificate whose name does not match is
+    /// refused all the same. Nothing turns certificate checking off.</summary>
+    public X509Certificate2Collection TrustedRoots { get; } = new();
 
     /// <summary>The directory the mill's files live under, and may not
     /// reach outside of. Validated to exist at load — a granted `file`
@@ -53,16 +64,8 @@ public sealed class ShoddyHostOptions
 /// the one Engine the words run against. Words go one at a time: the
 /// engine is a single value stack, not a thread-safe service.
 /// </summary>
-public sealed class ShoddyHost
+public sealed class ShoddyHost : IDisposable
 {
-    /// <summary>Serializes engine construction process-wide. The `net`
-    /// switch is ambient and read once at construction, so construction
-    /// is the one window where two hosts could race it (D17). The lock
-    /// contains the race with zero runtime changes; an Engine
-    /// constructor option is the named graduation if contention ever
-    /// measures.</summary>
-    static readonly object ConstructionGate = new();
-
     readonly Engine rt;
     readonly Dictionary<string, ShoddyWord> words = new(StringComparer.OrdinalIgnoreCase);
 
@@ -111,6 +114,7 @@ public sealed class ShoddyHost
             throw new DirectoryNotFoundException(
                 $"the file root '{options.FileRoot}' does not exist. A granted `file` " +
                 "capability needs a real directory");
+        CheckCapabilities(options);
         if (options.FileRoot is null)
         {
             lock (FileRootNeeds)
@@ -125,32 +129,26 @@ public sealed class ShoddyHost
         return new ShoddyHost(options, machines);
     }
 
+    /// <summary>The grants are checked at startup, so an unknown
+    /// capability is the host's mistake, not the program's.</summary>
+    static void CheckCapabilities(ShoddyHostOptions options)
+    {
+        foreach (string c in options.Capabilities)
+            if (!Grants.Names.Contains(c, StringComparer.OrdinalIgnoreCase))
+                throw new ArgumentException(
+                    $"'{c}' is not a capability. The capabilities are: {string.Join(", ", Grants.Names)}",
+                    nameof(options));
+    }
+
+    static Grants GrantsOf(ShoddyHostOptions options) =>
+        new(options.Capabilities, options.FileRoot, options.TrustedRoots);
+
     ShoddyHost(ShoddyHostOptions options, ShoddyMachinePick[] machines)
     {
-        lock (ConstructionGate)
-        {
-            // Set-construct-restore: the engine snapshots both ambient
-            // switches at construction, so inside the gate this arms (or
-            // disarms) exactly this engine. Clearing when not granted
-            // matters too: a process a Mode T mill armed for its lifetime
-            // must still yield unarmed engines for ungranted mills — and
-            // the same holds for the file root, so a host that loads two
-            // mills with different roots gets two engines each confined
-            // to its own.
-            string? ambientNet = Environment.GetEnvironmentVariable("SHODDY_ALLOW_NET");
-            string? ambientRoot = Environment.GetEnvironmentVariable(FileRoot.Variable);
-            Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", options.AllowNet ? "1" : null);
-            Environment.SetEnvironmentVariable(FileRoot.Variable, options.FileRoot);
-            try
-            {
-                rt = new Engine(options.Output, options.Input, options.Args);
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", ambientNet);
-                Environment.SetEnvironmentVariable(FileRoot.Variable, ambientRoot);
-            }
-        }
+        // The engine takes exactly these grants, so a host that loads two
+        // mills with different grants or roots gets two engines, each held
+        // to its own.
+        rt = new Engine(options.Output, options.Input, options.Args, GrantsOf(options));
 
         // Mirror the woven preamble's debug half: register an (empty)
         // file table — which also roots the frame stack, so a word from
@@ -186,10 +184,15 @@ public sealed class ShoddyHost
     /// <summary>Every word the loaded machines export, folded.</summary>
     public IReadOnlyCollection<string> Words => words.Keys;
 
+    /// <summary>Close every file and socket the words left open, writing
+    /// out what was written to them. Safe to call more than once.</summary>
+    public void Dispose() => rt.CloseAll();
+
     // ---- Mode T ----
 
     /// <summary>Run a woven console mill through pipes: the assembly's
-    /// <c>Woven.Run(TextWriter, TextReader, string[])</c>, on its own
+    /// <c>Woven.Run(TextWriter, TextReader, string[], Grants)</c> with the
+    /// process's grants (<see cref="Grants.Process"/>), on its own
     /// thread with the program stack (Engine.ProgramStackBytes), so a
     /// deep recursion returns here exactly as it does under `mill run`.
     /// The piped-reader contract is the host's half: a reader
@@ -201,7 +204,25 @@ public sealed class ShoddyHost
     /// it.</summary>
     public static Task<int> RunWovenAsync(Assembly woven,
         TextWriter output, TextReader input, string[] args,
+        CancellationToken cancellationToken = default) =>
+        RunWovenAsync(woven, output, input, args, (Grants?)null, cancellationToken);
+
+    /// <summary><see cref="RunWovenAsync(Assembly, TextWriter, TextReader, string[], CancellationToken)"/>
+    /// with the capabilities, file root and trusted roots of
+    /// <paramref name="grants"/>, exactly as Load takes them, in place of the
+    /// process's. Its Output, Input and Args are not used.</summary>
+    public static Task<int> RunWovenAsync(Assembly woven,
+        TextWriter output, TextReader input, string[] args, ShoddyHostOptions grants,
         CancellationToken cancellationToken = default)
+    {
+        if (grants is null) throw new ArgumentNullException(nameof(grants));
+        CheckCapabilities(grants);
+        return RunWovenAsync(woven, output, input, args, GrantsOf(grants), cancellationToken);
+    }
+
+    static Task<int> RunWovenAsync(Assembly woven,
+        TextWriter output, TextReader input, string[] args, Grants? grants,
+        CancellationToken cancellationToken)
     {
         if (woven is null) throw new ArgumentNullException(nameof(woven));
         if (output is null) throw new ArgumentNullException(nameof(output));
@@ -214,9 +235,10 @@ public sealed class ShoddyHost
                 $"'{woven.GetName().Name}' is not a woven console mill (no Woven type)");
         MethodInfo run = entry.GetMethod("Run",
                 BindingFlags.Public | BindingFlags.Static,
-                new[] { typeof(TextWriter), typeof(TextReader), typeof(string[]) })
+                new[] { typeof(TextWriter), typeof(TextReader), typeof(string[]), typeof(Grants) })
             ?? throw new ArgumentException(
-                $"'{woven.GetName().Name}': Woven has no Run(TextWriter, TextReader, string[])");
+                $"'{woven.GetName().Name}': Woven has no Run(TextWriter, TextReader, string[], Grants)");
+        Grants given = grants ?? Grants.Process;
         var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (cancellationToken.IsCancellationRequested)
         {
@@ -230,7 +252,7 @@ public sealed class ShoddyHost
             try
             {
                 done.SetResult((int)run.Invoke(null,
-                    new object[] { output, input, args ?? Array.Empty<string>() })!);
+                    new object[] { output, input, args ?? Array.Empty<string>(), given })!);
             }
             catch (Exception e)
             {
@@ -241,18 +263,16 @@ public sealed class ShoddyHost
         return done.Task;
     }
 
-    /// <summary>The R2 resolution, explicit and documented: a woven Mode
-    /// T program constructs its own engine inside its preamble, so the
-    /// per-engine arming that Load performs cannot reach it. Granting
-    /// `net` to a Mode T mill therefore arms the WHOLE PROCESS for its
-    /// lifetime — all-or-nothing, exactly as `mill run --allow-net`
-    /// behaves at the desktop. Two concurrent Mode T mills in one
-    /// process share this switch; a host that needs them isolated runs
-    /// them in separate processes. Mode N engines are unaffected: Load
-    /// overrides the ambient switch, in both directions, for the span
-    /// of each construction.</summary>
-    public static void ArmNetForProcess() =>
-        Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", "1");
+    /// <summary>The R2 resolution, explicit and documented: a Mode T
+    /// program run with no grants of its own takes the process's
+    /// (<see cref="Grants.Process"/>), and granting `net` to a Mode T
+    /// mill adds the network to them for the process's lifetime. Two
+    /// concurrent Mode T mills in one process share them; a host that
+    /// needs them apart passes each its own ShoddyHostOptions to
+    /// RunWovenAsync.
+    /// Mode N engines are unaffected: each takes exactly the grants its
+    /// Load was given.</summary>
+    public static void ArmNetForProcess() => Grants.Process = Grants.Process.WithNet();
 }
 
 /// <summary>The machines a host loads out of one assembly: all of them

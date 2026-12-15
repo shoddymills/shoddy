@@ -18,6 +18,19 @@ public sealed class Parser
     readonly List<Line> lines;
     readonly ShoddyProgram prog;
     readonly HashSet<string> globalScope = new();
+
+    /// <summary>Every top-level Let of the program, by its declared name,
+    /// known before any body is read: a Def may name a Let written below
+    /// it.</summary>
+    readonly HashSet<string> allLets = new();
+
+    /// <summary>The top-level Let being read, while its value is: a name of
+    /// a Let not yet bound is refused there.</summary>
+    Token? letBeingRead;
+
+    /// <summary>The names the pattern being read has bound so far.</summary>
+    HashSet<string>? patBinders;
+
     int i;
     int selCounter;
 
@@ -107,6 +120,84 @@ public sealed class Parser
     static ShoddyError Die(Line l, Token at, string msg) =>
         new(at.Line, l.File, msg) { Col = at.Col };
 
+    /// <summary>After one item of a bracketed list: a comma and another
+    /// item, or the closing bracket. A missing comma is refused at the item
+    /// that follows, a second comma at itself, and a comma before the
+    /// closing bracket at the comma.</summary>
+    static void AfterItem(Line l, ref int pos, string closer)
+    {
+        if (pos >= l.Toks.Count) return;         // the closer's own check reports it
+        Token t = l.Toks[pos];
+        if (Is(t, closer)) return;
+        if (!Is(t, ","))
+            throw Die(l, t, $"expected ',' or '{closer}' here");
+        pos++;
+        if (pos < l.Toks.Count && Is(l.Toks[pos], ","))
+            throw Die(l, l.Toks[pos], "two commas with nothing between them");
+        if (pos < l.Toks.Count && Is(l.Toks[pos], closer))
+            throw Die(l, t, $"nothing follows this comma before '{closer}'");
+    }
+
+    /// <summary>Where each argument of a call begins, from just inside its
+    /// ( to the ) that closes it.</summary>
+    static List<int> ArgStarts(Line l, int pos)
+    {
+        var starts = new List<int>();
+        int depth = 0;
+        bool fresh = true;
+        for (int k = pos; k < l.Toks.Count; k++)
+        {
+            Token t = l.Toks[k];
+            if (depth == 0 && Is(t, ")")) break;
+            if (fresh && !Is(t, ",")) { starts.Add(k); fresh = false; }
+            if (Is(t, "(") || Is(t, "[") || Is(t, "{")) depth++;
+            else if (Is(t, ")") || Is(t, "]") || Is(t, "}")) depth--;
+            else if (depth == 0 && Is(t, ",")) fresh = true;
+        }
+        return starts;
+    }
+
+    /// <summary>A name no program can spell, for a value the parser holds
+    /// while the rest of an expression is worked out.</summary>
+    string Hidden(string what) => "\u0001" + what + selCounter++;
+
+    /// <summary>A Take of one hidden name, placed at <paramref name="at"/>.</summary>
+    static Node Hold(Line l, Token at, string hidden)
+    {
+        var take = At(new Node(NType.Take, l.LineNo) { File = l.File }, at);
+        take.Names.Add(hidden);
+        return take;
+    }
+
+    /// <summary>count-1 is one word to the lexer, which splits only at
+    /// spaces. Where the part before the - is a name in scope or a Def, or
+    /// the part after it is a number or a name in scope, the word is
+    /// refused with the message that says to space the operator.</summary>
+    void RefuseJammedMinus(Line l, Token tok, HashSet<string> sc)
+    {
+        if (tok.IsStr || IsNum(tok, out _)) return;
+        string s = tok.Text;
+        int k = s.IndexOf('-', 1);
+        if (k <= 0 || k == s.Length - 1) return;
+        string left = s[..k], right = s[(k + 1)..];
+        if (InScope(sc, l, left) || prog.HasDef(prog.ResolveName(left, l.File)) ||
+            Lexer.IsNumber(right, out _) || InScope(sc, l, right))
+            throw Die(l, tok, $"'{tok.Orig}': '-' is an operator and must be spaced away from the name, as in 'count - 1'");
+    }
+
+    /// <summary>A top-level Let's value is worked out before any Let below
+    /// it, so it cannot name one.</summary>
+    void RefuseLaterLet(Line l, Token tok, HashSet<string> sc)
+    {
+        if (letBeingRead == null || tok.IsStr || InScope(sc, l, tok.Text)) return;
+        string q = ShoddyProgram.Qualify(l.Qual, tok.Text);
+        if (!allLets.Contains(tok.Text) && !allLets.Contains(q)) return;
+        if (tok.Text == letBeingRead.Text)
+            throw Die(l, tok, $"{tok.Orig} is the Let being defined, so it has no value yet");
+        throw Die(l, tok, $"{tok.Orig} is a top-level Let written below this one, so it has no value yet. " +
+                          "Move this Let below it");
+    }
+
     /// <summary>A type named from within <paramref name="l"/>, resolved
     /// through that file's namespace. Constructors and patterns need the
     /// TypeDef at parse time, so they cannot wait for CodeGen's resolver.
@@ -167,29 +258,30 @@ public sealed class Parser
                 throw Die(l, at, $"a Type cannot be named {at.Orig}: Case Empty is the empty-list pattern");
         }
         string full = ShoddyProgram.Qualify(l.Qual, name);
-        if (!redef)
-        {
-            // The language's own Types and constructors are spoken for in
-            // every namespace: the name as written decides, so a file
-            // included AS Q cannot declare a Type Option of its own any
-            // more than the main file can.
-            if (kind == "Type" && l.Qual != null && Prelude.IsOwnName(name))
-                throw Die(l, at, $"duplicate definition of {name}. It is " +
-                             $"already declared as {prog.DescribeSite(name)}");
-            // A sum type's name is spoken for as its constructors are:
-            // Option and Result, and every sum type declared before.
-            if (prog.HasDef(full) || prog.FindType(full) != null ||
-                prog.Unions.ContainsKey(full) || prog.ExternalUnions.ContainsKey(full) ||
-                globalScope.Contains(full))
-                throw Die(l, at, $"duplicate definition of {full}. It is " +
-                             $"already declared as {prog.DescribeSite(full)}");
-            // A namespace does not license shadowing a builtin: the fused
-            // name is what the program says, and QLENGTH is not LENGTH.
-            if (Engine.BuiltinWords.Contains(full))
-                throw Die(l, at, $"{full} is a builtin. A Def of that name would " +
-                             "hide it everywhere. Rename the Def, or write " +
-                             $"'Redef {full}' if that is deliberate");
-        }
+        // Redef replaces a builtin, and nothing else: a Def, a Type or a
+        // Let of the program keeps the one declaration it has.
+        if (redef && !Engine.BuiltinWords.Contains(full))
+            throw Die(l, at, $"{full} is not a builtin, so Redef has nothing to replace. Write Def");
+        // The language's own Types and constructors are spoken for in
+        // every namespace: the name as written decides, so a file
+        // included AS Q cannot declare a Type Option of its own any
+        // more than the main file can.
+        if (kind == "Type" && l.Qual != null && Prelude.IsOwnName(name))
+            throw Die(l, at, $"duplicate definition of {name}. It is " +
+                         $"already declared as {prog.DescribeSite(name)}");
+        // A sum type's name is spoken for as its constructors are:
+        // Option and Result, and every sum type declared before.
+        if (prog.HasDef(full) || prog.FindType(full) != null ||
+            prog.Unions.ContainsKey(full) || prog.ExternalUnions.ContainsKey(full) ||
+            globalScope.Contains(full))
+            throw Die(l, at, $"duplicate definition of {full}. It is " +
+                         $"already declared as {prog.DescribeSite(full)}");
+        // A namespace does not license shadowing a builtin: the fused
+        // name is what the program says, and QLENGTH is not LENGTH.
+        if (!redef && Engine.BuiltinWords.Contains(full))
+            throw Die(l, at, $"{full} is a builtin. A Def of that name would " +
+                         "hide it everywhere. Rename the Def, or write " +
+                         $"'Redef {full}' if that is deliberate");
         prog.RecordSite(full, kind, l.File, l.LineNo);
         prog.NoteBare(name, full);
         return full;
@@ -361,11 +453,11 @@ public sealed class Parser
         while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
         {
             Token nm = l.Toks[pos];
-            if (Is(nm, ",")) { pos++; continue; }
             if (nm.IsStr || IsNum(nm, out _) || IsPunct(nm))
                 throw Die(l, nm, $"FN expects parameter names, got '{nm.Text}'");
             take.Names.Add(nm.Text);
             pos++;
+            AfterItem(l, ref pos, ")");
         }
         ExpectTok(l, ref pos, ")");
         ExpectTok(l, ref pos, "=>");
@@ -387,9 +479,9 @@ public sealed class Parser
         pos += 2;                                // WITH (
         CompileExpr(l, ref pos, 1, outq, sc);    // the record
         var n = At(new Node(NType.With, line) { File = l.File }, withTok);
+        AfterItem(l, ref pos, ")");
         while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
         {
-            if (Is(l.Toks[pos], ",")) { pos++; continue; }
             Token fn = l.Toks[pos];
             if (fn.IsStr || IsNum(fn, out _) || IsPunct(fn))
                 throw Die(l, fn, $"WITH expects FIELD = value, got '{fn.Text}'");
@@ -397,6 +489,7 @@ public sealed class Parser
             ExpectTok(l, ref pos, "=");
             CompileExpr(l, ref pos, 1, outq, sc);
             n.Names.Add(fn.Text);
+            AfterItem(l, ref pos, ")");
         }
         ExpectTok(l, ref pos, ")");
         if (n.Names.Count == 0) throw Die(l, withTok, "WITH needs at least one FIELD = value");
@@ -409,28 +502,61 @@ public sealed class Parser
         int line = l.LineNo;
         Token ctorTok = l.Toks[pos];
         pos += 2;                                // NAME (
-        bool named = pos + 1 < l.Toks.Count && !l.Toks[pos].IsStr &&
-                     t.FieldIndex(l.Toks[pos].Text) >= 0 && Is(l.Toks[pos + 1], "=");
-        if (named)
+        // A call whose every argument is a field's name, = and a value is
+        // a named call. A call with none is positional, so a comparison
+        // meant as a positional argument is written in brackets. A call
+        // with both is refused at the first argument of the other kind.
+        bool? named = null;
+        foreach (int s in ArgStarts(l, pos))
+        {
+            Token a = l.Toks[s];
+            bool form = !a.IsStr && s + 1 < l.Toks.Count && Is(l.Toks[s + 1], "=");
+            bool isNamed = form && t.FieldIndex(a.Text) >= 0;
+            if (named == null) named = isNamed;
+            else if (named == true && form && !isNamed)
+                throw Die(l, a, $"{t.Name} has no field {a.Text}");
+            else if (named != isNamed)
+                throw Die(l, a, $"{t.Disp ?? t.Name} mixes named and positional arguments. " +
+                                "Write every argument as FIELD = value, or none of them");
+        }
+        if (named == true)
         {
             var fq = new Quot?[Math.Max(t.Fields.Count, 1)];
+            var order = new List<int>();
             while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
             {
-                if (Is(l.Toks[pos], ",")) { pos++; continue; }
                 Token fn = l.Toks[pos];
-                int fi = fn.IsStr ? -1 : t.FieldIndex(fn.Text);
-                if (fi < 0) throw Die(l, fn, $"{t.Name} has no field {fn.Text}");
+                int fi = t.FieldIndex(fn.Text);
                 if (fq[fi] != null) throw Die(l, fn, $"duplicate field {fn.Text}");
                 pos++;
                 ExpectTok(l, ref pos, "=");
                 fq[fi] = new Quot();
                 CompileExpr(l, ref pos, 1, fq[fi]!, sc);
+                order.Add(fi);
+                AfterItem(l, ref pos, ")");
             }
             ExpectTok(l, ref pos, ")");
             for (int k = 0; k < t.Fields.Count; k++)
-            {
                 if (fq[k] == null) throw Die(l, ctorTok, $"{t.Name}: missing field {t.Fields[k]}");
-                foreach (Node item in fq[k]!.Items) outq.Add(item);
+            if (order.Select((fi, k) => fi == k).All(x => x))
+            {
+                foreach (int fi in order)
+                    foreach (Node item in fq[fi]!.Items) outq.Add(item);
+            }
+            else
+            {
+                // The values are worked out in the order they are written,
+                // each held, and the record takes them in the order of its
+                // fields.
+                var held = new string[t.Fields.Count];
+                foreach (int fi in order)
+                {
+                    foreach (Node item in fq[fi]!.Items) outq.Add(item);
+                    held[fi] = Hidden("FIELD");
+                    outq.Add(Hold(l, ctorTok, held[fi]));
+                }
+                foreach (string h in held)
+                    outq.Add(At(Node.Word(h, line, l.File), ctorTok));
             }
         }
         else
@@ -438,9 +564,9 @@ public sealed class Parser
             int argc = 0;
             while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
             {
-                if (Is(l.Toks[pos], ",")) { pos++; continue; }
                 CompileExpr(l, ref pos, 1, outq, sc);
                 argc++;
+                AfterItem(l, ref pos, ")");
             }
             ExpectTok(l, ref pos, ")");
             if (argc != t.Fields.Count)
@@ -459,8 +585,8 @@ public sealed class Parser
         var n = At(new Node(NType.Quot, l.LineNo) { File = l.File,  Q = new Quot() }, opTok);
         while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
         {
-            if (Is(l.Toks[pos], ",")) { pos++; continue; }
             CompileExpr(l, ref pos, 1, n.Q!, sc);
+            AfterItem(l, ref pos, ")");
         }
         ExpectTok(l, ref pos, ")");
         n.Q!.Add(At(Node.Word(op, l.LineNo, l.File), opTok));
@@ -470,7 +596,8 @@ public sealed class Parser
     /* Compile one argument of a call. Bare non-local names and bare
      * operators are passed as quotations (function values); everything
      * else is an ordinary expression. Parenthesize a name to force
-     * evaluation. */
+     * evaluation. Only a binary operator with one side missing is a
+     * section: Not(x) and -(x) are values. */
     void CompileArg(Line l, ref int pos, Quot outq, HashSet<string> sc)
     {
         Token tok = l.Toks[pos];
@@ -480,7 +607,7 @@ public sealed class Parser
         if (Is(tok, "FN")) { CompileFn(l, ref pos, outq, sc); return; }
 
         bool isop = !tok.IsStr && (OpPrec(tok.Text) != 0 || tok.Text == "NOT");
-        if (isop && next != null && Is(next, "("))
+        if (isop && next != null && Is(next, "(") && tok.Text != "NOT" && tok.Text != "-")
         {
             CompileSection(l, ref pos, outq, sc);
             return;
@@ -489,6 +616,11 @@ public sealed class Parser
             (atEnd && !IsPunct(tok) && !tok.IsStr && !IsNum(tok, out _) &&
              !InScope(sc, l, tok.Text) && tok.Text != "TRUE" && tok.Text != "FALSE"))
         {
+            if (!isop)
+            {
+                RefuseJammedMinus(l, tok, sc);
+                RefuseLaterLet(l, tok, sc);
+            }
             pos++;
             var n = At(new Node(NType.Quot, l.LineNo) { File = l.File,  Q = new Quot() }, tok);
             n.Q!.Add(At(Node.Word(tok.Text, l.LineNo, l.File), tok));
@@ -541,10 +673,10 @@ public sealed class Parser
             var n = At(new Node(NType.List, l.LineNo) { File = l.File,  Q = new Quot() }, tok);
             while (pos < l.Toks.Count && !Is(l.Toks[pos], "}"))
             {
-                if (Is(l.Toks[pos], ",")) { pos++; continue; }
                 var el = At(new Node(NType.Quot, l.LineNo) { File = l.File,  Q = new Quot() }, l.Toks[pos]);
                 CompileExpr(l, ref pos, 1, el.Q!, sc);
                 n.Q!.Add(el);
+                AfterItem(l, ref pos, "}");
             }
             ExpectTok(l, ref pos, "}");
             outq.Add(n);
@@ -569,30 +701,51 @@ public sealed class Parser
             if (Is(tok, "WITH")) { CompileWith(l, ref pos, outq, sc); return; }
             TypeDef? ct = FindTypeIn(l, tok.Text);
             if (ct != null) { CompileCtor(l, ref pos, outq, sc, ct); return; }
+            RefuseJammedMinus(l, tok, sc);
+            RefuseLaterLet(l, tok, sc);
             string name = tok.Text;
             pos += 2;
-            /* CALL(F, args...) is sugar for args... F CALL, so its first
-             * argument (the function) is emitted last. */
-            bool isCall = name == "CALL";
-            /* IFTE(cond, t, f): the two arms are lazy. Wrap each as a
-             * quotation so IFTE calls only the taken one — exactly the
-             * c [ t ] [ f ] Ifte the block-If form desugars to. Without
-             * this the arms push bare values and IFTE pops a non-quotation. */
-            bool isIfte = name == "IFTE";
+            /* A local, or a top-level Let, that holds a function is called
+             * with the arguments: f(x) is Call(f, x). */
+            bool held = InScope(sc, l, name);
+            /* CALL(F, args...) is args... F CALL. A function that is a name
+             * or a literal is pushed after the arguments. One worked out by
+             * a call is worked out first, as it is written, and held until
+             * the arguments are. */
+            bool isCall = !held && name == "CALL";
+            /* IFTE(cond, t, f): the arms are expressions, and lazy. Each is
+             * wrapped as a quotation so IFTE runs only the chosen one —
+             * exactly the c [ t ] [ f ] Ifte the block-If form desugars
+             * to. A bare name in an arm is its value, as in the block If. */
+            bool isIfte = !held && name == "IFTE";
             Quot? first = null;
+            string? heldFn = null;
             int argIdx = 0;
             while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
             {
-                if (Is(l.Toks[pos], ",")) { pos++; continue; }
                 if (isCall && argIdx == 0)
                 {
-                    first = new Quot();
-                    CompileArg(l, ref pos, first, sc);
+                    var f = new Quot();
+                    Token at = l.Toks[pos];
+                    CompileArg(l, ref pos, f, sc);
+                    if (f.Items.Count == 1 && (f.Items[0].T is NType.Quot or NType.Num or NType.Str or NType.Bool ||
+                        f.Items[0].T == NType.Word && f.Items[0].CallArgs == null && InScope(sc, l, f.Items[0].Str!)))
+                        first = f;
+                    else
+                    {
+                        foreach (Node item in f.Items) outq.Add(item);
+                        heldFn = Hidden("FN");
+                        outq.Add(Hold(l, at, heldFn));
+                    }
                 }
-                else if (isIfte && argIdx >= 1)
+                else if (isIfte && argIdx == 0)
+                {
+                    CompileExpr(l, ref pos, 1, outq, sc);
+                }
+                else if (isIfte)
                 {
                     var arm = At(new Node(NType.Quot, l.LineNo) { File = l.File, Q = new Quot() }, l.Toks[pos]);
-                    CompileArg(l, ref pos, arm.Q!, sc);
+                    CompileExpr(l, ref pos, 1, arm.Q!, sc);
                     outq.Add(arm);
                 }
                 else
@@ -600,10 +753,21 @@ public sealed class Parser
                     CompileArg(l, ref pos, outq, sc);
                 }
                 argIdx++;
+                AfterItem(l, ref pos, ")");
             }
             ExpectTok(l, ref pos, ")");
+            if (held)
+            {
+                outq.Add(At(Node.Word(name, l.LineNo, l.File), tok));
+                Node apply = At(Node.Word("CALL", l.LineNo, l.File), tok);
+                apply.CallArgs = argIdx + 1;
+                outq.Add(apply);
+                return;
+            }
             if (first != null)
                 foreach (Node item in first.Items) outq.Add(item);
+            else if (heldFn != null)
+                outq.Add(At(Node.Word(heldFn, l.LineNo, l.File), tok));
             Node call = At(Node.Word(name, l.LineNo, l.File), tok);
             call.CallArgs = argIdx;
             outq.Add(call);
@@ -611,8 +775,19 @@ public sealed class Parser
         }
 
         /* bare word: a local pushes its value; a def or builtin executes */
+        RefuseJammedMinus(l, tok, sc);
+        RefuseLaterLet(l, tok, sc);
         outq.Add(At(Node.Word(tok.Text, l.LineNo, l.File), tok));
         pos++;
+    }
+
+    /// <summary>A number literal written with a sign in front, and the
+    /// number without it.</summary>
+    static bool SignedPowerBase(Token t, out double unsigned)
+    {
+        unsigned = 0;
+        if (t.IsStr || t.Text.Length < 2 || (t.Text[0] != '-' && t.Text[0] != '+')) return false;
+        return Lexer.IsNumber(t.Text[1..], out unsigned);
     }
 
     void CompileExpr(Line l, ref int pos, int minPrec, Quot outq, HashSet<string> sc)
@@ -623,6 +798,21 @@ public sealed class Parser
             pos++;
             CompileExpr(l, ref pos, 6, outq, sc);
             outq.Add(At(Node.Word("NEGATE", l.LineNo, l.File), minus));
+        }
+        else if (pos + 1 < l.Toks.Count && SignedPowerBase(l.Toks[pos], out double unsigned)
+                 && Is(l.Toks[pos + 1], "^"))
+        {
+            // -2 ^ 2 is -(2 ^ 2), as -n ^ 2 is: the lexer reads -2 as one
+            // literal, so the sign is taken off it here and applied after
+            // the power, which binds tighter.
+            Token lit = l.Toks[pos];
+            pos++;
+            outq.Add(At(new Node(NType.Num, l.LineNo) { File = l.File, Num = unsigned }, lit));
+            Token caret = l.Toks[pos];
+            pos++;
+            CompileExpr(l, ref pos, 6, outq, sc);
+            outq.Add(At(Node.Word("^", l.LineNo, l.File), caret));
+            if (lit.Text[0] == '-') outq.Add(At(Node.Word("NEGATE", l.LineNo, l.File), lit));
         }
         else if (pos < l.Toks.Count && Is(l.Toks[pos], "NOT"))
         {
@@ -711,6 +901,10 @@ public sealed class Parser
         }
         else
         {
+            // A pattern binds each name once. _ is the name for a field
+            // that is not wanted, and may stand anywhere.
+            if (patBinders != null && tok.Text != "_" && !patBinders.Add(tok.Text))
+                throw Die(c, tok, $"the pattern binds {tok.Orig} twice");
             p.Name = tok.Text;
             cp++;
         }
@@ -731,6 +925,8 @@ public sealed class Parser
                 if (cp < c.Toks.Count && Is(c.Toks[cp], ")"))
                     throw Die(c, c.Toks[cp], $"pattern expects names or TYPE(...), got '{c.Toks[cp].Text}'");
             }
+            else if (cp < c.Toks.Count && !Is(c.Toks[cp], ")"))
+                throw Die(c, c.Toks[cp], "expected ',' or ')' here");
         }
     }
 
@@ -808,7 +1004,9 @@ public sealed class Parser
                  * [WHERE expr]. Binders are in scope for the guard and the
                  * body; a failing WHERE falls through to the next clause. */
                 int cp = 1;
+                patBinders = new HashSet<string>();
                 Pat pat = ParsePat(c, ref cp);
+                patBinders = null;
 
                 var psc = new HashSet<string>(sc);
                 CollectPatNames(pat, psc);
@@ -886,15 +1084,26 @@ public sealed class Parser
                     else
                     {
                         cond.Add(At(Node.Word("=", cline, c.File), v1));
+                        /* CASE e1, e2, ...: each value is worked out and
+                         * tested only when none before it matched. */
+                        var alts = new List<Quot>();
                         while (cp < c.Toks.Count && Is(c.Toks[cp], ","))
                         {
-                            cp++;                /* CASE e1, e2, ... */
-                            cond.Add(Node.Word(hidden, cline, c.File));
+                            cp++;
+                            var alt = new Quot();
+                            alt.Add(Node.Word(hidden, cline, c.File));
                             Token vk = cp < c.Toks.Count ? c.Toks[cp] : c.Toks[^1];
-                            CompileExpr(c, ref cp, 1, cond, sc);
-                            cond.Add(At(Node.Word("=", cline, c.File), vk));
-                            cond.Add(Node.Word("OR", cline, c.File));
+                            CompileExpr(c, ref cp, 1, alt, sc);
+                            alt.Add(At(Node.Word("=", cline, c.File), vk));
+                            alts.Add(alt);
                         }
+                        Quot? rest = null;
+                        for (int k = alts.Count - 1; k >= 0; k--)
+                        {
+                            if (rest != null) alts[k].Add(OrElse(rest, cline, c.File));
+                            rest = alts[k];
+                        }
+                        if (rest != null) cond.Add(OrElse(rest, cline, c.File));
                     }
                 }
                 if (cp != c.Toks.Count) throw Die(c, c.Toks[cp], MalformedCase(c));
@@ -902,7 +1111,7 @@ public sealed class Parser
             i++;
             if (i >= lines.Count || lines[i].Indent <= caseIndent)
                 throw Die(c, "expected indented block after CASE");
-            Quot body = ParseExprBlock(lines[i].Indent, sc);
+            Quot body = ParseExprBlock(lines[i].Indent, new HashSet<string>(sc));
             if (cond != null) conds.Add(cond);
             bodies.Add(body);
         }
@@ -930,6 +1139,15 @@ public sealed class Parser
             elseq = wrap;
         }
         foreach (Node item in elseq.Items) outq.Add(item);
+    }
+
+    /// <summary>True when the test before it was; otherwise the answer of
+    /// <paramref name="rest"/>, which runs only then.</summary>
+    static Node OrElse(Quot rest, int line, string? file)
+    {
+        var yes = new Quot();
+        yes.Add(new Node(NType.Bool, line) { File = file, BVal = true });
+        return new Node(NType.If, line) { File = file, Q = yes, ElseQ = rest };
     }
 
     void ParseExprStatement(int indent, Quot outq, HashSet<string> sc)
@@ -983,7 +1201,9 @@ public sealed class Parser
             i++;
             if (i >= lines.Count || lines[i].Indent <= indent)
                 throw Die(l, "expected indented block after IF");
-            n.Q = ParseExprBlock(lines[i].Indent, sc);
+            // A Let in a branch is the branch's own: after the If, its
+            // name means what it meant before.
+            n.Q = ParseExprBlock(lines[i].Indent, new HashSet<string>(sc));
             n.ElseQ = new Quot();
             if (i < lines.Count && lines[i].Indent == indent && Is(lines[i].Toks[0], "ELSE"))
             {
@@ -992,7 +1212,7 @@ public sealed class Parser
                 i++;
                 if (i >= lines.Count || lines[i].Indent <= indent)
                     throw Die(l, "expected indented block after ELSE");
-                n.ElseQ = ParseExprBlock(lines[i].Indent, sc);
+                n.ElseQ = ParseExprBlock(lines[i].Indent, new HashSet<string>(sc));
             }
             outq.Add(n);
             return;
@@ -1043,25 +1263,25 @@ public sealed class Parser
         int pos = 3;                             // after '('
         var take = At(new Node(NType.Take, l.LineNo) { File = l.File }, l.Toks[1]);
         var sig = new DefSig { Applicative = true, Disp = l.Toks[1].Orig, File = l.File, Line = l.Toks[1].Line, Col = l.Toks[1].Col };
-        var sc = new HashSet<string>(globalScope);   // constants are in scope
+        // Every top-level Let is in scope, those written below the Def too.
+        var sc = new HashSet<string>(globalScope);
+        sc.UnionWith(allLets);
         while (pos < l.Toks.Count && !Is(l.Toks[pos], ")"))
         {
             Token t = l.Toks[pos];
-            if (Is(t, ",")) { pos++; continue; }
-            if (Is(t, "AS"))
-            {
-                pos++;
-                TypeExpr? ann = ReadType(l, ref pos, false);
-                if (sig.ParamTypes.Count > 0) sig.ParamTypes[^1] = ann;
-                continue;
-            }
-            if (t.IsStr || IsNum(t, out _) || IsPunct(t))
+            if (t.IsStr || IsNum(t, out _) || IsPunct(t) || Is(t, "AS"))
                 throw Die(l, t, $"expected parameter name, got '{t.Text}'");
             take.Names.Add(t.Text);
             sig.Params.Add(t.Text);
             sig.ParamTypes.Add(null);
             sc.Add(t.Text);
             pos++;
+            if (pos < l.Toks.Count && Is(l.Toks[pos], "AS"))
+            {
+                pos++;
+                sig.ParamTypes[^1] = ReadType(l, ref pos, false);
+            }
+            AfterItem(l, ref pos, ")");
         }
         if (pos >= l.Toks.Count)
             throw Die(l, l.Toks[2], "missing ) in DEF header");
@@ -1224,6 +1444,10 @@ public sealed class Parser
         // file's namespace once here is all resolution needs to tell which
         // namespace a use site is spelled in.
         foreach (Line ln in lines) prog.FileQual[ln.File] = ln.Qual;
+        prog.MainFile = lines.FirstOrDefault(ln => !ln.Included)?.File;
+        foreach (Line ln in lines)
+            if (ln.Indent == 0 && ln.Toks.Count > 1 && Is(ln.Toks[0], "LET") && !NotAName(ln.Toks[1]))
+                allLets.Add(ShoddyProgram.Qualify(ln.Qual, ln.Toks[1].Text));
 
         i = 0;
         while (i < lines.Count)
@@ -1242,7 +1466,9 @@ public sealed class Parser
                 string gname = ClaimName(l, gtok, "Let");
                 prog.InitQuot ??= new Quot();
                 int pos = 3;
+                letBeingRead = gtok;
                 CompileExpr(l, ref pos, 1, prog.InitQuot, globalScope);
+                letBeingRead = null;
                 if (pos != l.Toks.Count)
                     throw Die(l, l.Toks[pos], "unexpected tokens after LET expression");
                 var t = At(new Node(NType.Take, l.LineNo) { File = l.File }, gtok);
@@ -1347,15 +1573,7 @@ public sealed class Parser
                     while (p < l.Toks.Count && !Is(l.Toks[p], ")"))
                     {
                         Token fn = l.Toks[p];
-                        if (Is(fn, ",")) { p++; continue; }
-                        if (Is(fn, "AS"))
-                        {
-                            p++;
-                            TypeExpr? ann = ReadType(l, ref p, false);
-                            if (vt.FieldTypes.Count > 0) vt.FieldTypes[^1] = OwnAnys(ann, vt.Fields[^1]);
-                            continue;
-                        }
-                        if (fn.IsStr || IsNum(fn, out _) || IsPunct(fn))
+                        if (fn.IsStr || IsNum(fn, out _) || IsPunct(fn) || Is(fn, "AS"))
                             throw Die(l, fn, $"expected field name, got '{fn.Text}'");
                         if (vt.FieldIndex(fn.Text) >= 0)
                             throw Die(l, fn, $"duplicate field {fn.Text}");
@@ -1364,6 +1582,12 @@ public sealed class Parser
                         vt.FieldTypes.Add(null);
                         prog.NoteAccessor(l.Qual, fn.Text);
                         p++;
+                        if (p < l.Toks.Count && Is(l.Toks[p], "AS"))
+                        {
+                            p++;
+                            vt.FieldTypes[^1] = OwnAnys(ReadType(l, ref p, false), vt.Fields[^1]);
+                        }
+                        AfterItem(l, ref p, ")");
                     }
                     if (p >= l.Toks.Count)
                         throw Die(l, vt0, "missing ) in variant");

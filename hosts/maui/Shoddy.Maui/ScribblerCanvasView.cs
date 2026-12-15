@@ -16,31 +16,26 @@ namespace Shoddy.Maui;
 /// the buffer zero-copy for the draw, which is the decision the spike
 /// measures and the falsifier would revert.
 ///
-/// The buffer belongs to the runtime and mutates on the Shoddy thread
-/// while this view reads it on the UI thread. That is the mill's own
-/// presentation model — the desktop window blits from the same live
-/// buffer — and at worst a frame shows a half-drawn update that the
-/// next invalidate replaces.
+/// The frame it shows is the runtime's copy made at the blit, so the
+/// picture is the one blitted, whole, however the program draws on, the
+/// same as the desktop window.
 ///
-/// <see cref="Attach"/> adds the games' half (B5.5), mirroring
-/// ScribblerWindow's event production exactly: pointer events in buffer
-/// coordinates (inverse aspect-fit), keystrokes through a hidden key
-/// sink as KeyDown/KeyUp (ScribblerKeys codes) and Typed (characters),
-/// interval ticks with the one-pending-Tick rule, MouseMove coalescing,
-/// and the same bounded lossy queue. A view never Attached — the
+/// <see cref="Attach"/> adds the games' half (B5.5): pointer events in
+/// buffer coordinates (inverse aspect-fit), keystrokes through a hidden
+/// key sink as KeyDown/KeyUp (ScribblerKeys codes) and Typed (one event
+/// for each code point), and interval ticks. The queue's rules — its cap
+/// and drop rule, MouseMove coalescing, the one-pending-Tick rule and
+/// the positions held inside the picture — are the handle's, the same
+/// code the desktop window uses. A view never Attached — the
 /// calculator's chart — presents and stays silent.
 /// </summary>
 public sealed class ScribblerCanvasView : SKCanvasView
 {
-    const int QueueCap = 2048;      // bounded and lossy: drop oldest on overflow
-
     byte[]? pixels;
     int width, height;
     int invalidatePending;
 
     ScribblerHandle? handle;
-    ScribblerEvent? lastEnqueued;
-    ScribblerEvent? lastTick;
     Timer? tick;
 
     public ScribblerCanvasView()
@@ -81,61 +76,48 @@ public sealed class ScribblerCanvasView : SKCanvasView
 
     // ---- events (B5.5) --------------------------------------------------
 
-    /// <summary>At most one pending Tick: if the handler cannot keep
-    /// up, missed ticks drop rather than queue — one slow frame must
-    /// not spiral into a backlog. The program sees drops in the At
-    /// timestamps, exactly as at the desktop window.</summary>
     void EmitTick()
     {
         ScribblerHandle? h = handle;
         if (h is null) return;
         if (h.Closed) { tick?.Dispose(); tick = null; return; }
-        if (lastTick != null && !lastTick.Taken) return;
-        var t = new ScribblerEvent { Type = ScribblerEvent.Kind.Tick, At = Ticker.Now };
-        lastTick = t;
-        Enqueue(t);
+        h.EmitTick(Ticker.Now);
     }
 
-    /// <summary>Consecutive MouseMoves coalesce: a still-queued
-    /// MouseMove updates in place — only the newest position matters.</summary>
     void EnqueueMove(int x, int y, ScribblerEvent.Mod mods)
     {
-        ScribblerEvent? last = lastEnqueued;
-        if (last != null && last.Type == ScribblerEvent.Kind.MouseMove && !last.Taken)
-        {
-            last.X = x; last.Y = y; last.Mods = mods; last.At = Ticker.Now;
-            return;
-        }
-        Enqueue(new ScribblerEvent
-        {
-            Type = ScribblerEvent.Kind.MouseMove,
-            X = x, Y = y, Mods = mods, At = Ticker.Now,
-        });
+        ScribblerHandle? h = handle;
+        if (h is null || h.Closed) return;
+        h.EnqueueMove(x, y, mods);
     }
 
     void Enqueue(ScribblerEvent ev)
     {
         ScribblerHandle? h = handle;
         if (h is null || h.Closed) return;
-        while (h.Events.Count >= QueueCap && h.Events.TryDequeue(out _)) { }
-        h.Events.Enqueue(ev);
-        lastEnqueued = ev;
-        h.Signal.Release();                 // once per enqueue, always
+        h.Enqueue(ev);
+    }
+
+    void EnqueueTyped(string text, ScribblerEvent.Mod mods)
+    {
+        ScribblerHandle? h = handle;
+        if (h is null || h.Closed) return;
+        h.EnqueueTyped(text, mods);
     }
 
     /// <summary>View coordinates (DIPs) to buffer pixels through the
-    /// inverse of the aspect-fit the paint applies. Outside the picture
-    /// clamps to its edge — a drag that strays keeps its slider.</summary>
+    /// inverse of the aspect-fit the paint applies. The handle holds the
+    /// result inside the picture, as it does for every host — a drag that
+    /// strays keeps its slider. The handle's size is used, not the last
+    /// frame's, so a pointer is placed right before the first blit.</summary>
     (int X, int Y) ToBuffer(double vx, double vy)
     {
-        int w = width, h = height;
+        int w = handle?.Width ?? width, h = handle?.Height ?? height;
         double vw = Width, vh = Height;
         if (w < 1 || h < 1 || vw <= 0 || vh <= 0) return (0, 0);
         double scale = Math.Min(vw / w, vh / h);
         double x0 = (vw - w * scale) / 2, y0 = (vh - h * scale) / 2;
-        int bx = (int)((vx - x0) / scale);
-        int by = (int)((vy - y0) / scale);
-        return (Math.Clamp(bx, 0, w - 1), Math.Clamp(by, 0, h - 1));
+        return ((int)Math.Floor((vx - x0) / scale), (int)Math.Floor((vy - y0) / scale));
     }
 
 #if WINDOWS
@@ -190,12 +172,7 @@ public sealed class ScribblerCanvasView : SKCanvasView
             string typed = box.Text;
             if (typed.Length == 0) return;
             box.Text = "";
-            foreach (char ch in typed)
-                Enqueue(new ScribblerEvent
-                {
-                    Type = ScribblerEvent.Kind.Typed,
-                    KeyChar = ch.ToString(), Mods = CurrentMods(), At = Ticker.Now,
-                });
+            EnqueueTyped(typed, CurrentMods());     // one event for each code point
         };
         box.Loaded += (_, _) => box.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
 
@@ -207,7 +184,7 @@ public sealed class ScribblerCanvasView : SKCanvasView
             Enqueue(new ScribblerEvent
             {
                 Type = ScribblerEvent.Kind.MouseDown,
-                X = x, Y = y, Button = ButtonOf(p.Properties),
+                X = x, Y = y, Button = ButtonOf(p.Properties.PointerUpdateKind),
                 Mods = CurrentMods(), At = Ticker.Now,
             });
             e.Handled = true;
@@ -225,15 +202,27 @@ public sealed class ScribblerCanvasView : SKCanvasView
             Enqueue(new ScribblerEvent
             {
                 Type = ScribblerEvent.Kind.MouseUp,
-                X = x, Y = y, Button = 1,
+                X = x, Y = y, Button = ButtonOf(p.Properties.PointerUpdateKind),
                 Mods = CurrentMods(), At = Ticker.Now,
             });
             e.Handled = true;
         };
     }
 
-    static int ButtonOf(Microsoft.UI.Input.PointerPointProperties p) =>
-        p.IsRightButtonPressed ? 2 : p.IsMiddleButtonPressed ? 3 : 1;
+    /// <summary>The button this press or release is for, numbered as the
+    /// desktop numbers them: 1 left, 2 right, 3 middle, 0 any other.
+    /// The update kind names the button that changed, which a held-button
+    /// test cannot: on release the button is no longer held.</summary>
+    static int ButtonOf(Microsoft.UI.Input.PointerUpdateKind k) => k switch
+    {
+        Microsoft.UI.Input.PointerUpdateKind.LeftButtonPressed
+            or Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased => 1,
+        Microsoft.UI.Input.PointerUpdateKind.RightButtonPressed
+            or Microsoft.UI.Input.PointerUpdateKind.RightButtonReleased => 2,
+        Microsoft.UI.Input.PointerUpdateKind.MiddleButtonPressed
+            or Microsoft.UI.Input.PointerUpdateKind.MiddleButtonReleased => 3,
+        _ => 0,
+    };
 
     static ScribblerEvent.Mod CurrentMods()
     {

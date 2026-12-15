@@ -27,7 +27,7 @@ public class PacTests
             "    Print(\"ghosts=\" & Str(Length(Ghosts(g))) & \" lives=\" & Str(Lives(g)) & \" ended=\" & YN(Ended(g)))",
             // six cherries were carved out of the dots; every dot and cherry is owed
             "    Print(\"plus=\" & Str(Fold(ToList(Board(g)), 0, Fn(a, r) => a + CountCh(r, \"+\"))))",
-            "    Print(\"owed=\" & YN(Fold(ToList(Board(g)), 0, Fn(a, r) => a + CountCh(r, \".\")) = Dots(g) - CherryCount()))",
+            "    Print(\"owed=\" & YN(Fold(ToList(Board(g)), 0, Fn(a, r) => a + CountCh(r, \".\")) = Dots(g) - cherryCount))",
             "    Print(\"home=\" & Str(Gx(First(Ghosts(g)))) & \",\" & Str(Gy(First(Ghosts(g)))))");
         Assert.Equal(string.Join('\n',
             "dots=488 start=19,19",
@@ -73,7 +73,7 @@ public class PacTests
             "    Print(\"last=\" & YN(Ended(last) And Not Won(last)))",
             // eating the final dot wins, banks the life bonus, and freezes Advance
             "    Let win = TryMove(With(g, Dots = 1), 4)",
-            "    Print(\"win=\" & YN(Won(win) And Ended(win)) & \" bonus=\" & YN(Score(win) >= StartLives() * LifeBonus()))",
+            "    Print(\"win=\" & YN(Won(win) And Ended(win)) & \" bonus=\" & YN(Score(win) >= startLives * lifeBonus))",
             "    Print(\"frozen=\" & YN(Ended(Advance(win))))");
         Assert.Equal(string.Join('\n',
             "meal score=100 home=17,11",
@@ -96,7 +96,7 @@ public class PacTests
             "    Print(\"scatter=\" & Str(ScatterT(round)))");
         Assert.Equal(string.Join('\n',
             "dist=1 floor=Y",
-            "scatter=245",   // ScatterSteps() 250 - GhostCount() 5
+            "scatter=245",   // scatterSteps 250 - ghostCount 5
             ""), output);
     }
 

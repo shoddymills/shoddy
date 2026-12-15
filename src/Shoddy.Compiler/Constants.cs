@@ -16,7 +16,7 @@ namespace Shoddy.Compiler;
 ///
 /// THE RULE IS A PROHIBITION: the initializer contains no word calls.
 /// Literals, { } list literals and type constructors, nested to any
-/// depth, with four folded exceptions and the arithmetic and
+/// depth, with the folded words below and the arithmetic and
 /// concatenation operators over constant operands. Everything else keeps
 /// the refusal, and the message names the offending word rather than the
 /// feature.
@@ -38,10 +38,10 @@ namespace Shoddy.Compiler;
 /// that needs an image constant keeps a Bytes constant and calls
 /// ImageOfBytes.
 ///
-/// A word that reaches the whitelist is folded to the builtin even where
-/// the file carries a Redef of that name. That is the standing behaviour
-/// for Mod, ToArray and Dim rather than anything new here, and a plain
-/// Def of a builtin's name is refused by the parser long before this.
+/// A word on the whitelist that the machine replaces with a Redef is
+/// refused in a constant. The fold runs the builtin, so the constant would
+/// hold the builtin's answer where every other use of the word runs the
+/// Redef.
 ///
 /// The prohibition is not conservatism. A quotation captures the
 /// environment it was made in, and a captured environment shared between
@@ -63,7 +63,7 @@ static class MachineConstants
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    /// <summary>The words a constant initializer may name. The four folded
+    /// <summary>The words a constant initializer may name. The folded
     /// builtins are recognised HERE, ahead of the rejection branch, so none
     /// can ever be reported as an offender: the first person to write
     /// `Let A = ToArray({1,2,3})` must not be told their constant "calls
@@ -97,7 +97,9 @@ static class MachineConstants
 
         foreach (Node n in prog.InitQuot!.Items)
         {
-            if (n.T != NType.Take) { pending.Add(n); continue; }
+            // A Take of a hidden name is a value the Let holds while it is
+            // worked out, and is part of the Let, not a binding.
+            if (n.T != NType.Take || n.Names[0][0] == '\u0001') { pending.Add(n); continue; }
 
             string binding = n.Names[0];
             // Words first, quotations second, and the order matters:
@@ -148,6 +150,7 @@ static class MachineConstants
             case NType.Bool:
             case NType.Val:
             case NType.Quot:            // left to CheckQuots
+            case NType.Take:            // a hidden value of the Let's own
                 return;
             case NType.List:
                 // A list literal's items are one wrapper quotation each,
@@ -158,14 +161,18 @@ static class MachineConstants
                 return;
             case NType.Word:
             {
+                if (n.Str![0] == '\u0001') return;              // a hidden value of the Let's own
                 string name = prog.ResolveName(n.Str!, n.File);
-                if (Folded.Contains(name)) return;              // ahead of the refusal
+                if (Folded.Contains(name))                       // ahead of the refusal
+                {
+                    if (prog.HasDef(name))
+                        throw new ShoddyError(n.Line, n.File,
+                            $"the constant '{binding}' uses {name}, which this machine replaces with Redef. " +
+                            "A constant cannot use a replaced builtin") { Col = n.Col };
+                    return;
+                }
                 if (prog.FindType(name) != null) return;         // a type constructor
                 if (done.ContainsKey(name)) return;              // an earlier constant
-                if (prog.Sites.TryGetValue(name, out DeclSite s) && s.Kind == "Let")
-                    throw new ShoddyError(n.Line, n.File,
-                        $"the constant '{binding}' cannot be computed: " +
-                        $"'{name}' is not bound until later in the file");
                 throw new ShoddyError(n.Line, n.File,
                     "a machine's top-level Let must bind a constant; " +
                     $"this one calls {name}");
@@ -220,6 +227,9 @@ static class MachineConstants
             case NType.Str: rt.PushStr(n.Str!); return;
             case NType.Bool: rt.PushBool(n.BVal); return;
             case NType.Val: rt.Push(n.Val!); return;
+            case NType.Take:                // a hidden value of the Let's own
+                for (int k = n.Names.Count - 1; k >= 0; k--) done[n.Names[k]] = rt.Pop(n.Line);
+                return;
             case NType.List:
             {
                 var els = new List<Value>();

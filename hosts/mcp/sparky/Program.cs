@@ -42,10 +42,9 @@ try
 
     Console.Error.WriteLine($"sparky: root {root}");
 
-    // `net` is granted and armed for this process's Mode N engines only
-    // — ShoddyHost.Load sets and restores the ambient switch inside a
-    // construction gate. ArmNetForProcess is a Mode T concern and is
-    // never called. The grant is outbound-only by construction rather
+    // `net` is granted to this process's Mode N engines only: each
+    // session's engine takes exactly the capabilities its options name.
+    // ArmNetForProcess is a Mode T concern and is never called. The grant is outbound-only by construction rather
     // than by policy: seednet bridges NETGET and NETREQUEST, and the
     // server half is not in the dictionary at all.
     using var tools = new SparkyTools(root, allowNet: true);

@@ -195,11 +195,7 @@ Rem THE WORD NAME IS AN ARGUMENT because GeoAt must abort naming GEOAT
 Rem and GeoTryAt must refuse naming GEOTRYAT — an error naming the other
 Rem one is an error a caller cannot act on.
 Rem
-Rem The tests are written POSITIVELY (lat >= -90 And lat <= 90) rather
-Rem than as their negations, and that is what makes "not finite" fall
-Rem out for free: every comparison against a NaN is False, and an
-Rem infinity fails the bound, so both are refused by the range check
-Rem without a separate word for them.
+Rem A Number is always finite, so the range check is the whole test.
 Def GeoChkAt(word As String, lat As Number, lon As Number) As Result
     If Not (lat >= -90 And lat <= 90) Then
         Err(word & ": LATITUDE '" & Str(lat) & "' IS OUTSIDE -90..90", 0)
@@ -447,9 +443,9 @@ Rem
 Rem EVERY WALK BELOW IS SELF-TAIL-RECURSIVE AND BUILDS ITS ANSWER WITH
 Rem Prepend, REVERSING AT THE END. That is not a style preference. A GPS
 Rem trace is tens of thousands of points; Append is O(n) so appending in
-Rem a loop is O(n squared), and seq's ZipWith is Nth-based so pairing a
-Rem list with its own Rest is O(n squared) too. Self-tail-recursion
-Rem compiles to a loop, so these run in constant stack. A tail call to
+Rem a loop is O(n squared). Each walk calls itself in tail position, and
+Rem every call in tail position is a jump, so these run in constant
+Rem stack. A tail call to
 Rem a second word is a jump too and would cost no stack either, so the
 Rem Let that binds the leg distance inside the branch is a style choice.
 
@@ -1702,20 +1698,21 @@ Def GeoSunNoon(p As GeoPt, jd As Number) As Number
 Rem The hour angle at which the sun reaches a given altitude, in
 Rem degrees, or None when it never does.
 Rem
-Rem THE TEST IS WRITTEN POSITIVELY so that a NaN falls out as None. At
-Rem the exact pole the cosine of the latitude is zero and the division
-Rem is 0/0; every comparison against the NaN that produces is False, so
-Rem the pole answers "no rise or set" rather than a number nobody could
-Rem use.
+Rem The cosine of the hour angle is num / den. The test compares the two
+Rem before it divides, so where den is zero, as at an exact pole, nothing
+Rem divides by zero and the answer is "no rise or set", not a stop.
 Def GeoHourAngle(p As GeoPt, jd As Number, alt As Number) As Option
-    GeoHourAngleAt((Sin(Rad(alt)) - Sin(GeoLatR(p)) * Sin(Rad(GeoSolarDeclination(jd))))
-                   / (Cos(GeoLatR(p)) * Cos(Rad(GeoSolarDeclination(jd)))))
+    GeoHourAngleAt(Sin(Rad(alt)) - Sin(GeoLatR(p)) * Sin(Rad(GeoSolarDeclination(jd))),
+                   Cos(GeoLatR(p)) * Cos(Rad(GeoSolarDeclination(jd))))
 
-Def GeoHourAngleAt(c As Number) As Option
-    If c >= -1 And c <= 1 Then
-        Some(Deg(Acos(c)))
-    Else
+Def GeoHourAngleAt(num As Number, den As Number) As Option
+    If den = 0 Then
         None()
+    Else
+        If Abs(num) <= Abs(den) Then
+            Some(Deg(Acos(num / den)))
+        Else
+            None()
 
 Rem AN OPTION, AND IT IS NOT DECORATION. Above the Arctic circle in June
 Rem the sun does not rise, because it never set. That is an ordinary

@@ -26,11 +26,10 @@ public sealed record SparkyFrame(byte[] Rgba, int Width, int Height)
 /// without knowing, or caring, which word drew it — so this class needs
 /// no list of drawing words and cannot fall behind one.
 ///
-/// COPYING INSIDE THE BLIT IS THE POINT. The alternative — remembering
-/// the handle and reading its live buffer when a tool asks — would race
-/// the drawing thread and hand back a torn frame. Copying while the
-/// blitting thread is inside OnBlit removes the tear window entirely,
-/// and makes every captured frame immutable thereafter.
+/// THE BLIT HANDS OVER A COPY. The runtime gives OnBlit the picture as
+/// it was at the blit, in an array of its own, so the frame kept here
+/// is never torn and never changed by later drawing. Reading the
+/// handle's live buffer when a tool asks would race the drawing thread.
 ///
 /// THE TABLE OUTLIVES THE SURFACE (R4.4). `CLOSE` shuts the scribbler
 /// and the dictionary can no longer reach it, but the capture table is
@@ -69,10 +68,9 @@ public sealed class SparkyCanvas
         };
         // OnSetTitle and OnPlace are no-ops: there is no window to title
         // or to place, and the handle records both itself for anyone who
-        // asks. OnClose does the bookkeeping the registry expects and
-        // nothing more — notably it does NOT drop the captured frame.
+        // asks. There is no OnClose: the runtime does the bookkeeping, and
+        // closing does NOT drop the captured frame.
         handle.OnBlit = (px, bw, bh) => Captured(handle, px, bw, bh);
-        handle.OnClose = () => { if (handle.MarkClosed()) ScribblerRegistry.NoteClosed(); };
         lock (sync)
         {
             opened.Add(handle);
@@ -83,14 +81,11 @@ public sealed class SparkyCanvas
 
     void Captured(ScribblerHandle handle, byte[] pixels, int w, int h)
     {
-        // The copy happens HERE, on the blitting thread, while nothing
-        // else can be writing: that is what makes the snapshot safe to
-        // hand out later without a lock on the drawing.
-        var copy = new byte[w * h * 4];
-        Array.Copy(pixels, copy, Math.Min(pixels.Length, copy.Length));
+        // The runtime made this array for this blit alone, so it is safe
+        // to keep and hand out later without a lock on the drawing.
         lock (sync)
         {
-            frames[handle] = new SparkyFrame(copy, w, h);
+            frames[handle] = new SparkyFrame(pixels, w, h);
             latest = handle;
             blittedThisTurn = true;
         }

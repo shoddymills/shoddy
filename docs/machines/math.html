@@ -144,7 +144,12 @@ built on, and this is that claim made word by word. They need no
 <p><strong><code>Number</code> is the only numeric type</strong>: a double,
 the standard format computers use for decimal numbers. There is no integer
 type, so "whole number" below means a double with no fractional part, exact
-to 2<sup>53</sup>. <strong>Angles are radians at every boundary</strong>;
+to 2<sup>53</sup>. A Number is always finite: a word whose answer would be
+infinite or not a number stops the program, with the message <code>the
+answer of {WORD} is not a finite number</code>. <code>Str</code> gives the
+shortest text that reads back to the same Number, so <code>Str(0.1)</code> is
+<code>0.1</code> and <code>Str(1 / 3)</code> is
+<code>0.3333333333333333</code>. <strong>Angles are radians at every boundary</strong>;
 <code>Rad</code> and <code>Deg</code> below convert. All thirty are pure
 (the same inputs always give the same answer) except <code>Seed</code>.</p>
 <p><strong><code>Rnd</code> is not here, though this machine calls it.</strong>
@@ -161,18 +166,22 @@ same.</p>
 <h3>Arithmetic</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>a + b, a - b, a * b, a / b</td><td>The four operators. <code>+</code>
-also joins two Strings, which is why the reckoner's dictionary needs no
-separate word for <code>&amp;</code>.</td></tr>
+<tr><td>a + b, a - b, a * b, a / b</td><td>The four operators, on two Numbers.
+<code>+</code> does not join strings: a String on either side stops the
+program, and strings are joined with <code>&amp;</code>. The reckoner's
+<code>+</code> is a word of its own, which does join two strings.</td></tr>
 <tr><td>a Mod b</td><td>The remainder. It takes its sign from <code>a</code>:
 the truncated form, the same rule BASIC and C use. <code>Wrap</code> is the
-one that does not.</td></tr>
+one that does not. A divisor of 0 stops the program.</td></tr>
 <tr><td>Wrap(a, b)</td><td><strong>Floored</strong> modulo: the answer takes
 its sign from <code>b</code>, so <code>Wrap(-1, 360)</code> is 359 where
-<code>-1 Mod 360</code> is &minus;1. This is the one for angles, ring buffers and
-anything that comes round again.</td></tr>
+<code>-1 Mod 360</code> is &minus;1. The answer is always inside the range
+from 0 up to, not including, <code>b</code>, even for a tiny negative
+<code>a</code>. This is the one for angles, ring buffers and anything that
+comes round again. A divisor of 0 stops the program.</td></tr>
 <tr><td>a ^ b</td><td><code>a</code> raised to the power <code>b</code>. It
-binds tighter than any other operator.</td></tr>
+binds tighter than any other operator, a minus sign included, so
+<code>-2 ^ 2</code> is &minus;4 and <code>(-2) ^ 2</code> is 4.</td></tr>
 <tr><td>Negate(x)</td><td>The number with its sign turned round.</td></tr>
 <tr><td>Abs(x)</td><td>Its magnitude, sign discarded.</td></tr>
 <tr><td>Sgn(x)</td><td>&minus;1, 0 or 1, according to the sign.</td></tr>
@@ -194,7 +203,9 @@ towards zero, so it and <code>Floor</code> differ on every negative number.
 <code>Floor(-2.5)</code> is &minus;3.</td></tr>
 <tr><td>Ceil(x)</td><td>Up, towards plus infinity. <code>Ceil(-2.5)</code> is
 &minus;2.</td></tr>
-<tr><td>Round(x)</td><td>To the nearest whole number. <code>RoundTo</code>
+<tr><td>Round(x)</td><td>To the nearest whole number, and a half goes up:
+<code>Round(2.5)</code> is 3 and <code>Round(-2.5)</code> is &minus;2.
+<code>RoundTo</code>
 below rounds to a given number of places, and <a href="str.html">str</a>'s
 <code>ToFixed</code> formats.</td></tr>
 <tr><td>Fix(x)</td><td>Towards zero: the fractional part dropped.
@@ -204,7 +215,9 @@ below rounds to a given number of places, and <a href="str.html">str</a>'s
 <h3>Exponential and logarithmic</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>Exp(x)</td><td><em>e</em> raised to the power <code>x</code>.</td></tr>
+<tr><td>Exp(x)</td><td><em>e</em> raised to the power <code>x</code>. Past
+about <code>Exp(709)</code> the answer is too large for a Number, and the
+program stops.</td></tr>
 <tr><td>Log(x)</td><td>The <strong>natural</strong> logarithm, base <em>e</em>.
 The name is BASIC's, and it is the one people misread: base ten is
 <code>Log10</code>.</td></tr>
@@ -241,7 +254,11 @@ it as its activation function. The other eleven hyperbolics are
 built on it: <a href="random.html">random</a>'s <code>Random</code>,
 <code>RandomRange</code>, <code>RandomInt</code>, <code>Shuffle</code> and
 <code>Sample</code>, and this machine's own <code>RandRange</code>,
-<code>RandInt</code>, <code>Pick</code> and <code>Chance</code>. It is the
+<code>RandInt</code>, <code>Pick</code> and <code>Chance</code>. Every
+Number is a seed, and two different Numbers are two different seeds. The
+generator is xoshiro256**, its four words filled by SplitMix64 from the 64
+bits of <code>n</code>, so a seed gives the same numbers on every platform.
+The <a href="../spec.html">spec</a> lists the numbers for some seeds. It is the
 only builtin on this page with an effect, and the reason the game-flavoured
 randomness below is not pure.</td></tr>
 </table>

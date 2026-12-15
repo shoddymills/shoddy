@@ -1,7 +1,9 @@
 // Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
 // Licensed under the MIT License. See the LICENSE file in the project root.
 
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using Shoddy.Runtime;
 
 namespace Shoddy.Devil;
@@ -37,7 +39,7 @@ public sealed record Token(bool IsStr, string Text, string Orig, int Line = 0, i
 /// file into one flat line list, so this tag is the only surviving trace
 /// of where a line came from once parsing begins.</summary>
 public sealed record Line(string File, int LineNo, int Indent, List<Token> Toks,
-                          string? Qual = null);
+                          string? Qual = null, bool Included = false);
 
 /// <summary>
 /// The devil: grinds source files to token lines. A straight port of the
@@ -90,10 +92,79 @@ public static class Lexer
         ShoddyError CannotOpen() => from is (Token name, string holder)
             ? new ShoddyError(name.Line, holder, $"cannot open '{path}'") { Col = name.Col }
             : new ShoddyError(0, $"cannot open '{path}'");
-        try { return File.ReadAllLines(path); }
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(path); }
         catch (IOException) { throw CannotOpen(); }
         catch (UnauthorizedAccessException) { throw CannotOpen(); }
         catch (SystemException) when (!File.Exists(path)) { throw CannotOpen(); }
+        return DecodeSource(bytes, path);
+    }
+
+    static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    /// <summary>The lines of a source's bytes. A source is UTF-8, and a
+    /// byte order mark at its start is passed over. Bytes that are not
+    /// UTF-8 are refused at their line, and never replaced: a character
+    /// the writer cannot see would otherwise change what the program
+    /// says.</summary>
+    public static string[] DecodeSource(byte[] bytes, string path)
+    {
+        int start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        string text;
+        try { text = StrictUtf8.GetString(bytes, start, bytes.Length - start); }
+        catch (DecoderFallbackException)
+        {
+            // Each line is decoded alone to find the first that fails.
+            int line = 1, from = start;
+            for (int k = start; k <= bytes.Length; k++)
+            {
+                if (k < bytes.Length && bytes[k] != (byte)'\n') continue;
+                try { StrictUtf8.GetString(bytes, from, k - from); }
+                catch (DecoderFallbackException) { break; }
+                line++;
+                from = k + 1;
+            }
+            throw new ShoddyError(line, path, "this line is not valid UTF-8 text");
+        }
+        var lines = new List<string>();
+        using var reader = new StringReader(text);
+        for (string? s; (s = reader.ReadLine()) != null;) lines.Add(s);
+        return lines.ToArray();
+    }
+
+    /// <summary>A character no source may hold, inside a string and a
+    /// comment included: a control character other than a tab, or one that
+    /// changes the direction of text. Either can make the text on the
+    /// screen differ from the text the mill reads. The message for it, or
+    /// null.</summary>
+    static string? Forbidden(char c)
+    {
+        if (c == '\t') return null;
+        if (c < ' ' || c is >= '\u007F' and <= '\u009F')
+            return $"character {CodePoint(c)} is a control character, which a source may not hold";
+        if (c is '؜' or '‎' or '‏' or (>= '‪' and <= '‮') or (>= '⁦' and <= '⁩'))
+            return $"character {CodePoint(c)} changes the direction of text, which a source may not hold";
+        return null;
+    }
+
+    static string CodePoint(int c) => $"U+{c:X4}";
+
+    /// <summary>Can the character at <paramref name="i"/> be part of a
+    /// word? A printable ASCII character can, as can a letter, a digit or a
+    /// combining mark of any script. <paramref name="width"/> is how many
+    /// UTF-16 units it takes.</summary>
+    static bool WordChar(string s, int i, out int width)
+    {
+        char c = s[i];
+        width = 1;
+        if (c < 0x80) return c > ' ' && c != 0x7F;
+        if (Rune.DecodeFromUtf16(s.AsSpan(i), out Rune r, out width) != OperationStatus.Done)
+        {
+            width = 1;
+            return false;
+        }
+        return Rune.IsLetterOrDigit(r) || Rune.GetUnicodeCategory(r) is
+            UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
     }
 
     /// <summary><paramref name="qual"/> is the namespace this file was
@@ -227,7 +298,7 @@ public static class Lexer
             }
 
             FuseQualified(toks, start, path);
-            lines.Add(new Line(path, start, indent, toks, qual));
+            lines.Add(new Line(path, start, indent, toks, qual, from != null));
         }
     }
 
@@ -312,6 +383,10 @@ public static class Lexer
     static int TokenizeLine(string src, int lineno, string path, List<Token> toks,
                             Stack<(char C, int Line, int Col)> open)
     {
+        for (int k = 0; k < src.Length; k++)
+            if (Forbidden(src[k]) is string why)
+                throw new ShoddyError(lineno, path, why) { Col = k + 1 };
+
         int i = 0, indent = 0;
         while (i < src.Length && (src[i] == ' ' || src[i] == '\t'))
             indent += src[i++] == '\t' ? 4 : 1;
@@ -321,6 +396,13 @@ public static class Lexer
             char c = src[i];
             if (c == ' ' || c == '\t') { i++; continue; }
             if (c == '\'') break;                    // comment to end of line
+            // A character that is not part of a word, a number or a mark,
+            // and is not a space or a tab, is refused where it stands. A
+            // no-break space or a zero-width space reads as a gap to the
+            // writer and as nothing at all to a word.
+            if (c != '"' && !SelfDelim.Contains(c) && !WordChar(src, i, out _))
+                throw new ShoddyError(lineno, path,
+                    $"character {CodePoint(char.IsSurrogate(c) && i + 1 < src.Length && char.IsSurrogatePair(c, src[i + 1]) ? char.ConvertToUtf32(c, src[i + 1]) : c)} cannot be written outside a string or a comment") { Col = i + 1 };
 
             if (c == '"')
             {
@@ -331,9 +413,12 @@ public static class Lexer
                 {
                     if (src[i] == '\\' && i + 1 < src.Length)
                     {
-                        char e = src[++i];
+                        char e = src[i + 1];
+                        if (e is not ('n' or 't' or 'r' or '"' or '\\'))
+                            throw new ShoddyError(lineno, path,
+                                $"'\\{e}' is not an escape. A string may hold \\\" \\\\ \\n \\t and \\r") { Col = i + 1 };
                         sb.Append(e switch { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => e });
-                        i++;
+                        i += 2;
                     }
                     else sb.Append(src[i++]);
                 }
@@ -354,9 +439,8 @@ public static class Lexer
             else
             {
                 int start = i;
-                while (i < src.Length && !char.IsWhiteSpace(src[i]) &&
-                       !SelfDelim.Contains(src[i]))
-                    i++;
+                while (i < src.Length && !SelfDelim.Contains(src[i]) && WordChar(src, i, out int w))
+                    i += w;
                 string orig = src[start..i];
                 string tok = Fold(orig);
                 if (tok == "REM") break;             // comment to end of line
@@ -372,6 +456,12 @@ public static class Lexer
                 if (tok.IndexOfAny([';', '\\']) >= 0)
                     throw new ShoddyError(lineno, path,
                         $"'{tok}': the characters ; \\ are reserved and may not appear in words") { Col = start + 1 };
+                // A literal in the form of a number that no Number can hold
+                // is refused here, at the literal, and never reaches the
+                // generated code.
+                if (Format.HasNumberForm(tok) && !IsNumber(tok, out _))
+                    throw new ShoddyError(lineno, path,
+                        $"the number {orig} is too large for a Number") { Col = start + 1 };
                 // An operator written hard against a name — count+1, x>y —
                 // is a single word to a lexer that splits only on
                 // whitespace, and dies much later as an undefined word,
@@ -480,21 +570,22 @@ public static class Lexer
         return false;
     }
 
-    /// <summary>ASCII-only case fold, matching C toupper in the C locale.</summary>
-    static string Fold(string s)
+    /// <summary>The fold every name is matched on: one accented letter has
+    /// one spelling, composed, and every letter of every script is upper
+    /// case. So Caf&#233; and CAF&#201; are one name, whichever way the
+    /// accent was typed.</summary>
+    public static string Fold(string s)
     {
+        foreach (char c in s)
+            if (c >= 0x80) return s.Normalize(NormalizationForm.FormC).ToUpperInvariant();
         Span<char> buf = stackalloc char[s.Length];
         for (int i = 0; i < s.Length; i++)
             buf[i] = s[i] is >= 'a' and <= 'z' ? (char)(s[i] - 32) : s[i];
         return new string(buf);
     }
 
-    /// <summary>Is this word a number literal? Mirrors the C's strtod
-    /// whole-token check for the formats Shoddy actually uses (sign,
-    /// decimal point, exponent — not hex/inf/nan).</summary>
-    public static bool IsNumber(string tok, out double v) =>
-        double.TryParse(tok,
-            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint |
-            NumberStyles.AllowExponent,
-            CultureInfo.InvariantCulture, out v);
+    /// <summary>Is this word a number literal? A sign, digits with a
+    /// point, and an exponent, and a value a Number can hold. VAL reads
+    /// the same form. Infinity and NaN are words, not numbers.</summary>
+    public static bool IsNumber(string tok, out double v) => Format.ReadNumber(tok, out v);
 }

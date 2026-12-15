@@ -229,11 +229,11 @@ public sealed class PerchServer : IDebugSink
                 // them: what Args() answers.
                 if (args.TryGetProperty("args", out JsonElement pa) && pa.ValueKind == JsonValueKind.Array)
                     programArgs = pa.EnumerateArray().Select(a => a.GetString() ?? "").ToArray();
-                // The network is a gated capability; allowNet is the
-                // launch's --allow-net. Set before the program's engine is
-                // constructed, which is when the engine reads it.
-                if (args.TryGetProperty("allowNet", out JsonElement an) && an.ValueKind == JsonValueKind.True)
-                    Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", "1");
+                // The network is a capability granted only on request;
+                // allowNet is the launch's --allow-net. Set before the program's engine is
+                // made, which is when the engine takes its grants.
+                Grants.Process = Grants.Mill(net: args.TryGetProperty("allowNet", out JsonElement an)
+                                                  && an.ValueKind == JsonValueKind.True);
                 try
                 {
                     entry = Launcher(program);
@@ -425,6 +425,7 @@ public sealed class PerchServer : IDebugSink
             try
             {
                 Engine.PendingSink = this;
+                Engine.Utf8Console();
                 rc = run(Console.Out, Console.In, programArgs);
                 AfterRun?.Invoke();
             }

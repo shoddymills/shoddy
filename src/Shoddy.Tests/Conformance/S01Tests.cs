@@ -117,10 +117,11 @@ public class S01Tests
         Suite.Check(runner.Run(everyPart));
 
         // The environment: a variable the case sets is seen, and no
-        // variable of this host is.
+        // variable of this host is. An Include nothing uses is a lint
+        // warning, which SHODDY_LINT=0 silences under run and weave.
         Case environment = folder.Add("S1_1_environment",
-            J("Def Main()", "    Print(NetAllowed())"),
-            J("env: SHODDY_ALLOW_NET=1", "exit: 0", "--- output", "True"));
+            J("Include \"math.shoddy\"", "", "Def Main()", "    Print(\"seen\")"),
+            J("env: SHODDY_LINT=0", "exit: 0", "--- output", "seen"));
         Suite.Check(runner.Run(environment));
         Case plain = folder.Add("S1_1_plain",
             J("Def Main()", "    Print(NetAllowed())"),

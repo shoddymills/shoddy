@@ -376,31 +376,13 @@ public static class Lint
 
     // ================= binders shadowing builtins ======================
 
-    /// <summary>The geo hang (2026-08): a parameter named `rest` IS the
-    /// Rest builtin inside its own body — names are case-insensitive and a
-    /// local wins every naming contest — so `Rest(rest)` answered the list
-    /// unchanged and four route walkers spun forever, with two more of the
-    /// same shadow lying latent beside it (`Let len`, a parameter `e`
-    /// against math's E). Two warnings, deliberately separate:
-    ///
-    /// A CALL-SHAPED USE of the shadowed name — `Rest(rest)` — reported at
-    /// the call, always on. The author wrote a call; a local cannot be
-    /// called, so the value passes through untouched. This is the live
-    /// wound, and it is checked here rather than in the stack simulator
-    /// because the Defs it bites are exactly the mutually recursive ones
-    /// the simulator skips. Its first run over the standard library found
-    /// one: scribbler's PolylineStep, hiding behind a display suite CI
-    /// cannot run.
-    ///
-    /// THE BINDER ITSELF, reported where it is declared — but only under
-    /// --lint-verbose. Measured across the healthy standard library the
-    /// dormant shadows number ~99 (parameters named rest, args, mid ARE
-    /// the recursion idiom), and a clean build prints nothing. The dormant
-    /// shadow costs nothing until the day the scope calls the shadowed
-    /// name, and on that day the call-shaped warning fires at the exact
-    /// line. Accessor shadowing stays with its own check — accessors lose
-    /// the contest silently, builtins lose it and are then CALLED, which
-    /// is why this one hangs programs instead of mis-reading fields.</summary>
+    /// <summary>A parameter or Let named after a builtin or a machine word
+    /// means the local in its scope. Written as a call, as in Rest(rest),
+    /// the local is called, so the type checker refuses it unless the local
+    /// holds a function. The binder itself is reported where it is
+    /// declared, but only under --lint-verbose: parameters named rest,
+    /// args and mid are the recursion idiom across the library, and a
+    /// clean build prints nothing.</summary>
     static void BuiltinShadows(ShoddyProgram prog, Result r)
     {
         var seen = new HashSet<string>();
@@ -408,8 +390,6 @@ public static class Lint
         string KindOf(string resolved) =>
             Engine.BuiltinWords.Contains(resolved) ? "builtin" :
             prog.ExternalDefs.ContainsKey(resolved) ? "machine word" : "";
-
-        var globals = new HashSet<string>(GlobalNames(prog));
 
         void Binder(string name, Node n, string what)
         {
@@ -446,21 +426,6 @@ public static class Lint
                         Binder(nm, n, "pattern binding");
                         locals.Add(nm);
                     }
-                }
-                if (n.T == NType.Word && n.CallArgs != null)
-                {
-                    string w = n.Str!;
-                    string resolved = prog.ResolveName(w, n.File);
-                    bool shadowed = locals.Contains(w) || globals.Contains(resolved);
-                    string kind = KindOf(resolved);
-                    if (kind == "" && prog.Defs.ContainsKey(resolved) &&
-                        locals.Contains(w)) kind = "Def";
-                    if (shadowed && kind != "" &&
-                        seen.Add($"{n.File}:{n.Line}:{w}:call"))
-                        r.Warnings.Add($"{n.File ?? "?"}:{n.Line}: warning: '{w}' is " +
-                            $"written as a call, but here '{w}' is a local shadowing " +
-                            $"the {kind}. A local cannot be called, so its value " +
-                            "passes through unchanged. Rename the local");
                 }
                 if (n.Q != null) Walk(n.Q, new HashSet<string>(locals), false);
                 if (n.ElseQ != null) Walk(n.ElseQ, new HashSet<string>(locals), false);

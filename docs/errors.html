@@ -35,7 +35,9 @@ file. A type error is a weave error too, printed as
 the build stops. <strong>Lint warnings</strong> never stop anything. They look like
 <code>file:N: warning: message</code>, and <code>--no-lint</code> silences
 them. <strong>Runtime errors</strong> stop the program at the failing
-line: <code>ERROR (line N): message</code>. A bare
+line: <code>ERROR (line N): message</code>, or
+<code>ERROR (file.shoddy:N): message</code> when the line is in a file
+the program includes. A bare
 <code>ERROR: message</code> has no source line. The fault is in how the
 program's pieces fit together, usually across machine DLLs (a DLL is a
 compiled library file). A mill that a .NET app carries meets one more
@@ -396,9 +398,10 @@ Print("SHE SAID \"HELLO\"")</code></pre></div>
 <div class="err">
 <p class="emsg"><code>unclosed '{c}'</code></p>
 <p>A bracket (<code>(</code>, <code>{</code> or <code>[</code>) was still
-open at the end of the file. An open bracket is also how a long line
-<em>continues</em>, so this often means a continuation you did not intend.
-The error points at the line that opened it.</p>
+open at the end of the file, or when a <code>Def</code> or
+<code>Redef</code> began at the left margin. An open bracket is also how a
+long line <em>continues</em>, so this often means a continuation you did
+not intend. The error points at the innermost bracket still open.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Sum({ 1, 2, 3 })   ' one ) short
@@ -429,14 +432,34 @@ Def IsBlank(xs As List Of Any t) As Boolean
 </div>
 
 <div class="err">
-<p class="emsg"><code>'{word}': '{char}' is an operator and must be spaced away from the name, as in 'count + 1'</code></p>
+<p class="emsg"><code>the number {n} is too large for a Number</code></p>
+<p>A number literal past the largest Number, about 1.8e308, is refused
+where it is written, and nothing is built. There is no infinity to stand
+in for it. <code>Infinity</code> and <code>NaN</code> are not numbers
+either: written in a program, each is an ordinary name, and is an unknown
+word unless the program defines it.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(1e999)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(1e308)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>'{word}': '{char}' is an operator and must be spaced away from the name, as in 'count + 1'</code>
+<code>'{word}': '-' is an operator and must be spaced away from the name, as in 'count - 1'</code></p>
 <p>Words split on whitespace and nothing else, so <code>count+1</code> is
 one long name rather than an addition. Without this check it would survive
 lexing (the mill's first pass, which cuts the file into words). It would
 then die much later as an undefined word, a message that says
 nothing about the missing space. Put spaces around the operator. The
 operators themselves are unaffected, and so are number literals:
-<code>1E+10</code> is still a number.</p>
+<code>1E+10</code> is still a number. A <code>-</code> may join two
+parts of a name, as in <code>auto-save</code>. When the part before it is
+a local, a <code>Let</code> or a <code>Def</code>, or the part after it is
+a number, a local or a <code>Let</code>, the <code>-</code> is refused the
+same way.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Next(count As Number) As Number
     If count&gt;0 Then
@@ -448,6 +471,72 @@ operators themselves are unaffected, and so are number literals:
         count + 1
     Else
         0</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>this line is not valid UTF-8 text</code></p>
+<p>A source is UTF-8 text. A file saved in another encoding, such as
+Latin-1, has a byte on this line that UTF-8 does not allow. Save the file
+as UTF-8. A byte order mark at the start of the file is allowed and
+passed over.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>' saved as Latin-1: the e-acute is one byte, E9
+Def Main()
+    Print("CAF&eacute;")</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>' saved as UTF-8: the e-acute is two bytes, C3 A9
+Def Main()
+    Print("CAF&eacute;")</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>character U+{hex} is a control character, which a source may not hold</code>
+<code>character U+{hex} changes the direction of text, which a source may not hold</code></p>
+<p>A source may not hold a control character other than a tab (U+0000 to
+U+001F and U+007F to U+009F), anywhere, strings and comments included. Nor
+may it hold a character that changes the direction of text: U+061C,
+U+200E, U+200F, U+202A to U+202E, or U+2066 to U+2069. Either can make the text on the
+screen differ from the text the mill reads. Write the character with an
+escape, or build it with <code>Chr</code>.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print("a&#9251;b")   ' a raw BEL, U+0007, between a and b</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print("a" &amp; Chr(7) &amp; "b")</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>character U+{hex} cannot be written outside a string or a comment</code></p>
+<p>Outside a string or a comment, a source holds words, numbers, marks,
+spaces and tabs. Any printable ASCII character may stand there (the
+reserved characters and the operators have rules of their own, above and
+below), and beyond ASCII a word may use only letters, digits and combining
+marks (accents) from any script. Any other character,
+such as a curly quote, a long dash or a symbol beyond ASCII, is refused
+where it stands. A no-break space or a
+zero-width space pasted from a web page is the usual cause, and it
+looks like an ordinary space. Retype the space.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(1 +&nbsp;2)   ' a no-break space after +</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(1 + 2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>'\{char}' is not an escape. A string may hold \" \\ \n \t and \r</code></p>
+<p>A backslash in a string starts an escape, and only five are defined:
+<code>\"</code>, <code>\\</code>, <code>\n</code>, <code>\t</code> and
+<code>\r</code>. A Windows path is the usual cause. Double each
+backslash.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print("C:\data")</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print("C:\\data")</code></pre></div>
 </div>
 </div>
 
@@ -523,12 +612,25 @@ Let startingTotal = 100</code></pre></div>
 <p class="emsg"><code>{name} is a builtin. A Def of that name would hide it everywhere. Rename the Def, or write 'Redef {name}' if that is deliberate</code></p>
 <p>A builtin (a word the language itself supplies) cannot be
 redefined by accident. Pick another name. If the shadowing is deliberate,
-declare it with <code>Redef</code>, which waives the check on purpose.</p>
+declare it with <code>Redef</code>, which replaces the builtin on purpose.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Str(n As Number) As String
     "#" &amp; "?"      ' STR is the builtin</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def Tagged(n As Number) As String
     "#" &amp; Str(n)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{name} is not a builtin, so Redef has nothing to replace. Write Def</code></p>
+<p><code>Redef</code> replaces a builtin, and nothing else. A name that
+is not a builtin is declared with <code>Def</code>, and a second
+<code>Def</code> or <code>Redef</code> of one name is a duplicate.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Redef Twice(n As Number) As Number
+    n * 2</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Twice(n As Number) As Number
+    n * 2</code></pre></div>
 </div>
 </div>
 
@@ -564,8 +666,8 @@ problem, not a code problem. Rebuild the library:</p>
 <div class="err">
 <p class="emsg"><code>no DEF MAIN found</code></p>
 <p>A program run with <code>mill run</code> must define <code>Main</code>.
-A library built with <code>mill machine</code> must not. It is included,
-not run.</p>
+A machine built with <code>mill machine</code> needs none, because it is
+included, not run.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>' mill run lib.shoddy
 Def Capped(n As Number) As Number
@@ -583,22 +685,29 @@ Def Main()
 <p class="emsg"><code>a machine's top-level Let must bind a constant; this one calls {word}</code>
 <code>a machine's top-level Let cannot hold a quotation; return it from a Def instead</code>
 <code>a machine's top-level Let cannot hold a conditional; And and Or compile to one, so neither folds</code>
-<code>the constant '{name}' cannot be computed: {why}</code></p>
+<code>the constant '{name}' cannot be computed: {why}</code>
+<code>the constant '{name}' uses {word}, which this machine replaces with Redef. A constant cannot use a replaced builtin</code></p>
 <p>A machine has no <code>Main</code>, so it has no init phase to run an
 initializer in. A <em>constant</em> needs none: it is built once when the
 machine loads. That is why a machine may carry a constant and nothing
 else. Literals, <code>{ &hellip; }</code> list literals and type
 constructors are constants. So are <code>+ - * / ^ Mod &amp;</code> over
-them, and <code>ToArray</code>/<code>Dim</code> and
-<code>True</code>/<code>False</code>, all folded where they are written
-(folded: computed at build time, with the answer stored). Those four are
-folded for one reason: the language has no array literal and no boolean
-literal, so the word is the only spelling either value has. Anything else
+them and a minus sign in front of one, and the words
+<code>ToArray</code>, <code>Dim</code>, <code>True</code>,
+<code>False</code>, <code>BytesOf</code>, <code>BytesNew</code>,
+<code>Color</code> and <code>ColorA</code>, all folded where they are written
+(folded: computed at build time, with the answer stored). Those words are
+folded because the language has no array, boolean or Bytes literal, so the
+word is the only spelling such a value has, and because a palette of colours
+is a table a machine would otherwise build again on every call. Anything else
 that calls a word is refused, and the message names the word rather than
 the feature.</p>
-<p>The third message is the fold reporting what it found. A constant
+<p>The fourth message is the fold reporting what it found. A constant
 division by zero is refused at compile time, and the refusal names the
 binding, instead of aborting in the middle of somebody's run.</p>
+<p>The fifth message is about <code>Redef</code>. A constant is folded
+with the builtin, but the machine's code would use the replacement, so
+the two could disagree. Compute the value in a <code>Def</code>.</p>
 <p>A quotation (a function value) gets its own message
 because it is not a matter of taste. A woven quotation body is a closure
 over the running Engine: a function that carries the Engine it was made
@@ -685,6 +794,48 @@ none trailing, a bare variant meaning zero fields.</p>
 </div>
 
 <h3 id="expressions">Expressions, calls, and quotations</h3>
+
+<div class="err">
+<p class="emsg"><code>expected ',' or '{closer}' here</code>
+<code>expected ',' or ')' here</code>
+<code>two commas with nothing between them</code>
+<code>nothing follows this comma before '{closer}'</code></p>
+<p>Items in a call, a list, a pattern, a parameter list or a
+<code>With</code> are separated by one comma each. A missing comma is
+refused at the item after the gap. A doubled comma is refused at the
+second comma. A comma before the closing bracket is refused at that
+comma.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(Max(1 2))
+    Print(Length({ 1, 2, }))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(Max(1, 2))
+    Print(Length({ 1, 2 }))</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{name} is a top-level Let written below this one, so it has no value yet. Move this Let below it</code>
+<code>{name} is the Let being defined, so it has no value yet</code></p>
+<p>Top-level <code>Let</code>s get their values in the order they are
+written, top to bottom. A <code>Let</code> that names one written below
+it, or names itself, would read a value that does not exist yet. A
+<code>Def</code> may name any top-level <code>Let</code>, because a
+<code>Def</code> runs after every <code>Let</code> has its value.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Let a = b + 1
+Let b = 2
+
+Def Main()
+    Print(a)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Let b = 2
+Let a = b + 1
+
+Def Main()
+    Print(a)</code></pre></div>
+</div>
+</div>
 
 <div class="err">
 <p class="emsg"><code>unknown word: {name}</code></p>
@@ -795,6 +946,28 @@ Def Main()
 </div>
 
 <div class="err">
+<p class="emsg"><code>{Type} mixes named and positional arguments. Write every argument as FIELD = value, or none of them</code></p>
+<p>A constructor call names every field, as in <code>Pt(X = 1, Y = 2)</code>,
+or none, as in <code>Pt(1, 2)</code>. Named values are worked out in
+the order they are written. A comparison meant as a positional argument
+goes in brackets, as in <code>Flag((level = 3), 1)</code>.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Type Pt
+    X As Number
+    Y As Number
+
+Def Main()
+    Print(X(Pt(X = 1, 2)))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Type Pt
+    X As Number
+    Y As Number
+
+Def Main()
+    Print(X(Pt(X = 1, Y = 2)))</code></pre></div>
+</div>
+</div>
+
+<div class="err">
 <p class="emsg"><code>{Type} has no field {name}</code>
 <code>{Type}: missing field {name}</code>
 <code>WITH needs at least one FIELD = value</code>
@@ -858,9 +1031,14 @@ put it in parentheses: an open bracket continues the line.</p>
 <p class="emsg"><code>missing ] (quotations may not span lines)</code>
 <code>] without matching [</code>
 <code>{tok} is not allowed inside [ ]. Use IFTE for a condition inside a quotation</code></p>
-<p>A quotation literal <code>[ &hellip; ]</code> closes on its own line and holds
-words and literals only: no <code>If</code>, no statements. For logic
-inside a function value, use <code>Ifte</code> or <code>Fn</code>.</p>
+<p>A quotation literal <code>[ &hellip; ]</code> holds words and literals
+only: no <code>If</code>, <code>Then</code>, <code>Else</code> or
+<code>Take</code>, and no statements. An open <code>[</code> carries the
+line on like any other bracket, so a quotation may run over several lines.
+The line ends with the quotation still open only when a <code>)</code> or
+<code>}</code> closed it in place of its <code>]</code>, and the message is
+placed at the <code>[</code>. For logic inside a function value, use
+<code>Ifte</code> or <code>Fn</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(Map({ 1, 2 }, [ Dup If ]))</code></pre></div>
@@ -911,6 +1089,35 @@ Def Twice2 ( Number -- Number )
 </div>
 
 <h3 id="select">Select Case and patterns</h3>
+
+<div class="err">
+<p class="emsg"><code>the pattern binds {name} twice</code></p>
+<p>One pattern may bind a name only once. To match two equal fields,
+bind two names and compare them in a <code>Where</code>. The name
+<code>_</code> binds nothing and may stand any number of times.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Type Two
+    A As Number
+    B As Number
+
+Def Same(t As Two) As Boolean
+    Select Case t
+        Case Two(n, n)
+            True
+        Case Else
+            False</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Type Two
+    A As Number
+    B As Number
+
+Def Same(t As Two) As Boolean
+    Select Case t
+        Case Two(n, m) Where n = m
+            True
+        Case Else
+            False</code></pre></div>
+</div>
+</div>
 
 <div class="err">
 <p class="emsg"><code>expected SELECT CASE expression</code>
@@ -1274,10 +1481,11 @@ Def Main()
 <p>A mid-body <code>Let</code> (or a whole <code>Def</code>) reuses the
 name of a field this program reads by accessor (the word, named
 after the field, that reads it out of a record). Inside that scope the
-accessor silently stops working. The program computes a wrong answer, not
-an error. Rename the binding. Parameters named after fields are
-deliberately allowed. Only <code>Let</code>s warn.</p>
-<p>This program is refused at build with <code>expected Number, found Census Number</code>.</p>
+name means the local, so the accessor cannot be reached. Written as a
+call, as in <code>Landed(c)</code>, the local is called. Rename the
+binding. Parameters named after fields are deliberately allowed. Only
+<code>Let</code>s warn.</p>
+<p>This program is refused at build with <code>expected [ -- ], found Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Type Census
     Aloft  As Number
@@ -1321,29 +1529,23 @@ Def SealStamp(c As Crate) As String
 </div>
 
 <div class="err">
-<p class="emsg"><code>'{name}' is written as a call, but here '{name}' is a local shadowing the builtin. A local cannot be called, so its value passes through unchanged. Rename the local</code>
-<code>&hellip; shadowing the machine word &hellip;</code>
-<code>&hellip; shadowing the Def &hellip;</code></p>
+<p class="emsg"><code>note: parameter '{name}' shadows the builtin '{name}'. In this scope the name always means the local. Rename it</code>
+<code>&hellip; shadows the machine word &hellip;</code></p>
 <p>A parameter or <code>Let</code> shares its case-insensitive name with
-the word the call means to reach. A local wins every naming contest, so
-the call applies nothing and the value slides through untouched. The
-classic symptom is a list walker that never advances:
-<code>Rest(rest)</code> answers <code>rest</code> unchanged, and the
-program hangs rather than erring. Rename the local. Under
-<code>--lint-verbose</code> the linter also notes every <em>dormant</em>
-shadow of this kind: <code>note: parameter '{name}' shadows the builtin
-'{name}'. In this scope the name always means the local. Rename
-it</code>. That note is quiet by default for a reason. Parameters named
+a builtin or a machine word. In its scope the name means the local, and
+a call written with that name calls the local. <code>Rest(rest)</code>
+calls the list, so the build refuses it. Rename the local. The note
+is printed only under <code>--lint-verbose</code>. Parameters named
 <code>rest</code>, <code>args</code> or <code>mid</code> are the recursion
-idiom across the library, and a dormant shadow costs nothing until
+idiom across the library, and such a name costs nothing until it is
 called.</p>
-<p>This program is refused at build with <code>expected Number, found List Of Number</code>.</p>
+<p>This program is refused at build with <code>expected [ -- ], found List Of Number</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Walk(rest As List Of Number) As Number
     If IsEmpty(rest) Then
         0
     Else
-        1 + Walk(Rest(rest))   ' the local wins: never advances</code></pre></div>
+        1 + Walk(Rest(rest))   ' calls the local</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def Walk(more As List Of Number) As Number
     If IsEmpty(more) Then
         0
@@ -1436,21 +1638,15 @@ recursion) "padded" with a spare call.</p>
 <code>IFTE's condition is a quotation. An operator called like a function, as in Op(a), makes a quotation. Write `a Op b` (infix)</code></p>
 <p>Calling an operator like a function (<code>Mod(a, 2)</code>)
 is legal syntax, but it builds an operator <em>section</em> (a
-function value), not a result. So does a unary minus before parentheses.
-The value then reaches a slot that needed a number or boolean. Write the
+function value), not a result. Not and minus before brackets are
+values, not sections. The section then reaches a slot that needed a number or boolean. Write the
 operator infix: between its two operands.</p>
 <p>This program is refused at build with <code>expected Number, found [ Number -- Number ]</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def IsOdd(n As Number) As Boolean
-    Mod(n, 2) = 1        ' a section, not a number
-
-Def Wave(z As Number) As Number
-    Sin(-(z * z))        ' section of binary minus</code></pre></div>
+    Mod(n, 2) = 1        ' a section, not a number</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def IsOdd(n As Number) As Boolean
-    n Mod 2 = 1          ' infix
-
-Def Wave(z As Number) As Number
-    Sin(0 - z * z)       ' subtract from zero</code></pre></div>
+    n Mod 2 = 1          ' infix</code></pre></div>
 </div>
 </div>
 
@@ -1757,8 +1953,44 @@ than inventing one.</p>
 </div>
 
 <div class="err">
+<p class="emsg"><code>the answer of {WORD} is not a finite number</code>
+<code>NUMOFBYTES: the bytes hold a value that is not a finite number</code></p>
+<p>A Number is always finite. An operation whose answer would be too large
+for a Number, or would not be a number at all, stops the program and names
+the operation. There is no infinity to carry on with. <code>NumOfBytes</code>
+stops the same way on eight bytes that hold an infinity or a value that is
+not a number. Scale the values down, or test their size before the
+operation.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(Exp(1000))       ' far past the largest Number</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(1000 / Log(10))  ' the size of Exp(1000), as a power of 10</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>GAMMAP: the method did not converge for these arguments</code>
+<code>BETAI: the method did not converge for these arguments</code></p>
+<p><code>GammaP</code> and <code>BetaI</code> sum a series or a continued
+fraction until one more term changes nothing. When the parameters are so
+large that this cannot happen within 100,000 terms, the call stops rather
+than return an answer that has not settled. Parameters in the billions are
+where this happens; use a normal approximation there instead.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(GammaP(1e12, 1e12))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(GammaP(5, 5))    ' about 0.56</code></pre></div>
+</div>
+</div>
+
+<div class="err">
 <p class="emsg"><code>VAL: '{s}' is not a number</code></p>
 <p><code>Val</code> stops the program when the text is not a number. It
+reads exactly the form of a number literal, with spaces and tabs allowed
+around it, so <code>"3kg"</code>, <code>"1 2"</code>,
+<code>"Infinity"</code> and <code>"1e999"</code> all stop it. It
 never guesses zero. That strictness is by design. Guard with
 <code>IsNumeric</code>, or use <code>ValOr(s, fallback)</code> when a
 default is the right answer.</p>
@@ -1780,8 +2012,7 @@ default is the right answer.</p>
 <p><code>BitAnd</code>, <code>BitOr</code>, <code>BitXor</code> and
 <code>BitCount</code> work on a bit pattern: a whole number from 0 to
 2 ^ 53 - 1, the largest whole number a Number holds exactly. A negative
-number, a fraction, a larger number, an infinity and a value that is not a
-number each stop the program. No bit word keeps part of a number and drops
+number, a fraction and a larger number each stop the program. No bit word keeps part of a number and drops
 the rest.</p>
 <p>A negative number has no bit pattern until you choose a width for it. In
 8 bits, -1 is the pattern 255: add 2 ^ 8 to it. <code>BoolUnsigned</code>
@@ -1830,6 +2061,42 @@ asking for index 0, or for <code>Length(xs)</code> + 1.</p>
     Let xs = { "A", "B", "C" }
     Print(Nth(xs, 1))     ' first is 1
     Print(Nth(xs, Length(xs)))   ' last is Length</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD} needs a whole number, got {n}</code>
+<code>{WORD}: position {n} is below 1</code>
+<code>{WORD}: count {n} is negative</code>
+<code>{WORD}: {n} is outside 0 to 255</code></p>
+<p>A word that takes a position, a count, a size, a handle, a port, a
+coordinate, a text scale or a colour channel needs a whole number. A
+fraction stops the program and is never cut. Positions count from 1, and a
+count cannot be negative. A colour channel runs from 0 to 255. A count that
+reaches past the end is not an error: <code>Left("abc", 99)</code> is
+<code>"abc"</code>. A word that takes milliseconds or a frequency takes a
+fraction.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let xs = { "A", "B", "C" }
+    Print(Nth(xs, Length(xs) / 2))     ' 1.5 is not a position</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let xs = { "A", "B", "C" }
+    Print(Nth(xs, Ceil(Length(xs) / 2)))   ' B</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{WORD}: the result is too large</code></p>
+<p><code>Dim</code>, <code>Range</code> and <code>&amp;</code> stop when
+the array, list or string they would build is more than the engine can
+hold. <code>Range</code> also stops when a bound is past 2 ^ 53, where whole
+numbers are no longer exact and the steps would not be 1.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(Length(Dim(1e18, 0)))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(Length(Dim(1000, 0)))   ' 1000</code></pre></div>
 </div>
 </div>
 
@@ -1925,27 +2192,50 @@ and walks the numbers.</p>
 </div>
 
 <div class="err">
-<p class="emsg"><code>FROMCODES: code {c} is outside 0 to 65535</code>
+<p class="emsg"><code>CHR: {n} is not a Unicode code point</code>
+<code>FROMCODES: {c} is not a Unicode code point</code>
 <code>FROMCODES: code {c} is not a whole number</code>
-<code>INSTRFROM: start must be a whole number, at least 1</code></p>
+<code>INSTRFROM: start must be a whole number, at least 1</code>
+<code>CHR: {n} IS NOT A UNICODE CODE POINT</code>
+<code>FROMCODES: {n} IS NOT A UNICODE CODE POINT</code></p>
 <p>A code that is not a character, or a position to search from that is
-not a position. <code>FromCodes</code> refuses the same range
-<code>Chr</code> does, and for the same reason: the cast (the forced
-conversion) to a 16-bit character wraps silently. 65536 would answer some
-other character rather than failing. It refuses a fraction for the same
-reason again: the cast would truncate it. <code>InstrFrom</code> counts
+not a position. A character is a Unicode code point: a whole number from
+0 to 1114111, leaving out 55296 to 57343, the surrogates, which are
+halves of a character and never a character alone. <code>Chr</code> and
+<code>FromCodes</code> refuse anything else, and the calculator's
+<code>CHR</code> and <code>FROMCODES</code> refuse the same codes with the
+messages in capitals. <code>InstrFrom</code> counts
 from 1 like every other position in the language. Note what is
 <em>not</em> an error: a start past the end of the subject answers
 <code>0</code>, because nothing occurs there and that is an answer.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
-    Print(FromCodes(ToArray({ 72, 65536 })))
+    Print(FromCodes(ToArray({ 72, 55296 })))
     Print(InstrFrom("HELLO", "L", 0))</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def Main()
     Print(FromCodes(ToArray({ 72, 73 })))    ' HI
     Print(InstrFrom("HELLO", "L", 1))        ' 3
     Print(InstrFrom("HELLO", "L", 9))        ' 0, not an error</code></pre></div>
 </div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>\u{hex} IS A LONE SURROGATE</code>
+<code>THE NUMBER IS TOO LARGE</code>
+<code>&amp;#0; IS NUL, WHICH IS NOT AN XML CHARACTER</code>
+<code>&amp;{name}; IS NOT AN XML CHARACTER</code></p>
+<p>Text the <a href="machines/json.html">json</a> and
+<a href="machines/xml.html">xml</a> machines will not read.
+<code>JsonRead</code> and <code>XmlRead</code> answer the reason with the
+place where the reading stopped, and <code>JsonParse</code> and
+<code>XmlParse</code> stop the program with it. JSON writes a character
+above U+FFFF as two escapes, a high surrogate and then a low one, and the
+reader joins the pair into one character. An escape from <code>\uD800</code>
+to <code>\uDFFF</code> with no partner is half of a character, so it is
+refused. A JSON number larger than any Number is refused, because every
+Number is finite. XML has no NUL character and leaves out some other codes
+too, so a numeric entity for one of them is refused. <code>XIsXmlChar</code>
+asks whether a code is an XML character.</p>
 </div>
 
 <h3 id="rt-bytes">Bytes</h3>
@@ -1961,9 +2251,8 @@ number down to make it fit.</p>
 <p>A Bytes word was handed a value of another kind, such as a string or an
 array. A Bytes value is a kind of its own. It is not the string that
 <code>ReadFile</code> gives, and it is not an array of numbers. Turn the
-value into Bytes first: <code>BytesOfText</code> for a string that carries
-one byte in each character, <code>BytesOf</code> for a list or an array of
-numbers.</p>
+value into Bytes first: <code>BytesOfText</code> for the UTF-8 bytes of a
+string, <code>BytesOf</code> for a list or an array of numbers.</p>
 <p>The mistake also happens the other way round. If you hand a Bytes value to
 a string word or a list word, that word stops with its usual message, such as
 <code>LEN expects a STRING, got BYTES</code>. Use <code>BytesText</code> or
@@ -1980,22 +2269,32 @@ a string word or a list word, that word stops with its usual message, such as
 
 <div class="err">
 <p class="emsg"><code>{WORD}: value {v} is outside 0 to 255</code>
-<code>{WORD}: value {v} is not a whole number</code>
-<code>BYTESOFTEXT: character {k} has code {c}, which is above 255</code></p>
+<code>{WORD}: value {v} is not a whole number</code></p>
 <p>A number that is not a byte. <code>BytesNew</code>, <code>BytesOf</code>,
 <code>BytesSet</code> and <code>BytesFill</code> take only whole numbers from
 0 to 255. If a number may be larger, decide what you mean before you store
 it. <code>n Mod 256</code> keeps the low byte, and that is your choice to
 make, not the word's.</p>
-<p><code>BytesOfText</code> stops on a character whose code is above 255,
-and names its position in the string. A string read with
-<code>ReadFile</code> never holds one. A string literal with an accented or
-non-Latin letter can.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     Print(BytesOf({ 72, 300 }))   ' 300 is not a byte</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>Def Main()
     Print(BytesOf({ 72, 300 Mod 256 }))   ' Bytes(2)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>BYTESTEXT: not valid UTF-8</code></p>
+<p><code>BytesText</code> reads the bytes as UTF-8 text, and the bytes are
+not UTF-8: a byte that cannot start a character, or a character cut off
+part way. No string ever holds half of a character. Bytes that are not
+text stay a Bytes value; read them with <code>ByteAt</code> or
+<code>BytesArray</code>.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(BytesText(BytesOf({ 72, 233 })))   ' 233 alone is not UTF-8</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(Len(BytesText(BytesOf({ 72, 195, 169 }))))   ' 2: H and e-acute</code></pre></div>
 </div>
 </div>
 
@@ -2167,10 +2466,15 @@ before anything is touched. Relative paths resolve against that root, so
 plain names are what you want. <code>mill run</code> sets no root and is
 not affected: this cannot happen at a terminal.</p>
 <p>The guarded twins report it instead of stopping:
-<code>TryWriteFile</code> and <code>TryDeleteFile</code> answer
-<code>False</code>, <code>TryReadFile</code> and <code>TryBOpen</code>
-answer <code>Err</code>, and <code>FileExists</code> answers
-<code>False</code>, so nothing outside can be probed for.</p>
+<code>TryWriteFile</code>, <code>TryDeleteFile</code> and
+<code>TryWriteBytes</code> answer <code>False</code>,
+<code>TryReadFile</code>, <code>TryReadLines</code>,
+<code>TryReadBytes</code>, <code>TryAppendFile</code>,
+<code>TryAppendLine</code> and <code>TryBOpen</code>
+answer <code>Err</code> with the reason <code>OUTSIDE THE FILE ROOT</code>,
+and <code>FileExists</code> answers <code>False</code>, so nothing outside
+can be probed for. Every message shows the path as the program gave it,
+never the host's path to the root.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     WriteFile("../../notes.txt", "hello")
@@ -2178,6 +2482,144 @@ answer <code>Err</code>, and <code>FileExists</code> answers
 <div class="good"><b>Fixed</b><pre><code>Def Main()
     WriteFile("notes.txt", "hello")           ' in the root
     WriteFile("saved/notes.txt", "hello")     ' and below it</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>READFILE: not valid UTF-8: {path}</code>
+<code>GETSTR: the field is not valid UTF-8</code></p>
+<p>Every text word reads and writes UTF-8. A file written in another
+encoding, or a file that is not text at all, has bytes UTF-8 cannot read, and
+the program stops rather than guess at them. The guarded reads answer
+<code>Err</code> with <code>CANNOT READ 'path' (NOT VALID UTF-8)</code>. To
+look at the bytes of any file, read it with <code>ReadBytes</code>.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    WriteBytes("logo.png", BytesOf({ 137, 80, 78, 71 }))
+    Print(Left(ReadFile("logo.png"), 4))
+    ' ERROR: READFILE: not valid UTF-8: logo.png</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    WriteBytes("logo.png", BytesOf({ 137, 80, 78, 71 }))
+    Print(ByteAt(ReadBytes("logo.png"), 1))   ' 137</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{word}: the input is not valid UTF-8 text</code></p>
+<p><code>Input</code>, <code>InputLine</code> or <code>InKey</code> read bytes
+that are not UTF-8. The console and input piped in are UTF-8 on every
+platform, and the program stops rather than guess at other bytes. Save or
+send the input as UTF-8. To read bytes that are not text, put them in a file
+and read it with <code>ReadBytes</code>.</p>
+</div>
+
+<div class="err">
+<p class="emsg"><code>BOPEN: '{path}' is already open</code></p>
+<p>The program opened the same file twice without closing it. Two handles on
+one file would each keep their own position and overwrite each other's
+writes, so the second open stops, on every platform alike.
+<code>TryBOpen</code> answers <code>Err</code> with
+<code>CANNOT OPEN 'path' (ALREADY OPEN)</code>. Keep the first handle and
+pass it on, or close it before opening again.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let a = BOpen("data.bin")
+    Let b = BOpen("data.bin")</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let a = BOpen("data.bin")
+    BClose(a)
+    Let b = BOpen("data.bin")
+    BClose(b)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>{word}: the file is read-only</code></p>
+<p>The program may read the file and not write it, so <code>BOpen</code>
+opened it for reading. Reads work, and a write stops here. Write to a copy, or
+change the file's permissions outside the program.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let f = BOpen("locked.bin")   ' a file marked read-only
+    BWrite(f, BytesOf({ 1 }))</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let f = BOpen("locked.bin")
+    Print(BytesLen(BRead(f, 1)))   ' reads work
+    BClose(f)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>BWRITE: the system refused the write</code>
+<code>PUTSTR: the system refused the write</code>
+<code>BCLOSE: the system refused the write</code>
+<code>BREAD: the system refused the read</code>
+<code>GETSTR: the system refused the read</code>
+<code>PRINT: the output is closed</code>
+<code>WRITE: the output is closed</code></p>
+<p>The operating system would not take the bytes or give them: a disk that is
+full, a drive that went away, or a pipe whose reader has closed. Nothing
+Shoddy can do makes the write happen, so the program stops rather than run on
+with the data lost. <code>Print</code> to a pipe whose reader has gone, as
+when a program's output goes to <code>head</code>, stops the same way.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Each(Range(1, 1000000), Fn(k) =&gt; Print(k))
+    ' run as: mill run count.shoddy | head -1</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Print(1)
+    ' write only what the reader wants</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>TRYAPPENDLINE: the line holds a line end</code>
+<code>WriteLines: a line holds a line end</code>
+<code>APPENDLINE: the line holds a line end</code>
+<code>WRITELINES: a line holds a line end</code></p>
+<p>A line read back is the text between two line ends, so a line that holds
+one would come back as two lines. Split it first, or append it with
+<code>TryAppendFile</code>, which writes the text as it is. The calculator's
+<code>APPENDLINE</code> and <code>WRITELINES</code> refuse such a line in
+the same way.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Include "file.shoddy"
+
+Def Main()
+    WriteLines("notes.txt", { "ONE\nTWO" })</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Include "file.shoddy"
+
+Def Main()
+    WriteLines("notes.txt", Split("ONE\nTWO", "\n"))</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>AppendRec: the file is {n} bytes, which is not a whole number of {size}-byte records</code></p>
+<p>A record file is nothing but whole records back to back. A file whose
+length is not a multiple of the record size holds something else, or was
+written with another record size, and a record put after its last whole
+record would overwrite the part at the end. So <code>AppendRec</code> stops
+and writes nothing. Check the record size the file was written with.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Include "recio.shoddy"
+
+Def WrScore(f As Number, x As Number)
+    BWrite(f, BytesOfNum(x))
+    BWrite(f, BytesNew(12, 0))
+
+Def Main()
+    Let f = BOpen("scores.bin")      ' written with 20-byte records
+    AppendRec(f, 16, WrScore, 91)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Include "recio.shoddy"
+
+Def WrScore(f As Number, x As Number)
+    BWrite(f, BytesOfNum(x))
+    BWrite(f, BytesNew(12, 0))
+
+Def Main()
+    Let f = BOpen("scores.bin")
+    AppendRec(f, 20, WrScore, 91)</code></pre></div>
 </div>
 </div>
 
@@ -2210,11 +2652,25 @@ the offset arithmetic (<code>RecSeek</code>, <code>GetRec</code>,
 <div class="err">
 <p class="emsg"><code>{word}: {n} is not an open file handle</code>
 <code>{word}: {n} is not an open socket handle</code>
+<code>{word}: handle {n} is closed</code>
+<code>{word} needs a file handle, got a listener</code>
+<code>{word} needs a file handle, got a connection</code>
+<code>{word} needs a socket handle, got a file handle</code>
+<code>{word} needs a connection, got a listener</code>
+<code>{word} needs a connection, got a file handle</code>
+<code>{word} needs a listener, got a connection</code>
+<code>{word} needs a listener, got a file handle</code>
 <code>{word}: {n} is not an open scribbler</code></p>
 <p>A number reached a file or socket word that no <code>BOpen</code> /
-<code>TcpConnect</code> ever returned, or one that was already
-closed. A handle is the number that names an open file or connection.
-Thread it from open to close, and close exactly once.</p>
+<code>TcpConnect</code> ever returned, one that was already closed, or one
+of the other kind. A handle is the number that names an open file, a
+listener or a connection, and a run never gives the same number twice, so a
+closed handle can never reach a file or a socket opened since. A listener,
+from <code>TcpListen</code>, takes <code>TcpAccept</code>; a connection,
+from <code>TcpConnect</code> or <code>TcpAccept</code>, takes the words
+that send, receive and secure. <code>TcpPoll</code> and
+<code>TcpClose</code> take either. Thread a handle from open to close, and
+close exactly once.</p>
 <p>The scribbler one is the same fault in a place most programs never go.
 <code>TryScribblerOpen</code> answers a <em>slot number</em> rather than a
 window, so that a reckoner seed can keep a window in its named resource
@@ -2257,13 +2713,99 @@ window open beside a prompt and read both.</p>
 </div>
 
 <div class="err">
-<p class="emsg"><code>{word}: the network is off. Start the mill with --allow-net</code></p>
-<p>The TCP builtins (the words that open network connections) are a gated
-capability, off by default. The fix is on the command line, not in the
-code.</p>
+<p class="emsg"><code>{WORD} needs the net capability, which this host did not grant. Run or weave the program with --allow-net</code>
+<code>{WORD} needs the {cap} capability, which this host did not grant</code>
+<code>{WORD} NEEDS THE NET CAPABILITY, WHICH THIS HOST DID NOT GRANT. RUN OR WEAVE THE PROGRAM WITH --allow-net</code></p>
+<p>A program reaches the world only through the capabilities its run is
+granted: <code>terminal</code>, <code>clock</code>, <code>random</code>,
+<code>file</code>, <code>net</code>, <code>scribbler</code> and
+<code>buzzer</code>. The spec's <a href="spec.html#capabilities">capability
+table</a> lists the words under each. <code>mill run</code> and a woven
+program grant every one but <code>net</code>, and grant <code>net</code>
+when <code>--allow-net</code> comes before the program file, or when the
+program was woven with it. A flag after the program file is the program's
+own argument and grants nothing. A host grants what its options name, so
+under a host the fix is in the host, and the message names no flag. A
+calculator word that reaches the network refuses with the first message in
+capitals.</p>
+<p>The guarded words answer instead of stopping.
+<code>TryReadFile</code>, <code>TryReadLines</code>,
+<code>TryReadBytes</code>, <code>TryAppendFile</code>,
+<code>TryAppendLine</code>, <code>TryBOpen</code>,
+<code>TryTcpConnect</code>, <code>TryTcpRequest</code>,
+<code>TryTcpSend</code>, <code>TryTcpRecv</code> and
+<code>TryScribblerOpen</code> answer a <code>Result</code>, and give
+<code>Err</code> with the reason
+<code>{CAP} IS NOT GRANTED</code>, as in
+<code>CANNOT READ 'notes.txt' (FILE IS NOT GRANTED)</code> and
+<code>CANNOT REACH 'example.com:443' (NET IS NOT GRANTED)</code>.
+<code>FileExists</code>, <code>TryWriteFile</code>,
+<code>TryDeleteFile</code> and <code>TryWriteBytes</code> answer
+<code>False</code>. <code>NetAllowed</code> asks whether <code>net</code>
+is granted.</p>
 <div class="fixpair">
-<div class="bad"><b>Broken</b><pre><code>mill run chat.shoddy</code></pre></div>
-<div class="good"><b>Fixed</b><pre><code>mill run --allow-net chat.shoddy</code></pre></div>
+<div class="bad"><b>Broken</b><pre><code>mill run chat.shoddy
+mill run chat.shoddy --allow-net     ' the program's argument</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>mill run --allow-net chat.shoddy
+mill weave --allow-net chat.shoddy</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>CANNOT READ '{path}' ({reason})</code>
+<code>CANNOT WRITE '{path}' ({reason})</code>
+<code>CANNOT OPEN '{path}' ({reason})</code>
+<code>CANNOT REACH '{host}:{port}' ({reason})</code>
+<code>CANNOT SEND ({reason})</code>
+<code>CANNOT RECEIVE ({reason})</code>
+<code>CANNOT OPEN A WINDOW ({reason})</code>
+<code>CANNOT OPEN A WINDOW. THIS HOST HAS NO WINDOW, SO RUN THE PROGRAM WITH `mill run`</code></p>
+<p>These do not stop the program. Each is the text a guarded word gives in
+its <code>Err</code>, so that the program can match the answer and carry on.
+The reason is one of Shoddy's own short phrases, never the operating
+system's wording.</p>
+<p><code>TryReadFile</code> and <code>TryReadLines</code> give
+<code>CANNOT READ</code> with <code>NO SUCH FILE</code>,
+<code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code>,
+<code>UNREADABLE</code>, <code>NOT VALID UTF-8</code>,
+<code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>.
+<code>TryReadBytes</code> gives the same, with <code>TOO LONG</code> in place
+of <code>NOT VALID UTF-8</code>. <code>TryAppendFile</code> and
+<code>TryAppendLine</code> give <code>CANNOT WRITE</code> with
+<code>NO SUCH FOLDER</code>, <code>IS A DIRECTORY</code>,
+<code>ACCESS DENIED</code>, <code>UNWRITABLE</code>,
+<code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>.
+<code>TryBOpen</code> gives <code>CANNOT OPEN</code> with
+<code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>,
+<code>ACCESS DENIED</code>, <code>UNREADABLE</code>,
+<code>TOO MANY OPEN FILES</code>, <code>ALREADY OPEN</code>,
+<code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>.</p>
+<p>The network words give <code>NET IS NOT GRANTED</code> or a network
+reason: <code>TIMED OUT</code>, <code>REFUSED</code>,
+<code>NO SUCH HOST</code>, <code>RESET BY THE PEER</code>,
+<code>CLOSED BY THE PEER</code>, <code>UNREACHABLE</code> or
+<code>THE CONNECTION BROKE PART WAY THROUGH</code>.
+<code>TryTcpConnect</code> also gives <code>TOO MANY OPEN SOCKETS</code>.
+<code>TryTcpRequest</code> also gives <code>TLS HANDSHAKE TIMED OUT</code>,
+<code>TLS HANDSHAKE FAILED (WRONG HOST NAME, OR AN UNTRUSTED
+CERTIFICATE)</code>, <code>TOO LARGE</code> and <code>NOT VALID UTF-8</code>.
+<code>TryTcpSend</code> gives <code>CANNOT SEND</code>, and
+<code>TryTcpRecv</code> gives <code>CANNOT RECEIVE</code>, which also has
+<code>NOT VALID UTF-8</code>.</p>
+<p><code>TryScribblerOpen</code> gives <code>CANNOT OPEN A WINDOW</code> with
+<code>SCRIBBLER IS NOT GRANTED</code>, <code>{w}x{h} IS SMALLER THAN
+1x1</code>, <code>{w}x{h} IS LARGER THAN 8192x8192</code>,
+<code>ALL 16 WINDOWS ARE OPEN</code> or <code>THERE IS NO DISPLAY</code>,
+and the last text above on a host with no window backend.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Print(ReadFile("notes.txt"))     ' stops when the file is missing</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Select Case TryReadFile("notes.txt")
+        Case Ok(text)
+            Print(text)
+        Case Err(why, _)
+            Print(why)               ' CANNOT READ 'notes.txt' (NO SUCH FILE)</code></pre></div>
 </div>
 </div>
 
@@ -2272,35 +2814,50 @@ code.</p>
 <code>TCPCONNECT: cannot reach '{host}:{port}'</code>
 <code>TCPLISTEN: cannot bind {host}:{port}</code>
 <code>TCPLISTEN: '{host}' is not an IP address (try "127.0.0.1")</code>
-<code>TCPSEND: send timed out</code>
-<code>TCPRECV: byte count must be at least 1</code>
-<code>TCPSEND / TCPRECV: {socket error}</code>
-<code>TCPSENDBYTES / TCPRECVBYTES: {the same, under the Bytes word's name}</code>
-<code>TCPACCEPT: too many open sockets</code></p>
+<code>{word}: send timed out</code>
+<code>{word}: byte count must be at least 1</code>
+<code>{word}: byte count {n} is above the limit of 16777216</code>
+<code>{word}: the connection was reset by the peer</code>
+<code>{word}: the peer closed the connection</code>
+<code>{word}: the network is unreachable</code>
+<code>{word}: the connection broke part way through</code>
+<code>{word}: the peer sent bytes that are not valid UTF-8</code>
+<code>TCPACCEPT: too many open sockets</code>
+<code>{word}: too many open sockets</code></p>
 <p>Ordinary network trouble, reported with the peer (the machine at the
 other end) and the port: the far side is not listening, the port is taken,
 the hostname needed to be an address, or sockets leaked without
-<code>TcpClose</code>. <code>TcpSendBytes</code> and <code>TcpRecvBytes</code>
-share the socket and the stops of <code>TcpSend</code> and
-<code>TcpRecv</code>, each under its own name; handed a value that is not
-Bytes, <code>TcpSendBytes</code> stops as every Bytes word does, with
-<code>TCPSENDBYTES expects BYTES, got STRING</code>.</p>
+<code>TcpClose</code>. A send or a receive names what happened to the
+connection in Shoddy's own words, never the platform's. A receive asks for
+at most 16,777,216 bytes. A text receive reads UTF-8, so bytes that are not
+UTF-8 stop it; read them with <code>TcpRecvBytes</code>.
+<code>TcpSendBytes</code> and <code>TcpRecvBytes</code> share the socket and
+the stops of <code>TcpSend</code> and <code>TcpRecv</code>, each under its
+own name; handed a value that is not Bytes, <code>TcpSendBytes</code> stops
+as every Bytes word does, with <code>TCPSENDBYTES expects BYTES, got
+STRING</code>. A server that must survive a rude client reads with
+<code>TryTcpRecv</code> and writes with <code>TryTcpSend</code>, which answer
+<code>Err</code> for each of these instead.</p>
 </div>
 
 <div class="err">
-<p class="emsg"><code>TCPSECURE: handshake with '{host}' failed: {reason}</code>
+<p class="emsg"><code>TCPSECURE: handshake with '{host}' failed ({reason})</code>
 <code>TCPSECURE: already secured</code>
-<code>TCPSECURE: handle is a listener</code></p>
+<code>TCPSECURE needs a connection, got a listener</code></p>
 <p><code>TcpSecure</code> upgrades a connected socket to TLS, the
 encryption layer behind https. The host you pass drives both the SNI
 extension (the name sent to the server during the handshake) and
 certificate name validation. So it must be the name the certificate was
 issued for. An IP address will not match one. A failed handshake takes the
 handle with it: the socket is closed and its slot cleared. A half-open
-connection is no use to a language with no catchable errors. The reason
-comes from the platform. <em>Certificate is not trusted</em> is the usual
-one, seen when a server presents a self-signed certificate (one it vouches
-for itself).</p>
+connection is no use to a language with no catchable errors. The reason is
+one of Shoddy's own. <code>TLS HANDSHAKE FAILED (WRONG HOST NAME, OR AN
+UNTRUSTED CERTIFICATE)</code> is the usual one, seen when a server presents
+a self-signed certificate (one it vouches for itself). Any other is a
+network reason: <code>TIMED OUT</code>, <code>REFUSED</code>,
+<code>NO SUCH HOST</code>, <code>RESET BY THE PEER</code>,
+<code>CLOSED BY THE PEER</code>, <code>UNREACHABLE</code> or
+<code>THE CONNECTION BROKE PART WAY THROUGH</code>.</p>
 <p>Only a connected socket can be secured. A listener cannot, and
 server-side TLS is not supported. Securing twice is refused rather than
 silently layering a second stream on the first.</p>
@@ -2327,7 +2884,9 @@ is built on it.</p>
 blocks until data arrives, the peer closes, or thirty seconds pass.
 <code>""</code> means end of input and only that, with
 <code>TcpEof</code> confirming it. The timeout is there so a hung server
-dies with a line number instead of freezing the run.</p>
+dies with a line number instead of freezing the run. Only a silent peer is
+a timeout: a peer that resets gives <code>TCPRECV: the connection was reset
+by the peer</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>If Ready(s) Then          ' refused on a secured socket
     Print(Recv(s, 4096))</code></pre></div>
@@ -2339,8 +2898,9 @@ dies with a line number instead of freezing the run.</p>
 <p class="emsg"><code>ScribblerOpen: this host has no window. Run scribbler programs with `mill run`</code>
 <code>ScribblerWait: this scribbler has no window, so nothing could end the wait</code>
 <code>ScribblerOpen: size must be at least 1x1, got {w}x{h}</code></p>
-<p>Windows exist only under <code>mill run</code> (and the editor's
-debugger). A woven program run with bare <code>dotnet</code> has no window
+<p>Windows exist under <code>mill run</code>, the editor's debugger
+(<code>mill dap</code>), and hosts that supply their own, such as the MAUI
+host and Sparky. A woven program run with bare <code>dotnet</code> has no window
 backend (no part of the mill present to create a window). So weave
 console programs, and run graphical ones with <code>mill run</code>.</p>
 <div class="fixpair">
@@ -2349,6 +2909,60 @@ dotnet sketch.dll        ' no window backend</code></pre></div>
 <div class="good"><b>Fixed</b><pre><code>mill run sketch.shoddy</code></pre></div>
 </div>
 </div>
+
+<div class="err">
+<p class="emsg"><code>ScribblerOpen: size must be at most {n}x{n}, got {w}x{h}</code>
+<code>ScribblerOpen: all {n} windows are open. Close one before opening another</code>
+<code>ScribblerOpen: there is no display to open a window on</code></p>
+<p>A window's sides are 1 to 8192 pixels, and a program holds at most 16
+windows open at once. A window the program closes, or the user closes,
+gives its place back. A machine with no display, such as a server reached
+over ssh, cannot open a window at all: draw on a
+<code>ScribblerCanvas</code> and save it instead. <code>TryScribblerOpen</code>
+answers <code>Err</code> for each of these instead of stopping.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Def Main()
+    Let sc = ScribblerOpen(20000, 100)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Def Main()
+    Let sc = ScribblerOpen(2000, 100)</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>ScribblerWait: the window is hidden by --no-window and no timer is set, so no event can arrive</code></p>
+<p>Under <code>--no-window</code> nobody can click or type in the window,
+so only a timer can send it an event. Waiting with no timer set would
+wait for ever. Set one with <code>SetFps</code> or
+<code>ScribblerSetInterval</code>, or save the picture and return.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Let e = NextEvent(sc)      ' under --no-window, nothing comes</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Let s = SetFps(sc, 30)
+Let e = NextEvent(s)       ' a tick comes</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>ScribblerSetInterval: the interval must be 0 or more, got {ms}</code>
+<code>SETFPS: THE RATE MUST BE ABOVE 0</code></p>
+<p>An interval is a number of milliseconds, and 0 turns ticks off. A frame
+rate is a number of ticks a second, so it must be above 0. A rate above
+1000 gives ticks 1 ms apart, the fastest there are.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Let s = SetFps(sc, 0)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Let s = ScribblerSetInterval(sc, 0)   ' ticks off</code></pre></div>
+</div>
+</div>
+
+<div class="err">
+<p class="emsg"><code>DRAWLINE: AN END IS NOT A WHOLE NUMBER</code></p>
+<p>A line runs from pixel to pixel, and a pixel's position is a whole
+number. Round the ends first.</p>
+<div class="fixpair">
+<div class="bad"><b>Broken</b><pre><code>Let s = DrawLine(sc, 0, 0, 10.5, 4, 255, 255, 255)</code></pre></div>
+<div class="good"><b>Fixed</b><pre><code>Let s = DrawLine(sc, 0, 0, Round(10.5), 4, 255, 255, 255)</code></pre></div>
+</div>
+</div>
+
 
 <div class="err">
 <p class="emsg"><code>ScribblerSave: cannot write '{path}'</code></p>
@@ -2369,19 +2983,23 @@ under <code>--no-window</code>, and with the picture on screen.</p>
 </div>
 
 <div class="err">
-<p class="emsg"><code>Sound: frequency must be positive, got {f}</code>
-<code>Sound: duration must be at least 0 ms, got {ms}</code>
-<code>SoundQueue: frequency must be positive (or 0 for a rest), got {f}</code>
-<code>SoundQueue: duration must be at least 0 ms, got {ms}</code>
+<p class="emsg"><code>Sound: frequency must be from 1 to 20000 Hz, got {f}</code>
+<code>Sound: duration must be from 0 to 300000 ms, got {ms}</code>
+<code>SoundQueue: frequency must be 0 for a rest, or from 1 to 20000 Hz, got {f}</code>
+<code>SoundQueue: duration must be from 0 to 300000 ms, got {ms}</code>
 <code>SoundQueue: more than {n} minutes queued ahead on channel {ch}. Queue a long score a part at a time from Tick events</code>
 <code>SoundGain: volume must be 0..1, got {v}</code>
 <code>SoundWave: wave must be 0 (square), 1 (triangle) or 2 (sine), got {w}</code>
-<code>NoteOn: frequency must be positive, got {f}</code>
+<code>NoteOn: frequency must be from 1 to 20000 Hz, got {f}</code>
 <code>{who}: channel must be 1..8, got {c}</code></p>
-<p>Sound argument validation. Frequencies are in hertz and must be
-positive (a <code>SoundQueue</code> frequency of 0 is a rest). Gain is
-between 0 and 1. The queue is capped so a runaway score cannot buffer
-unbounded audio.</p>
+<p>Sound argument validation. A frequency is in hertz, from 1 to 20000 (a
+<code>SoundQueue</code> frequency of 0 is a rest). A duration is in
+milliseconds, from 0 to 300000, which is five minutes. Gain is between 0
+and 1. The queue is capped so a runaway score cannot buffer unbounded
+audio. The calculator's <code>BUZZTONE</code> and <code>BUZZNOTE</code>
+refuse the same values with <code>{WORD}: THE FREQUENCY MUST BE 0 FOR A
+REST, OR FROM 1 TO 20000 HZ</code> and <code>{WORD}: THE LENGTH MUST BE
+FROM 0 TO 300000 MS</code>.</p>
 <div class="fixpair">
 <div class="bad"><b>Broken</b><pre><code>Def Main()
     SoundGain(1, 3)      ' 0..1, not 0..10

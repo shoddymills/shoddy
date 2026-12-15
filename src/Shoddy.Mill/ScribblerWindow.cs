@@ -1,6 +1,7 @@
 // Copyright (c) Stephen Vincent Foster and Shoddy Language contributors.
 // Licensed under the MIT License. See the LICENSE file in the project root.
 
+using System.Text;
 using Shoddy.Runtime;
 using Silk.NET.Input;
 using Silk.NET.Maths;
@@ -17,8 +18,6 @@ namespace Shoddy.Mill;
 /// only; the handle callbacks it installs are the crossings.</summary>
 public sealed class ScribblerWindow
 {
-    const int QueueCap = 2048;      // bounded and lossy: drop oldest on overflow
-
     public readonly ScribblerHandle Handle;
 
     readonly MainThreadDispatcher dispatcher;
@@ -31,14 +30,14 @@ public sealed class ScribblerWindow
     readonly string glsl;           // #version line matching the context we got
 
     volatile bool dirty;            // OnBlit (Shoddy thread) sets; pump clears
+    volatile byte[]? frame;         // the picture at the last blit, a copy of its own
     bool destroyed;                 // main thread only
     int intervalMs;                 // main thread only (set via posted action)
     double nextTickAt;
 
-    // Producer-side coalescing state (event callbacks run on the main
-    // thread during pumping, so these need no locks).
-    ScribblerEvent? lastEnqueued;
-    ScribblerEvent? lastTick;
+    // GLFW holds only a pointer to the char callback, so the delegate is
+    // kept here for as long as the window lives.
+    Silk.NET.GLFW.GlfwCallbacks.CharCallback? onChar;
 
     /// <summary>The context to ask for, and the GLSL version that goes with
     /// it. Linux asks for 3.1; macOS and Windows keep 3.3 core
@@ -94,9 +93,26 @@ public sealed class ScribblerWindow
             ShouldSwapAutomatically = false,
             IsVisible = !ScribblerWindows.Hidden,
         };
-        window = Window.Create(opts);
+        try
+        {
+            window = Window.Create(opts);
+        }
+        catch (PlatformNotSupportedException)
+        {
+            // Silk.NET finds no window platform it can start: GLFW could
+            // not initialise, which is a machine with no display.
+            throw new NoDisplayException();
+        }
         window.Initialize();
         window.FramebufferResize += _ => dirty = true;
+
+        Handle = new ScribblerHandle
+        {
+            Width = width,
+            Height = height,
+            Pixels = new byte[width * height * 4],
+            Hidden = ScribblerWindows.Hidden,
+        };
 
         input = window.CreateInput();
         keyboard = input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
@@ -106,19 +122,14 @@ public sealed class ScribblerWindow
         window.GLContext!.MakeCurrent();
         (texture, shader, vao) = CreateGlResources(width, height);
 
-        var handle = new ScribblerHandle
-        {
-            Width = width,
-            Height = height,
-            Pixels = new byte[width * height * 4],
-        };
+        ScribblerHandle handle = Handle;
         // OnBlit runs on the Shoddy thread: GL calls are affine to this
-        // context, so it only marks dirty and wakes the pump; the actual
-        // glTexSubImage2D and redraw happen during the next main-thread
-        // pump. (The upload may race later buffer writes — at worst one
-        // torn frame, corrected by the next blit; single-buffer software
-        // rendering accepts this.)
-        handle.OnBlit = (_, _, _) => { dirty = true; dispatcher.Wake(); };
+        // context, so it only keeps the frame, marks dirty and wakes the
+        // pump; the upload and redraw happen during the next main-thread
+        // pump. The frame is the runtime's copy made at the blit, so the
+        // picture shown is the one blitted, whole, whatever the program
+        // draws next.
+        handle.OnBlit = (px, _, _) => { frame = px; dirty = true; dispatcher.Wake(); };
         // The runtime has already done the MarkClosed bookkeeping when it
         // invokes OnClose — this is only "destroy the window, please".
         handle.OnClose = () => dispatcher.Post(Destroy);
@@ -135,7 +146,6 @@ public sealed class ScribblerWindow
             intervalMs = ms;
             nextTickAt = Ticker.Now + ms;
         });
-        Handle = handle;
 
         ScribblerWindows.Register(this);
     }
@@ -157,25 +167,19 @@ public sealed class ScribblerWindow
         double now = Ticker.Now;
         if (intervalMs > 0 && now >= nextTickAt)
         {
-            EmitTick(now);
+            Handle.EmitTick(now);
             while (nextTickAt <= now) nextTickAt += intervalMs;   // skip missed ticks
         }
         if (dirty) Redraw();
     }
 
-    /// <summary>The user closed the window (title-bar button, Cmd-W). Push
-    /// a Quit event so a Wait loop reaches its exit branch, then the same
-    /// teardown SCRIBBLERCLOSE would do — MarkClosed arbitrates so the
-    /// OpenCount decrement and teardown Signal release happen exactly once
-    /// no matter which side gets there first.</summary>
+    /// <summary>The user closed the window (title-bar button, Cmd-W). The
+    /// handle queues a Quit so a Wait loop reaches its exit branch and does
+    /// the same bookkeeping SCRIBBLERCLOSE would; MarkClosed arbitrates so
+    /// it happens exactly once whichever side gets there first.</summary>
     void UserClose()
     {
-        Enqueue(new ScribblerEvent { Type = ScribblerEvent.Kind.Quit, At = Ticker.Now });
-        if (Handle.MarkClosed())
-        {
-            ScribblerRegistry.NoteClosed();
-            Handle.Signal.Release();        // teardown release — wake any waiter
-        }
+        Handle.CloseByUser();
         Destroy();
     }
 
@@ -213,7 +217,7 @@ public sealed class ScribblerWindow
             IMouse mouse = input.Mice[0];
             mouse.MouseDown += (m, btn) => EnqueueMouse(ScribblerEvent.Kind.MouseDown, m, btn);
             mouse.MouseUp += (m, btn) => EnqueueMouse(ScribblerEvent.Kind.MouseUp, m, btn);
-            mouse.MouseMove += (m, pos) => EnqueueMove((int)pos.X, (int)pos.Y);
+            mouse.MouseMove += (m, pos) => Handle.EnqueueMove((int)pos.X, (int)pos.Y, CurrentMods());
         }
         if (keyboard != null)
         {
@@ -222,23 +226,36 @@ public sealed class ScribblerWindow
             // backend forwards them — deliberately unfiltered, since a
             // text field wants held-Backspace to repeat. Typed events
             // always repeat regardless: GLFW's char callback re-fires on
-            // key repeat, and that is where KeyChar comes from (layout,
-            // shift and IME handled by the platform, never derived from
-            // the physical key).
+            // key repeat, and that is where the character comes from
+            // (layout, shift and IME handled by the platform, never
+            // derived from the physical key).
             keyboard.KeyDown += (_, key, _) => EnqueueKey(ScribblerEvent.Kind.KeyDown, key);
             keyboard.KeyUp += (_, key, _) => EnqueueKey(ScribblerEvent.Kind.KeyUp, key);
-            keyboard.KeyChar += (_, ch) => Enqueue(new ScribblerEvent
-            {
-                Type = ScribblerEvent.Kind.Typed,
-                KeyChar = ch.ToString(),
-                Mods = CurrentMods(),
-                At = Ticker.Now,
-            });
+            WireTyped();
         }
     }
 
+    /// <summary>Typed characters straight from GLFW's char callback,
+    /// which gives a whole code point. Silk.NET's KeyChar event passes a
+    /// single UTF-16 unit, which cannot hold a character above U+FFFF, so
+    /// it is used only when the window has no GLFW handle.</summary>
+    unsafe void WireTyped()
+    {
+        if (window.Native?.Glfw is nint native)
+        {
+            onChar = (_, codepoint) =>
+            {
+                if (Rune.IsValid(codepoint))
+                    Handle.EnqueueTyped(new Rune(codepoint).ToString(), CurrentMods());
+            };
+            Silk.NET.GLFW.Glfw.GetApi().SetCharCallback((Silk.NET.GLFW.WindowHandle*)native, onChar);
+        }
+        else
+            keyboard!.KeyChar += (_, ch) => Handle.EnqueueTyped(ch.ToString(), CurrentMods());
+    }
+
     void EnqueueMouse(ScribblerEvent.Kind kind, IMouse mouse, MouseButton btn) =>
-        Enqueue(new ScribblerEvent
+        Handle.Enqueue(new ScribblerEvent
         {
             Type = kind,
             X = (int)mouse.Position.X,
@@ -254,55 +271,14 @@ public sealed class ScribblerWindow
             At = Ticker.Now,
         });
 
-    /// <summary>Consecutive MouseMoves coalesce: if the most recently
-    /// enqueued event is a still-queued MouseMove, update it in place —
-    /// only the newest position matters, and without this a minute of
-    /// mouse waving leaves thousands of stale events to chew through.</summary>
-    void EnqueueMove(int x, int y)
-    {
-        ScribblerEvent? last = lastEnqueued;
-        if (last != null && last.Type == ScribblerEvent.Kind.MouseMove && !last.Taken)
-        {
-            last.X = x; last.Y = y; last.Mods = CurrentMods(); last.At = Ticker.Now;
-            return;
-        }
-        Enqueue(new ScribblerEvent
-        {
-            Type = ScribblerEvent.Kind.MouseMove,
-            X = x, Y = y,
-            Mods = CurrentMods(),
-            At = Ticker.Now,
-        });
-    }
-
     void EnqueueKey(ScribblerEvent.Kind kind, Key key) =>
-        Enqueue(new ScribblerEvent
+        Handle.Enqueue(new ScribblerEvent
         {
             Type = kind,
             Key = MapKey(key),
             Mods = CurrentMods(),
             At = Ticker.Now,
         });
-
-    /// <summary>At most one pending Tick: if the handler cannot keep up,
-    /// missed ticks are dropped rather than queued — one slow frame must
-    /// not spiral into an ever-growing backlog. The program can see the
-    /// drop in the At timestamp.</summary>
-    void EmitTick(double now)
-    {
-        if (lastTick != null && !lastTick.Taken) return;
-        var t = new ScribblerEvent { Type = ScribblerEvent.Kind.Tick, At = now };
-        lastTick = t;
-        Enqueue(t);
-    }
-
-    void Enqueue(ScribblerEvent ev)
-    {
-        while (Handle.Events.Count >= QueueCap && Handle.Events.TryDequeue(out _)) { }
-        Handle.Events.Enqueue(ev);
-        lastEnqueued = ev;
-        Handle.Signal.Release();            // once per enqueue, always
-    }
 
     ScribblerEvent.Mod CurrentMods()
     {
@@ -449,6 +425,7 @@ public sealed class ScribblerWindow
     void Redraw()
     {
         dirty = false;                      // clear first: a blit during upload re-marks
+        byte[] shown = frame ?? Handle.Pixels;   // before any blit: the blank buffer
         window.GLContext!.MakeCurrent();
         Vector2D<int> fb = window.FramebufferSize;
         gl.Viewport(0, 0, (uint)fb.X, (uint)fb.Y);
@@ -456,7 +433,7 @@ public sealed class ScribblerWindow
         gl.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0,
                          (uint)Handle.Width, (uint)Handle.Height,
                          PixelFormat.Rgba, PixelType.UnsignedByte,
-                         (ReadOnlySpan<byte>)Handle.Pixels);
+                         (ReadOnlySpan<byte>)shown);
         gl.UseProgram(shader);
         gl.BindVertexArray(vao);
         gl.DrawArrays(PrimitiveType.Triangles, 0, 3);

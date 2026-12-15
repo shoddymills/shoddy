@@ -5,7 +5,7 @@
 #   ./build.sh            serve on http://127.0.0.1:8080/
 #   ./build.sh run        same as above
 #   ./build.sh test       the routing tests - no network, no --allow-net
-#   ./build.sh build      weave the server to bin/
+#   ./build.sh build      weave the server to bin/, with the network granted
 #   ./build.sh clean      remove bin/
 #
 # The server needs --allow-net, because the network is a gated capability
@@ -32,8 +32,9 @@ case "${1:-run}" in
         "$MILL" run test.shoddy < /dev/null
         ;;
     build)
-        weave_and_move emley-moor.shoddy
-        echo "woven into bin/ - run with: dotnet bin/emley-moor.dll (needs SHODDY_ALLOW_NET=1)"
+        ensure_mill
+        "$MILL" weave --allow-net emley-moor.shoddy
+        echo "woven into bin/ - run with: dotnet bin/emley-moor.dll"
         ;;
     clean)
         rm -rf bin

@@ -86,10 +86,18 @@ Def Main()
 <p>A few things worth knowing:</p>
 <ul>
 <li><strong>Every line gets a newline, including the last.</strong>
-<code>WriteLines</code> joins your list with newlines <em>and</em> adds a
-final one, so the file ends cleanly. <code>ReadLines</code> knows this and
-quietly drops that trailing blank, so what you write is what you read back,
-with no phantom empty line at the end.</li>
+<code>WriteLines</code> writes each line and a newline after it, so the file
+ends cleanly. <code>ReadLines</code> knows this and does not make an empty
+line of the end, so what you write is what you read back: the empty list
+writes an empty file, and a list of one empty string writes one newline. A
+line that holds a newline would read back as two lines, so
+<code>WriteLines</code> stops on it.</li>
+<li><strong>Text is UTF-8.</strong> Every text word writes UTF-8 with no
+byte order mark, and reads it back as the same string. A read passes over a
+byte order mark at the start. A file whose bytes are not UTF-8 stops
+<code>ReadFile</code> and <code>ReadLines</code> with a message that names the
+path, and the guarded words answer <code>Err</code>; the
+<a href="bytes.html">Bytes</a> words read any file whole.</li>
 <li><strong>Windows line endings are handled for you.</strong>
 <code>ReadLines</code> treats <code>\r\n</code> and a bare <code>\r</code> as
 line endings just like <code>\n</code>, so a file saved with <code>\r\n</code>
@@ -102,8 +110,9 @@ containing one empty string, the sensible answer for "no lines here."</li>
 <li><strong>Writing replaces; appending adds.</strong>
 <code>WriteLines</code> overwrites whatever was there before with your whole
 list. <code>AppendLine</code> leaves the file alone and tacks one more line
-onto the end. Handy for logs, where you want to keep adding without rereading
-and rewriting the lot each time.</li>
+onto the end. If the last line has no newline, one goes first, so the new
+line starts on a line of its own. Handy for logs, where you want to keep
+adding without rereading and rewriting the lot each time.</li>
 <li><strong>These words touch the outside world.</strong> Like
 <code>Print</code> and <code>Input</code>, reading and writing files are
 effectful: they do not only compute a value, they change what is on disk. Keep
@@ -112,7 +121,7 @@ the rest stay pure.</li>
 </ul>
 
 <h2 id="builtins">Builtins</h2>
-<p class="tag">The nine whole-file words the runtime dispatches: not
+<p class="tag">The eleven whole-file words the runtime dispatches: not
 defined here, documented here</p>
 <p>These are not <code>file</code>'s <code>Def</code>s. The engine dispatches
 them (runs them itself) and a <code>Def</code> whose name is a
@@ -122,12 +131,20 @@ belong to. A reader who opens the files machine looking for
 <code>ReadFile</code> should find it here, rather than be expected to know that
 <a href="../spec.html#word-reference">the flat reference</a> exists. They need
 no <code>Include</code>: a builtin is callable from any program. The
-same nine are documented word for word in
+same eleven are documented word for word in
 <code>machines/file.shoddy</code>'s own header block.</p>
 <p><strong>No handles: a text file is read or written whole.</strong> A handle
 is the open-file ticket other languages make you hold and give back; there is
 none here. Paths resolve against the working directory (the folder the
-program was started in), and every one of these is effectful.</p>
+program was started in), and every one of these is effectful. When a host
+gives the run a file root, a relative path is taken against the root instead,
+and a path that lands outside the root, by <code>..</code>, by an absolute
+path or through a symbolic link, is refused, as is an empty path: an aborting
+word stops with <code>WORD: 'path' is outside the file root</code>, and a
+guarded word answers <code>OUTSIDE THE FILE ROOT</code> or False. A run
+without the <code>file</code> capability stops an aborting word, and a
+guarded word answers <code>FILE IS NOT GRANTED</code> or False
+(<a href="../spec.html#capabilities">spec &sect;10.1</a>).</p>
 <p><strong>The <code>Try*</code> words are not duplicates</strong>, and the
 reason is the shape of error handling in this language. Shoddy has no
 catchable errors, so an aborting word cannot be asked "would this work?" The
@@ -141,29 +158,31 @@ there when you ask can be locked by the time a delete lands.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>ReadFile(path)</td><td>The whole file as one string, newlines and all.
-Aborts if the path cannot be read. <code>ReadLines</code> below is the one
-that splits it.</td></tr>
+Aborts if the path cannot be read, and with
+<code>READFILE: not valid UTF-8: path</code> if its bytes are not UTF-8.
+<code>ReadLines</code> below is the one that splits it.</td></tr>
 <tr><td>TryReadFile(path)</td><td>The same read with the failure
 <em>reported</em> rather than fatal: <code>Ok(text)</code>, or
 <code>Err(why, 0)</code>. The <code>why</code> is
 <code>CANNOT READ 'path' (&hellip;)</code> ending in one of <code>NO SUCH FILE</code>,
-<code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code> or
-<code>UNREADABLE</code>, a closed set of Shoddy's own, never the host
+<code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code>,
+<code>UNREADABLE</code>, <code>NOT VALID UTF-8</code>,
+<code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>, a closed set of Shoddy's own, never the host
 platform's exception text, which varies by OS and locale. <code>At</code> is
 <code>0</code>: a failure to open a file has no position <em>in</em> it. It
 answers a <code>Result</code> rather than a Boolean because, unlike
 <code>TryWriteFile</code>, it has a payload to carry on success.</td></tr>
-<tr><td>TryReadLines(path)</td><td>The file as its lines, read natively one
-line at a time: <code>Ok(lines)</code>, a <code>List Of String</code>, or the
+<tr><td>TryReadLines(path)</td><td>The file as its lines:
+<code>Ok(lines)</code>, a <code>List Of String</code>, or the
 same <code>Err(why, 0)</code> that <code>TryReadFile</code> answers. A line
 ends at <code>\n</code>, <code>\r\n</code> or a bare <code>\r</code>, so a
 file written on Windows reads back the same as one written anywhere else; a
 final newline closes the last line rather than opening an empty one; an empty
 file is <code>Ok({ })</code>. <code>ReadLines</code> below is the aborting
 form, defined over this one. It is a builtin and not a <code>Def</code>
-because a line-oriented read belongs beside <code>TryReadFile</code>: one
-pass over the file, the same root guard and the same <code>Err</code>
-phrases, rather than a whole-file read split afterwards.</td></tr>
+because a line-oriented read belongs beside <code>TryReadFile</code>: the
+same decoding, the same root guard and the same <code>Err</code> phrases, and
+one rule for what a line is.</td></tr>
 </table>
 
 <h3>Writing</h3>
@@ -175,15 +194,34 @@ replacing whatever was there. Aborts on failure.</td></tr>
 success rather than aborting. A Boolean and not a <code>Result</code>: a write
 has nothing to hand back.</td></tr>
 <tr><td>AppendFile(path, s)</td><td>Add the string to the end of
-<code>path</code>, creating the file if it is not there. Aborts on failure,
-and has no guarded twin.</td></tr>
+<code>path</code>, creating the file if it is not there. Aborts on
+failure.</td></tr>
+<tr><td>TryAppendFile(path, s)</td><td>The same append with the failure
+<em>reported</em>, answering a <code>Result Of Number</code>:
+<code>Ok(n)</code>, the count of bytes added, or
+<code>Err(why, 0)</code> where <code>why</code> is
+<code>CANNOT WRITE 'path' (&hellip;)</code> ending in one of
+<code>NO SUCH FOLDER</code>, <code>IS A DIRECTORY</code>,
+<code>ACCESS DENIED</code>, <code>UNWRITABLE</code>,
+<code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>. The file is opened to
+add to and is never read and written back, so a file that cannot be written
+is left as it was.</td></tr>
+<tr><td>TryAppendLine(path, s)</td><td><code>TryAppendFile</code> for one
+line: <code>s</code> and a newline. It answers a <code>Result Of Number</code>,
+with the same <code>Ok(n)</code> and the same <code>Err</code> reasons as
+<code>TryAppendFile</code>. When the file's last line has no newline,
+one goes first, so the new line starts on a line of its own. A line that holds
+a newline stops the program with
+<code>TRYAPPENDLINE: the line holds a line end</code>.</td></tr>
 </table>
 
 <h3>Asking and removing</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>FileExists(path)</td><td>Whether there is a readable file at
-<code>path</code>. A directory answers False. Not a pre-flight for the
+<tr><td>FileExists(path)</td><td>Whether there is a file at
+<code>path</code>. It does not test whether the file can be read or
+written. A directory answers False, and so do a path outside the file root and
+a run without the <code>file</code> capability. Not a pre-flight for the
 aborting words; see above.</td></tr>
 <tr><td>DeleteFile(path)</td><td>Delete the file at <code>path</code>. A
 missing file aborts.</td></tr>
@@ -205,10 +243,17 @@ the same as any other, a single trailing newline is dropped, an empty file
 gives you an empty list, and a file of any length loads.</td></tr>
 <tr><td>WriteLines(path, xs)</td><td>Writes the list of strings <code>xs</code>
 to the file at <code>path</code>, one line each, with a newline after every
-line (including the last). Overwrites whatever was there before.</td></tr>
+line (including the last). Overwrites whatever was there before. The empty
+list writes an empty file, and a line that holds a newline stops the
+program.</td></tr>
 <tr><td>AppendLine(path, s)</td><td>Adds the single string <code>s</code> as a
-new line at the end of the file at <code>path</code>, followed by a newline.
-Leaves the existing contents untouched. Good for growing a log.</td></tr>
+new line at the end of the file at <code>path</code>, followed by a newline:
+<code>TryAppendLine</code> with its failure made fatal. Leaves the existing
+contents untouched, and puts a newline first when the last line has none.
+Good for growing a log.</td></tr>
+<tr><td>AppendLineWhy(r)</td><td>Why a <code>TryAppendLine</code> or
+<code>TryAppendFile</code> failed: the reason its <code>Err</code> carries,
+or <code>""</code> when it answered <code>Ok</code>.</td></tr>
 </table>
 
 

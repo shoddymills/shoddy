@@ -29,6 +29,10 @@ public static class MillVerbs
     /// positional command/file parse.</summary>
     public sealed class Options
     {
+        /// <summary>--allow-net: `run` grants the program the network,
+        /// and `weave` fixes the grant into the woven program's own
+        /// Main. The mill's only grant flag.</summary>
+        public bool AllowNet;
         public bool LintOff;
         public bool LintVerbose;
         /// <summary>--no-window: the full mill opens every scribbler
@@ -63,28 +67,25 @@ public static class MillVerbs
         return 0;
     }
 
-    /// <summary>Strip the flags common to every verb, recording them in
+    /// <summary>Strip the mill's own flags, recording them in
     /// <paramref name="opt"/> so they never disturb the positional
-    /// command/file parsing, nor a program's own arguments.</summary>
+    /// command/file parsing.
+    ///
+    /// For `run`, named or implied, the mill's flags come before the
+    /// program file, and the file and everything after it belong to the
+    /// program: a flag written there reaches the program's Args unchanged
+    /// and does nothing to the mill. So `mill run prog.shoddy --allow-net`
+    /// runs with the network off and hands the program `--allow-net`.
+    /// Every other verb takes its flags anywhere, like a .NET tool.</summary>
     public static string[] StripFlags(string[] args, Options opt)
     {
-        // --allow-net arms the gated TCP/IP builtins for this run (and any
-        // woven program it spawns in-process) by setting the ambient switch
-        // the Engine reads at construction.
-        if (args.Contains("--allow-net"))
-        {
-            Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", "1");
-            args = args.Where(a => a != "--allow-net").ToArray();
-        }
-
-        opt.NoWindow = args.Contains("--no-window");
-
         // The linter is on by default; --no-lint (or SHODDY_LINT=0) silences
         // the warnings. The unknown-word error is a correctness error — the
         // program would die at runtime anyway — and no flag silences it.
-        opt.LintOff = args.Contains("--no-lint") ||
-            Environment.GetEnvironmentVariable("SHODDY_LINT") == "0";
-        opt.LintVerbose = args.Contains("--lint-verbose");
+        opt.LintOff = Environment.GetEnvironmentVariable("SHODDY_LINT") == "0";
+
+        bool running = args.Length == 0 ||
+            args[0] is not ("lex" or "check" or "weave" or "machine" or "gen" or "manifest" or "library" or "dap");
 
         // --lib PATH and --libsrc DIR, repeatable; a value may carry
         // several joined with ';' as MSBuild joins an item list. --lib
@@ -92,10 +93,18 @@ public static class MillVerbs
         // folder, so a file reached there by relative path counts as a
         // machine. A build passes both for every library it references.
         var kept = new List<string>();
-        for (int i = 0; i < args.Length; i++)
+        int i = 0;
+        if (running && args.Length > 0 && args[0] == "run") { kept.Add("run"); i = 1; }
+        for (; i < args.Length; i++)
         {
             string a = args[i];
-            if (a is "--no-window" or "--no-lint" or "--lint-verbose") continue;
+            switch (a)
+            {
+                case "--allow-net": opt.AllowNet = true; continue;
+                case "--no-window": opt.NoWindow = true; continue;
+                case "--no-lint": opt.LintOff = true; continue;
+                case "--lint-verbose": opt.LintVerbose = true; continue;
+            }
             string? listed = null;
             List<string>? into = null;
             if (a is "--lib" or "--libsrc")
@@ -119,6 +128,14 @@ public static class MillVerbs
                 foreach (string p in listed.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     into!.Add(Path.GetFullPath(p));
                 continue;
+            }
+            if (running)
+            {
+                // --perch PORT stays for Parse. Anything else is the
+                // program file: it and all after it are the program's.
+                if (a == "--perch" && i + 1 < args.Length) { kept.Add(a); kept.Add(args[++i]); continue; }
+                kept.AddRange(args[i..]);
+                break;
             }
             kept.Add(a);
         }
@@ -221,9 +238,9 @@ public static class MillVerbs
     public static int Usage()
     {
         Console.Error.WriteLine(
-            "usage: mill [run] FILE.shoddy [program args...]\n" +
+            "usage: mill [run] [--allow-net] [--no-window] FILE.shoddy [program args...]\n" +
             "       mill dap                 the debug adapter, for an editor (full mill)\n" +
-            "       mill weave FILE.shoddy [-o DIR]\n" +
+            "       mill weave [--allow-net] FILE.shoddy [-o DIR]\n" +
             "       mill machine [--debug] LIB.shoddy [-o DIR|FILE.dll]\n" +
             "       mill library [--debug] FOLDER... -o FILE.dll [--sources REL]\n" +
             "       mill gen FILE.shoddy\n" +
@@ -293,7 +310,7 @@ public static class MillVerbs
                 string outDir = cmd.Flag("-o", "--out")
                     ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(cmd.File))!, DefaultOutDir);
                 string outDll = Path.Combine(outDir, Path.GetFileNameWithoutExtension(cmd.File) + ".dll");
-                Weaver.Weave(prog, outDll, machines.Machines);
+                Weaver.Weave(prog, outDll, machines.Machines, allowNet: opt.AllowNet);
                 int n = Weaver.LibrariesOf(machines.Machines).Count();
                 string via = n > 0 ? $" (against {n} librar{(n == 1 ? "y" : "ies")})" : "";
                 Console.Error.WriteLine(

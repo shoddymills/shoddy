@@ -176,17 +176,6 @@ public sealed class Blob
         return flat;
     }
 
-    /// <summary>The bytes as text, one character for each byte.</summary>
-    public string ToLatin1() => string.Create(Length, this, static (text, blob) =>
-    {
-        int at = 0;
-        foreach (byte[] block in blob.blocks)
-        {
-            Encoding.Latin1.GetChars(block, text.Slice(at));
-            at += block.Length;
-        }
-    });
-
     public void WriteTo(Stream target)
     {
         foreach (byte[] block in blocks) target.Write(block, 0, block.Length);

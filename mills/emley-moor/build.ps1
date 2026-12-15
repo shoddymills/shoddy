@@ -48,8 +48,10 @@ try {
             exit $LASTEXITCODE
         }
         'build' {
-            Invoke-Weave emley-moor.shoddy
-            Write-Host 'woven into bin/ - run with: dotnet bin/emley-moor.dll (needs SHODDY_ALLOW_NET=1)'
+            Assert-Mill
+            Invoke-Native { & $Mill weave --allow-net emley-moor.shoddy }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Host 'woven into bin/ - run with: dotnet bin/emley-moor.dll'
         }
         'clean' {
             if (Test-Path bin) { Remove-Item -Recurse -Force bin }

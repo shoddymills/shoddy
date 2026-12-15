@@ -32,9 +32,13 @@ public interface IAudioSink : IDisposable
 
     /// <summary>Append PCM to the voice's queue, to sound back-to-back
     /// after whatever is already queued — starting the voice if its
-    /// queue had run dry. Finished queue entries are reclaimed here.</summary>
-    void Queue(int voice, short[] pcm, int sampleRate, double gain);
+    /// queue had run dry. Finished queue entries are reclaimed here. A
+    /// queued entry has no gain of its own: it plays at the voice's
+    /// gain as it is when the entry sounds.</summary>
+    void Queue(int voice, short[] pcm, int sampleRate);
 
+    /// <summary>The voice's gain from now on: for what is sounding and
+    /// for everything still waiting in its queue.</summary>
     void SetGain(int voice, double gain);
 
     /// <summary>Retune in place, no re-attack: pitch is a multiplier on

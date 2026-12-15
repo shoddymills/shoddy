@@ -126,19 +126,23 @@ public class BytesTests
         => Assert.Contains("BYTESJOIN: the result would be 268435457 bytes, and the limit is " + Limit,
                            Fails($"Print(BytesLen(BytesJoin(BytesNew({Limit}, 0), BytesNew(1, 0))))"));
 
-    // ---- S1.4 text, one character for each byte ---------------------------
+    // ---- S1.4 text as UTF-8 -----------------------------------------------
 
     [Fact]
-    public void S1_4_ACharacterAbove255StopsBytesOfText()
-        => Assert.Contains("BYTESOFTEXT: character 2 has code 256, which is above 255",
-                           Fails("Print(BytesLen(BytesOfText(FromCodes({ 65, 256 }))))"));
+    public void S1_4_BytesOfTextGivesTheUtf8Bytes()
+        => Assert.Equal("Array(65, 195, 169, 240, 159, 152, 128)\n",
+                        Runs("Print(BytesArray(BytesOfText(FromCodes({ 65, 233, 128512 }))))"));
+
+    [Fact]
+    public void S1_4_BytesThatAreNotUtf8StopBytesText()
+        => Assert.Contains("BYTESTEXT: not valid UTF-8", Fails("Print(BytesText(BytesOf({ 72, 233 })))"));
 
     [Fact]
     public void S1_4_AFileReadAsTextAndAsBytesHoldsTheSameBytes()
     {
-        string path = Path.Combine(TempDir(), "every.bin");
-        File.WriteAllBytes(path, EveryByte());
-        Assert.Equal("True\n258\n", Runs(
+        string path = Path.Combine(TempDir(), "hello.txt");
+        File.WriteAllBytes(path, "HELLO\r\n"u8.ToArray());
+        Assert.Equal("True\n7\n", Runs(
             $"Let p = \"{Esc(path)}\"",
             "Print(BytesOfText(ReadFile(p)) = ReadBytes(p))",
             "Print(BytesLen(ReadBytes(p)))"));
@@ -465,28 +469,26 @@ public class BytesTests
         finally { Console.SetError(oldErr); }
     }
 
-    /// <summary>Weave and run with the file root set the way a host sets
-    /// it, and the working directory at the root.</summary>
+    /// <summary>Weave and run with the file root in the grants the way a
+    /// host gives it, and the working directory at the root.</summary>
     static (int Exit, string Out, string Err) Execute(string root, string src)
     {
         string file = WriteTemp(src);
-        string? wasRoot = Environment.GetEnvironmentVariable(FileRoot.Variable);
         string wasCwd = Directory.GetCurrentDirectory();
         var err = new StringWriter();
         TextWriter oldErr = Console.Error;
         Console.SetError(err);
         try
         {
-            Environment.SetEnvironmentVariable(FileRoot.Variable, root);
             Directory.SetCurrentDirectory(root);
             var prog = Parser.Parse(Lexer.ReadProgram(file));
             var output = new StringWriter();
-            int exit = Weaver.Execute(prog, null, output, TextReader.Null, Array.Empty<string>());
+            int exit = Weaver.Execute(prog, null, output, TextReader.Null, Array.Empty<string>(),
+                                      new Grants(Grants.Names, root));
             return (exit, output.ToString(), err.ToString());
         }
         finally
         {
-            Environment.SetEnvironmentVariable(FileRoot.Variable, wasRoot);
             Directory.SetCurrentDirectory(wasCwd);
             Console.SetError(oldErr);
         }

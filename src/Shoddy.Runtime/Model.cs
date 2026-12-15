@@ -293,8 +293,16 @@ public sealed class Value
     // once, so short strings never carry a tree.
     string? str;
     Rope? rope;
+    // The number of code points, worked out once (Text.Count) and kept.
+    // -1 until first asked. It equals StrLength exactly when the text
+    // holds no character above U+FFFF.
+    int cpLen = -1;
 
     public const int RopeThreshold = 64;
+
+    /// <summary>The longest string the runtime can hold, in UTF-16 units.
+    /// An &amp; past it stops the program.</summary>
+    public const int MaxStrLength = 0x3FFFFFDF;
 
     /// <summary>The text. On a rope the first read flattens it; every
     /// later read is the stored string.</summary>
@@ -307,6 +315,7 @@ public sealed class Value
             Rope? r = rope;
             if (r == null) return str;    // flattened by another thread between the two reads
             s = r.Flatten();
+            cpLen = r.CpLength;
             str = s;                      // the text first, then the operands go, so a
             rope = null;                  // reader that sees no rope sees the text
             return s;
@@ -315,6 +324,19 @@ public sealed class Value
 
     /// <summary>How long the text is, without flattening a rope.</summary>
     public int StrLength => str?.Length ?? rope!.Length;
+
+    /// <summary>How many characters (code points) the text holds, without
+    /// flattening a rope.</summary>
+    public int CpLength
+    {
+        get
+        {
+            if (cpLen >= 0) return cpLen;
+            Rope? r = rope;
+            if (r != null) return r.CpLength;
+            return cpLen = Text.Count(str!);
+        }
+    }
 
     internal string? FlatText => str;
     internal Rope? Pending => rope;
@@ -340,8 +362,9 @@ public sealed class Value
         OfCQuot(id, Cell.FromItems(items), body);
     /// <summary>A list of data. Its head cell is its identity, so a list
     /// and its own Rest are different lists and two Rests of one list are
-    /// the same list.</summary>
-    public static Value OfList(Cell list) => new() { T = VType.Quot, CId = list, List = list };
+    /// the same list. Each cell is made with its own list value, so this
+    /// allocates nothing.</summary>
+    public static Value OfList(Cell list) => list.AsList;
     public static Value OfRec(TypeDef t, Value[] fields) => new() { T = VType.Rec, RType = t, Elems = fields };
     public static Value OfArr(Value[] elems) => new() { T = VType.Arr, Elems = elems };
     public static Value OfScribbler(ScribblerHandle h) => new() { T = VType.Scribbler, Scribbler = h };
@@ -401,6 +424,10 @@ public sealed class Cell
     /// <summary>Does this head, or any after it, hold a code item? `=`
     /// reads it once to decide identity-or-structure in O(1).</summary>
     public readonly bool AnyCode;
+    /// <summary>The list that starts at this cell, as a value. It is made
+    /// with the cell, so Rest, Drop and a pattern's tail hand back a cell
+    /// that already exists and allocate nothing.</summary>
+    public readonly Value AsList;
 
     // The index: one object holding the array and this cell's place in
     // it, so a reader on another thread (a machine constant is shared)
@@ -413,10 +440,11 @@ public sealed class Cell
         public Spine(Cell[] cells, int at) { Cells = cells; At = at; }
     }
 
-    Cell() { }
+    Cell() { AsList = new Value { T = VType.Quot, CId = this, List = this }; }
 
     public Cell(QItem head, Cell tail)
     {
+        AsList = new Value { T = VType.Quot, CId = this, List = this };
         Head = head;
         Tail = tail;
         Length = tail.Length + 1;
@@ -539,12 +567,16 @@ public sealed class Rope
     public readonly Value Left;
     public readonly Value Right;
     public readonly int Length;
+    /// <summary>The code points of both operands. No string holds a lone
+    /// surrogate, so the count of a join is the sum of the counts.</summary>
+    public readonly int CpLength;
 
     public Rope(Value left, Value right)
     {
         Left = left;
         Right = right;
         Length = left.StrLength + right.StrLength;
+        CpLength = left.CpLength + right.CpLength;
     }
 
     /// <summary>One pass, left to right, into a string of the known
@@ -723,6 +755,11 @@ public sealed class ShoddyProgram
     public readonly List<TypeDef> Types = new();
     public readonly Dictionary<string, Quot> Defs = new();   // keys folded
     public Quot? InitQuot;      // top-level Lets, run once before Main
+
+    /// <summary>The file the program was built from, as its nodes name it.
+    /// A stop in any other file names that file. Null when the main file
+    /// holds nothing but Includes.</summary>
+    public string? MainFile;
 
     /// <summary>Each Def's header as written, keyed as Defs is.</summary>
     public readonly Dictionary<string, DefSig> DefSigs = new();

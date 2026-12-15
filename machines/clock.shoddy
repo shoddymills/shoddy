@@ -5,17 +5,19 @@ Rem Capability: clock
 Rem ==================================================================
 Rem clock.shoddy — Shoddy standard library: time
 Rem
-Rem The window-independent timing layer over the Ticks/Sleep/Clock
-Rem builtins, usable by any console program — the builtins are callable
+Rem The window-independent timing layer over the Ticks, Sleep, Clock and
+Rem ClockUtc builtins, usable by any console program — the builtins are callable
 Rem without including anything; this machine is the derived layer, the
 Rem way vt100.shoddy is derived from Chr.
 Rem
 Rem Ticks() and Clock() are deliberately different clocks. Ticks() is
 Rem for MEASURING — frame pacing, deltas, benchmarks — monotonic
-Rem milliseconds since program start, and the only clock animation may
-Rem use. Clock() is for STAMPING — logs, filenames — a 7-element Array
-Rem [year, month, day, hour, minute, second, ms] of wall-clock time,
-Rem which jumps whenever the OS adjusts system time.
+Rem milliseconds from an origin that means nothing, so only the
+Rem difference between two readings has a meaning; it is the only clock
+Rem animation may use. Clock() is for STAMPING — logs, filenames — a
+Rem 7-element Array [year, month, day, hour, minute, second, ms] of
+Rem local wall-clock time, which jumps whenever the OS adjusts system
+Rem time. ClockUtc() is the same in UTC.
 Rem
 Rem Includes julian.shoddy for ONE word: ClockDate, the bridge from
 Rem "now" to the pure calendar. Every date computation — serials,
@@ -26,8 +28,8 @@ Rem direction is load-bearing: clock includes julian and never the
 Rem other way round, so fin, geo and ephemeris can compute with dates
 Rem while staying out of the capability system entirely.
 Rem
-Rem No Def here may be named Ticks, Sleep, or Clock — a Def silently
-Rem shadows a builtin.
+Rem No Def here may be named Ticks, Sleep, Clock or ClockUtc: a Def
+Rem whose name is a builtin is refused.
 Rem ==================================================================
 
 Rem ---- the builtins this machine is built on -------------------------
@@ -38,11 +40,13 @@ Rem where a reader goes looking for them. The flat reference is section
 Rem 10 of docs/spec.html, and the stack effects below are the ones the
 Rem compiler's own Effects.cs table declares.
 Rem
-Rem All three are effectful — they read or yield to the world.
+Rem All four are effectful — they read or yield to the world.
 
 Rem Ticks() As Number                                 ( -- ms )
-Rem     Monotonic milliseconds since the program started, fractional.
-Rem     The clock for MEASURING: frame pacing, deltas, benchmarks — and
+Rem     Monotonic milliseconds, fractional, from an origin that means
+Rem     nothing: only the difference between two readings has a meaning,
+Rem     and a later reading is never below an earlier one. The clock for
+Rem     MEASURING: frame pacing, deltas, benchmarks — and
 Rem     the only one animation may use, because it never jumps. Elapsed
 Rem     and TimeIt below are the ordinary ways to reach it.
 
@@ -53,13 +57,19 @@ Rem     tries so a non-blocking socket or a scribbler window does not
 Rem     spin a core; SleepUntil below is the deadline form.
 
 Rem Clock() As Array Of Number                        ( -- parts )
-Rem     Wall-clock now, as a 7-element ARRAY: year, month, day, hour,
+Rem     Local wall-clock now, in the time zone the computer is set to,
+Rem     as a 7-element ARRAY: year, month, day, hour,
 Rem     minute, second, millisecond. The clock for STAMPING — logs,
 Rem     filenames — and NOT for measuring: it jumps whenever the
 Rem     operating system adjusts system time, which is the whole reason
 Rem     Ticks exists separately. It is a flat Array rather than a record
 Rem     because a builtin cannot reach a Type; Stamp and the words below
-Rem     lift it into readable shapes.
+Rem     lift it into readable shapes, in local time.
+
+Rem ClockUtc() As Array Of Number                     ( -- parts )
+Rem     Wall-clock now in UTC, as the same 7-element ARRAY Clock gives.
+Rem     For stamps that must agree between computers in different
+Rem     time zones. DateOf and TimeOf format it as they format Clock.
 
 Rem ---- this machine's own words --------------------------------------
 

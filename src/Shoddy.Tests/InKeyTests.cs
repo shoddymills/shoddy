@@ -8,36 +8,32 @@ using Shoddy.Runtime;
 namespace Shoddy.Tests;
 
 /// <summary>
-/// The INKEY builtin on its redirected-input path: when the engine's
-/// reader is not the live console, InKey consumes one pending character
-/// per call and reports "" at end of input — which is what makes
-/// key-driven programs testable headless (feed a StringReader). One
-/// deliberate exception: an ESC immediately followed by a pending 'O'
-/// or '[' is assembled into the whole three-character sequence, because
-/// that is exactly what the live-console path delivers for an arrow or
-/// PF key and the docs promise the same string on every path — a piped
-/// host enqueues "\x1bOC" atomically and the game's EvalKey must see
-/// it as one keystroke, not three.
+/// The INKEY builtin on its redirected-input path, run through a whole
+/// woven program: when the engine's reader is not the live console, InKey
+/// gives one key per call as the spec's key table lists it, and Chr(4)
+/// at the end of the input, which is what makes key-driven programs
+/// testable headless (feed a StringReader). An escape sequence is one
+/// key in the table's one form, whichever form the terminal sent.
 /// </summary>
 public class InKeyTests
 {
     [Fact]
-    public void ConsumesOneCharPerCallThenReportsEmpty()
+    public void ConsumesOneKeyPerCallThenReportsTheEnd()
     {
-        // three calls against two fed characters: "a", "b", then ""
+        // three calls against two fed characters: "a", "b", then Chr(4)
         string output = Run(
-            "Def Main()\n    Print(InKey() & InKey() & \"|\" & InKey() & \"|\")\n",
+            "Def Main()\n    Print(InKey() & InKey() & \"|\" & Str(Asc(InKey())) & \"|\")\n",
             "ab");
-        Assert.Equal("ab||\n", output);
+        Assert.Equal("ab|4|\n", output);
     }
 
     [Fact]
-    public void ReportsEmptyAtEndOfInputWithoutBlocking()
+    public void ReportsTheEndOfInputWithoutBlocking()
     {
         string output = Run(
-            "Def Main()\n    Print(\"got[\" & InKey() & \"]\")\n",
+            "Def Main()\n    Print(\"got[\" & Str(Asc(InKey())) & \"]\")\n",
             "");
-        Assert.Equal("got[]\n", output);
+        Assert.Equal("got[4]\n", output);
     }
 
     [Fact]
@@ -52,10 +48,11 @@ public class InKeyTests
     }
 
     [Fact]
-    public void CsiArrowFormArrivesWholeToo()
+    public void CsiArrowFormArrivesWholeInTheTablesForm()
     {
+        // ESC [ D, the arrow's normal-mode form, is the same key as ESC O D
         string output = Run(
-            "Def Main()\n    Let k = InKey()\n    If k = Chr(27) & \"[D\" Then\n        Print(\"whole\")\n    Else\n        Print(\"split\")\n",
+            "Def Main()\n    Let k = InKey()\n    If k = Chr(27) & \"OD\" Then\n        Print(\"whole\")\n    Else\n        Print(\"split\")\n",
             "\x1b[D");
         Assert.Equal("whole\n", output);
     }
@@ -70,14 +67,14 @@ public class InKeyTests
     }
 
     [Fact]
-    public void EscapeBeforeAnOrdinaryCharacterSwallowsNothing()
+    public void EscapeWithACharacterStraightAfterIsOneUnknownKey()
     {
-        // ESC then q is two keystrokes, not a sequence — the assembly
-        // triggers only on the O / [ introducers a terminal really sends
+        // ESC then q together is what a terminal sends for Alt+Q, a key
+        // the table does not list: one unknown key, then the end
         string output = Run(
-            "Def Main()\n    Let a = InKey()\n    Let b = InKey()\n    Print(Str(Len(a)) & b)\n",
+            "Def Main()\n    Let a = InKey()\n    Let b = InKey()\n    Print(Ifte(a = Chr(27) & \"?\", \"unknown\", \"other\") & Str(Asc(b)))\n",
             "\x1bq");
-        Assert.Equal("1q\n", output);
+        Assert.Equal("unknown4\n", output);
     }
 
     // ---- helper --------------------------------------------------------

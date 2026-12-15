@@ -21,13 +21,13 @@ Rem THE CAPABILITY, and this is the one the tree used to record as
 Rem decisive: "--allow-net is not something a session can obtain half
 Rem way through". True, and it does not follow that nothing can be
 Rem bridged. A mill STARTED with the flag has the capability; what was
-Rem missing was a way to ASK, since every socket builtin begins by
-Rem aborting when the network is off. NETALLOWED is that question, and
+Rem missing was a way to ASK, since every plain socket builtin begins
+Rem by aborting when net is not granted. NETALLOWED is that question, and
 Rem TRYTCPREQUEST reports the same fact as an ordinary refusal.
 Rem
 Rem THE ABORTS, which turned out to be the real obstacle and the largest
-Rem one. TCPSEND and TCPRECV die eight ways between them on plain
-Rem network faults, and TCPSECURE takes the handle with it on a failed
+Rem one. TCPSEND and TCPRECV stop on ordinary network faults, and
+Rem TCPSECURE takes the handle with it on a failed
 Rem handshake. A bridge built from guarded PARTS would be a socket that
 Rem must be closed on each of a dozen error paths and leaked on the one
 Rem that was missed. TRYTCPREQUEST guards the WHOLE conversation
@@ -44,7 +44,8 @@ Rem
 Rem AND RECVALL WOULD HANG, which at a prompt is worse than aborting. It
 Rem polls until the peer closes, and a keep-alive server never does, so
 Rem a session would sit there with no way back. The runtime's read is
-Rem bounded by a deadline and gives back what it has.
+Rem bounded by one deadline of 30 seconds, and a reply that has not
+Rem ended by then is the refusal TIMED OUT, never a part of the reply.
 Rem
 Rem ---- WHAT IS NOT BRIDGED ------------------------------------------
 Rem
@@ -167,7 +168,7 @@ Rem the host's fault. The runtime reports it too; this one names the
 Rem remedy, which the runtime is not the place to do.
 Def NsAsked(word As String, host As String, port As Number, secure As Boolean, msg As String) As RckWork
     If Not NetAllowed() Then
-        RckWorkBad(word & ": THE NETWORK IS OFF. START THE MILL WITH --allow-net")
+        RckWorkBad(word & " NEEDS THE NET CAPABILITY, WHICH THIS HOST DID NOT GRANT. RUN OR WEAVE THE PROGRAM WITH --allow-net")
     Else
         NsAnswered(word, TryTcpRequest(host, port, secure, msg))
 

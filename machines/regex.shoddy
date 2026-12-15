@@ -7,7 +7,7 @@ Rem
 Rem A pattern is READ ONCE into a compiled program and matched many
 Rem times. RxRead parses the pattern to a tree, the tree is compiled to
 Rem a small instruction program, and the program is run over a subject
-Rem by a virtual machine that advances one code unit at a time and
+Rem by a virtual machine that advances one character at a time and
 Rem NEVER BACKTRACKS.
 Rem
 Rem     Select Case RxRead("([0-9]+)-([0-9]+)", RxNoOpts())
@@ -56,15 +56,14 @@ Rem     both of which must count zero in this file — are necessary and
 Rem     NOT sufficient; THIS is the rest of the totality argument, and no
 Rem     grep can check it.
 Rem
-Rem   * THE CHARACTER DOMAIN IS UTF-16 CODE UNITS, CLASSED AS ASCII.
-Rem     Subjects and patterns are indexed by code unit, matching Len,
-Rem     Mid, Instr and Codes in the runtime, so a non-BMP character is
-Rem     two code units and a dot matches one of them. The digit class is
+Rem   * THE CHARACTER DOMAIN IS CODE POINTS, CLASSED AS ASCII.
+Rem     Subjects and patterns are indexed by code point, matching Len,
+Rem     Mid, Instr and Codes in the runtime, so a character above U+FFFF
+Rem     is one character and a dot matches it whole. The digit class is
 Rem     0-9; the word class adds A-Z a-z and underscore; the space class
 Rem     is tab LF VT FF CR space. Case folding maps A-Z to a-z and
-Rem     nothing else — which is exactly what the runtime's own Upper and
-Rem     Lower do, so no Turkish-dotless caveat is needed here because no
-Rem     such folding is claimed.
+Rem     nothing else. Upper and Lower map every letter, so a pattern with
+Rem     (?i) is narrower than they are, and says so here.
 Rem
 Rem   * LEFTMOST-FIRST, NOT LEFTMOST-LONGEST. Among matches starting at
 Rem     the earliest position the answer is the one a backtracker would
@@ -96,7 +95,7 @@ Rem word this machine needs is a builtin, so its "uses" table is empty
 Rem and it drags nothing into a program that reaches for it.
 Rem ==================================================================
 
-Rem ---- the code units this file names ---------------------------------
+Rem ---- the code points this file names --------------------------------
 Rem Private to this file: a top-level Let declares a value, not a word,
 Rem so nothing here crosses the manifest. Spelling them out is what lets
 Rem the parser below read as prose instead of as a table of magic
@@ -173,7 +172,7 @@ Type RxOpts
     RxDotAll As Boolean
     RxMulti  As Boolean
 
-Rem A run of code units, low and high inclusive. Over NUMBERS and not
+Rem A run of code points, low and high inclusive. Over NUMBERS and not
 Rem over one-character strings: the inner loop compares numbers, and the
 Rem subject arrives from Codes already as numbers.
 
@@ -261,11 +260,11 @@ Rem contribute ranges inside a class exactly as \d \w and \s do, with no
 Rem negation machinery in the class parser at all.
 
 Let rxDigitRs = { RxRange(48, 57) }
-Let rxNotDigitRs = { RxRange(0, 47), RxRange(58, 65535) }
+Let rxNotDigitRs = { RxRange(0, 47), RxRange(58, 1114111) }
 Let rxWordRs = { RxRange(48, 57), RxRange(65, 90), RxRange(95, 95), RxRange(97, 122) }
-Let rxNotWordRs = { RxRange(0, 47), RxRange(58, 64), RxRange(91, 94), RxRange(96, 96), RxRange(123, 65535) }
+Let rxNotWordRs = { RxRange(0, 47), RxRange(58, 64), RxRange(91, 94), RxRange(96, 96), RxRange(123, 1114111) }
 Let rxSpaceRs = { RxRange(9, 13), RxRange(32, 32) }
-Let rxNotSpaceRs = { RxRange(0, 8), RxRange(14, 31), RxRange(33, 65535) }
+Let rxNotSpaceRs = { RxRange(0, 8), RxRange(14, 31), RxRange(33, 1114111) }
 
 Rem ---- the ceilings, each named in the refusal that cites it ----------
 Rem Zero-arg Defs and not top-level Lets, because these DO cross the
@@ -290,7 +289,7 @@ Rem a{1990}b, which is the cap doing its job by never being reached.
 Def RxMaxCode() As Number
     2000
 
-Rem The pattern text, in code units. Separate from RxMaxCode because a
+Rem The pattern text, in characters. Separate from RxMaxCode because a
 Rem pattern can be long and compile to nothing — (?:) repeated is four
 Rem characters and no instructions — and because bounding the text is
 Rem what bounds the parser's own recursion.
@@ -306,7 +305,7 @@ Def RxMaxDepth() As Number
 Rem ---- reading a character, once, in one place ------------------------
 Rem THE WHOLE BOUNDS DISCIPLINE IS HERE. Nth aborts outside 1 .. n, so
 Rem every read of the pattern and of the subject goes through this word,
-Rem which answers 0 - 1 instead. A code unit is 0 .. 65535, so 0 - 1 is
+Rem which answers 0 - 1 instead. A code point is 0 .. 1114111, so 0 - 1 is
 Rem a value no character can have and no comparison below can match by
 Rem accident. Mid is deliberately not used for this: Mid CLAMPS, which
 Rem would hand back a real character for a position past the end.
@@ -368,7 +367,7 @@ Def RxShortRs(c As Number) As List Of RxRange
         Case Else
             rxNotSpaceRs
 
-Rem The control escapes. Note \0 answers 0 and 0 is a real code unit, so
+Rem The control escapes. Note \0 answers 0 and 0 is a real code point, so
 Rem the test at every call site is "is this at least 0", never "is this
 Rem true" — a NUL is not an absence here.
 
@@ -402,7 +401,7 @@ Def RxRefused(c As Number) As String
         Case 107
             "REGEX: NAMED BACKREFERENCES ARE NOT SUPPORTED. THE ENGINE DOES NOT BACKTRACK"
         Case 112, 80
-            "REGEX: UNICODE PROPERTIES ARE NOT SUPPORTED. THE DOMAIN IS UTF-16 CODE UNITS CLASSED AS ASCII"
+            "REGEX: UNICODE PROPERTIES ARE NOT SUPPORTED. THE DOMAIN IS CODE POINTS CLASSED AS ASCII"
         Case 65
             "REGEX: " & RxBs() & "A IS NOT SUPPORTED. WRITE ^ FOR THE START OF THE SUBJECT"
         Case 122, 90
@@ -416,7 +415,7 @@ Def RxRefused(c As Number) As String
         Case 78
             "REGEX: " & RxBs() & "N IS NOT SUPPORTED"
         Case 117
-            "REGEX: " & RxBs() & "u IS NOT SUPPORTED. A CODE UNIT BELOW 256 IS WRITTEN " & RxBs() & "xHH"
+            "REGEX: " & RxBs() & "u IS NOT SUPPORTED. A CODE POINT BELOW 256 IS WRITTEN " & RxBs() & "xHH"
         Case 99
             "REGEX: " & RxBs() & "cX CONTROL ESCAPES ARE NOT SUPPORTED"
         Case Else
@@ -900,7 +899,7 @@ Def RxPEscHex(cs As Array Of Number, n As Number, k As Number, g As Number) As R
     Else
         RxTook(RxLit(16 * h1 + h2), k + 4, g)
 
-Rem \0 answers a code of 0 and 0 is a real code unit, which is why the
+Rem \0 answers a code of 0 and 0 is a real code point, which is why the
 Rem test is "at least 0" and not "is true". FromCodes can build a NUL,
 Rem so a NUL is an ordinary literal here and matches like any other.
 Def RxPEsc2(cs As Array Of Number, n As Number, k As Number, g As Number, c As Number) As RxTake
@@ -1282,15 +1281,15 @@ Rem   3. A thread reaching match records its slots and CUTS EVERY
 Rem      LOWER-PRIORITY THREAD — they can only be worse under
 Rem      leftmost-first. Without this the semantics silently become
 Rem      leftmost-longest, and nothing else in the machine would say so.
-Rem   4. A thread reaching a consuming instruction tests the code unit
+Rem   4. A thread reaching a consuming instruction tests the code point
 Rem      at k; on success it goes onto the next list at pc + 1, on
 Rem      failure it dies.
 Rem   5. When the next list is empty and a match has been recorded, the
 Rem      walk stops early.
 Rem
-Rem THE WALK OVER POSITIONS AND THE WALK OVER A LIST ARE BOTH SELF-TAIL-
-Rem RECURSIVE, and neither recurses into the other, so the mill compiles
-Rem each to a loop and a long subject costs no stack. The epsilon
+Rem THE WALK OVER POSITIONS AND THE WALK OVER A LIST EACH CALL THEMSELVES
+Rem IN TAIL POSITION. Every call in tail position is a jump, so a long
+Rem subject costs no stack. The epsilon
 Rem closure is the one place that recurses, and the visited set bounds
 Rem it by the program's length.
 Rem ==================================================================
@@ -1777,12 +1776,10 @@ Def RxWbWord(nb As Boolean) As String
     Else
         "WORDB"
 
-Rem A code, and its character where that character can be shown. This is
-Rem the machine's one use of FromCodes, and it is deliberate: Chr would
-Rem answer the empty string for a NUL and the line would lie.
+Rem A code, and its character where that character can be shown.
 Def RxShowCode(c As Number) As String
     If c >= 32 And c <= 126 Then
-        Str(c) & " " & FromCodes({ c })
+        Str(c) & " " & Chr(c)
     Else
         Str(c)
 

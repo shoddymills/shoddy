@@ -10,10 +10,12 @@ Rem window opened by ScribblerOpen(width, height). This machine is the
 Rem derived layer over the Scribbler* builtins — the event decoder,
 Rem frame-timing helpers, and shape drawing built on ScribblerPixel.
 Rem
-Rem KNOWN LIMITATION: scribbler programs are `mill run` programs. A
-Rem program woven with `mill weave` and run as `dotnet FILE.dll` has no
-Rem window backend in the process, so ScribblerOpen raises there (as it
-Rem does under `mill dap`). Everything that only touches the buffer —
+Rem KNOWN LIMITATION: a window needs a host that can show it. The mill
+Rem has one under `mill run` and `mill dap`; the MAUI host shows each
+Rem window as a page; Sparky's MCP server gives a surface with no screen
+Rem that keeps a copy of each blit. A program woven with `mill weave` and
+Rem run as `dotnet FILE.dll` has no window backend in the process, so
+Rem ScribblerOpen raises there. Everything that only touches the buffer —
 Rem the drawing words below, ScribblerGetPixel, Width/Height — works
 Rem headless. ScribblerCanvas gives a scribbler with no window on any
 Rem host, so a program that only draws and saves needs no window at all.
@@ -35,8 +37,8 @@ Rem is where a reader goes looking for them. The flat reference is
 Rem section 10 of docs/spec.html, and the stack effects below are the
 Rem ones the compiler's own Effects.cs table declares.
 Rem
-Rem COORDINATES COUNT FROM 0 and are clamped to the buffer; colours are
-Rem 0 to 255 per channel. EVERY WORD LEAVES EXACTLY ONE VALUE — the
+Rem COORDINATES COUNT FROM 0, and a pixel written outside the buffer is
+Rem left out, not moved to its edge; colours are 0 to 255 per channel. EVERY WORD LEAVES EXACTLY ONE VALUE — the
 Rem mutators return the scribbler itself, which is what lets
 Rem Let sc = ... chains read functionally even though the buffer is
 Rem mutated in place.
@@ -50,17 +52,23 @@ Rem carried by a handle the way a file can.
 
 Rem ScribblerOpen(w As Number, h As Number) As Scribbler
 Rem                                                   ( w h -- sc )
-Rem     Open a window w by h pixels. Requires the window backend —
-Rem     `mill run` or `mill dap`; woven output run through bare `dotnet`
-Rem     ABORTS here. Everything that only touches the buffer works
-Rem     headless.
+Rem     Open a window w by h pixels, each side 1 to 8192. Requires the
+Rem     window backend — `mill run` or `mill dap`, or another host that
+Rem     supplies one, such as the MAUI host or Sparky; woven output run
+Rem     through bare `dotnet` ABORTS here. A program holds at most 16
+Rem     windows open at once, and a window closed by the program or by
+Rem     the user frees its place. A size out of range, a 17th window and
+Rem     a machine with no display each ABORT with a message naming the
+Rem     cause. Everything that only touches the buffer works headless.
 
 Rem ScribblerClose(sc As Scribbler) As Scribbler      ( sc -- sc )
 Rem     Shut the window.
 
 Rem ScribblerTitle(sc As Scribbler, s As String) As Scribbler
 Rem                                                   ( sc s -- sc )
-Rem     Put s in the title bar.
+Rem     Put s in the title bar. The desktop window is titled Scribbler
+Rem     until this is called. The MAUI host's page and Sparky's surface
+Rem     have no title bar for it, and there it does nothing.
 
 Rem ScribblerWidth(sc As Scribbler) As Number         ( sc -- n )
 Rem ScribblerHeight(sc As Scribbler) As Number        ( sc -- n )
@@ -84,11 +92,18 @@ Rem     a frame.
 Rem ScribblerText(sc As Scribbler, x As Number, y As Number, scale As Number, r As Number, g As Number, b As Number, s As String) As Scribbler
 Rem                                                   ( sc x y scale r g b s -- sc )
 Rem     Draw s in the built-in 8x8 font, scale times its own size. A
-Rem     scale of 1 is eight pixels tall.
+Rem     scale of 1 is eight pixels tall. Every character is drawn as
+Rem     itself: printable ASCII, Latin-1 from 160 to 191, the block
+Rem     sextants U+1FB00 to U+1FB3B with the half and full blocks U+258C,
+Rem     U+2590 and U+2588, and light box drawing U+2500 to U+253C. Any
+Rem     other character, the controls 128 to 159 among them, is blank.
+Rem     Only what falls inside the window is drawn.
 
 Rem ScribblerBlit(sc As Scribbler) As Scribbler       ( sc -- sc )
 Rem     Show what has been drawn. Until this is called the window does
 Rem     not change, which is what makes a whole frame arrive at once.
+Rem     The window shows the picture as it was at the blit, whole, even
+Rem     while the program draws the next one.
 
 Rem ScribblerSave(sc As Scribbler, path As String) As Scribbler
 Rem                                                   ( sc path -- sc )
@@ -97,13 +112,17 @@ Rem     no window consulted, so it works headless and under --no-window.
 
 Rem ScribblerPlace(sc As Scribbler, x As Number, y As Number) As Scribbler
 Rem                                                   ( sc x y -- sc )
-Rem     Ask for the window's top-left corner in desktop pixels. A window
-Rem     manager may ignore it, and nothing reads it back.
+Rem     Ask for the window's top-left corner in desktop pixels. Only the
+Rem     desktop window moves, and a window manager may ignore it there.
+Rem     The MAUI host places its pages itself, and Sparky has no screen,
+Rem     so there it does nothing. Nothing reads it back.
 
 Rem ScribblerSetInterval(sc As Scribbler, ms As Number) As Scribbler
 Rem                                                   ( sc ms -- sc )
 Rem     Ask for tick events every ms milliseconds; 0 turns them off.
-Rem     SetFps below is this in the units a frame loop thinks in.
+Rem     The interval is the nearest whole millisecond and never less
+Rem     than 1, and a negative ms ABORTS. SetFps below is this in the
+Rem     units a frame loop thinks in.
 
 Rem ScribblerPoll(sc As Scribbler) As ScribblerRaw    ( sc -- ev )
 Rem     The next pending event as the language's ScribblerRaw record —
@@ -111,11 +130,15 @@ Rem     EvKind, EvX, EvY, EvButton, EvKey, EvChar (a String), EvMods,
 Rem     EvAt — EvKind 0 meaning none. Never blocks. DecodeEvent below is
 Rem     what turns it into the ScribblerEvent type — a builtin cannot
 Rem     reach a machine's Type, so the lifting is this machine's job.
+Rem     A window holds at most 2048 waiting events. When it is full, the
+Rem     oldest event that is not a tick or a Quit is dropped to make
+Rem     room; a tick or a Quit is never dropped.
 
 Rem ScribblerWait(sc As Scribbler) As ScribblerRaw    ( sc -- ev )
 Rem     The same, but BLOCKS until an event arrives — at zero CPU, which
-Rem     is what makes an idle program idle. It ABORTS headless, since
-Rem     nothing would ever wake it.
+Rem     is what makes an idle program idle. It ABORTS headless, and on a
+Rem     window hidden by --no-window with no timer set, since nothing
+Rem     could ever wake it.
 
 Rem ---- colours and images ----
 Rem
@@ -136,9 +159,9 @@ Rem Color(r As Number, g As Number, b As Number) As Number
 Rem                                                   ( r g b -- c )
 Rem ColorA(r As Number, g As Number, b As Number, a As Number) As Number
 Rem                                                   ( r g b a -- c )
-Rem     A colour from its parts. Color sets alpha 255. Each part is cut
-Rem     toward zero and held at 0 to 255, as ScribblerPixel reads a
-Rem     channel. ColorA(0, 0, 0, 0) is 0, the see-through colour.
+Rem     A colour from its parts. Color sets alpha 255. Each part must be
+Rem     a whole number from 0 to 255, as ScribblerPixel reads a channel,
+Rem     or the program stops. ColorA(0, 0, 0, 0) is 0, the see-through colour.
 
 Rem RedOf(c As Number) As Number                      ( c -- n )
 Rem GreenOf(c As Number) As Number                    ( c -- n )
@@ -236,16 +259,18 @@ Rem a slot.
 
 Rem TryScribblerOpen(w As Number, h As Number) As Result
 Rem                                                   ( w h -- result )
-Rem     ScribblerOpen with both of its deaths reported rather than fatal
-Rem     — no window backend, and a size below 1x1 — answering Ok(slot)
-Rem     rather than the window itself.
+Rem     ScribblerOpen with its stops reported rather than fatal, each
+Rem     with its own reason — no window backend, a size below 1x1 or
+Rem     above 8192x8192, all 16 windows open, no display — answering
+Rem     Ok(slot) rather than the window itself.
 
 Rem ScribblerOf(n As Number) As Scribbler             ( n -- sc )
 Rem     The window that slot names.
 
 Rem ScribblerShut(n As Number) As Boolean             ( n -- ok )
-Rem     Close it and free the slot, answering False for one already let
-Rem     go — so closing twice cannot end a run.
+Rem     Close it, as ScribblerClose does, and free the slot, answering
+Rem     False for one already let go, by the program or by the user — so
+Rem     closing twice cannot end a run.
 
 Rem ---- this machine's own words --------------------------------------
 
@@ -314,8 +339,13 @@ Def PeekEvent(sc As Scribbler) As ScribblerEvent
 
 Rem ---- frame timing --------------------------------------------------
 
+Rem Ticks fps times a second. A rate above 1000 gives ticks 1 ms
+Rem apart, the fastest there are; a rate of 0 or less ABORTS.
 Def SetFps(sc As Scribbler, fps As Number) As Scribbler
-    ScribblerSetInterval(sc, Round(1000 / fps))
+    If fps <= 0 Then
+        Error("SETFPS: THE RATE MUST BE ABOVE 0")
+    Else
+        ScribblerSetInterval(sc, 1000 / fps)
 
 Rem The At field of e, minus prev — the frame delta, drift-free.
 Def SinceLast(e As ScribblerEvent, prev As Number) As Number
@@ -324,7 +354,14 @@ Def SinceLast(e As ScribblerEvent, prev As Number) As Number
 Rem ---- drawing -------------------------------------------------------
 Rem All implemented in Shoddy on ScribblerPixel. Every word returns the
 Rem scribbler, so drawing chains read functionally even though the
-Rem buffer mutates in place.
+Rem buffer mutates in place. Pixels outside the window are left out and
+Rem the ones inside are drawn. A colour channel outside 0 to 255 ABORTS
+Rem every word, even one that draws nothing.
+
+Rem A pixel off the buffer: drawn nowhere, but its colour is checked
+Rem as every pixel's is. A word that may draw nothing starts here.
+Def CheckColor(sc As Scribbler, r As Number, g As Number, b As Number) As Scribbler
+    ScribblerPixel(sc, -1, -1, r, g, b)
 
 Def DrawHLine(sc As Scribbler, y As Number, x0 As Number, x1 As Number, r As Number, g As Number, b As Number) As Scribbler
     Fold(Range(Min(x0, x1), Max(x0, x1)), sc, Fn(s, x) => ScribblerPixel(s, x, y, r, g, b))
@@ -332,9 +369,17 @@ Def DrawHLine(sc As Scribbler, y As Number, x0 As Number, x1 As Number, r As Num
 Def DrawVLine(sc As Scribbler, x As Number, y0 As Number, y1 As Number, r As Number, g As Number, b As Number) As Scribbler
     Fold(Range(Min(y0, y1), Max(y0, y1)), sc, Fn(s, y) => ScribblerPixel(s, x, y, r, g, b))
 
-Rem Bresenham — DrawHLine/DrawVLine alone cannot do diagonals.
+Rem Bresenham — DrawHLine/DrawVLine alone cannot do diagonals. The
+Rem walk stops when it reaches the far end, so an end that is not a
+Rem whole number ABORTS rather than walk for ever.
 Def DrawLine(sc As Scribbler, x0 As Number, y0 As Number, x1 As Number, y1 As Number, r As Number, g As Number, b As Number) As Scribbler
-    LineStep(sc, x0, y0, x1, y1, Abs(x1 - x0), -Abs(y1 - y0), StepDir(x0, x1), StepDir(y0, y1), Abs(x1 - x0) - Abs(y1 - y0), r, g, b)
+    If Not (IsWholeEnd(x0) And IsWholeEnd(y0) And IsWholeEnd(x1) And IsWholeEnd(y1)) Then
+        Error("DRAWLINE: AN END IS NOT A WHOLE NUMBER")
+    Else
+        LineStep(sc, x0, y0, x1, y1, Abs(x1 - x0), -Abs(y1 - y0), StepDir(x0, x1), StepDir(y0, y1), Abs(x1 - x0) - Abs(y1 - y0), r, g, b)
+
+Def IsWholeEnd(v As Number) As Boolean
+    v - Floor(v) = 0
 
 Def StepDir(a As Number, b As Number) As Number
     If a < b Then
@@ -354,19 +399,26 @@ Def LineStep(sc As Scribbler, x As Number, y As Number, x1 As Number, y1 As Numb
         Let ey = Ifte(e2 <= dx, ex + dx, ex)
         LineStep(s, nx, ny, x1, y1, dx, dy, sx, sy, ey, r, g, b)
 
-Rem Outline rectangle; w and h are pixel sizes (a 1x1 rect is one pixel).
+Rem Outline rectangle; w and h are pixel sizes (a 1x1 rect is one pixel,
+Rem and a width or height of 0 or less draws nothing).
 Def DrawRect(sc As Scribbler, x As Number, y As Number, w As Number, h As Number, r As Number, g As Number, b As Number) As Scribbler
-    Let s1 = DrawHLine(sc, y, x, x + w - 1, r, g, b)
-    Let s2 = DrawHLine(s1, y + h - 1, x, x + w - 1, r, g, b)
-    Let s3 = DrawVLine(s2, x, y, y + h - 1, r, g, b)
-    DrawVLine(s3, x + w - 1, y, y + h - 1, r, g, b)
+    If w <= 0 Or h <= 0 Then
+        CheckColor(sc, r, g, b)
+    Else
+        Let s1 = DrawHLine(sc, y, x, x + w - 1, r, g, b)
+        Let s2 = DrawHLine(s1, y + h - 1, x, x + w - 1, r, g, b)
+        Let s3 = DrawVLine(s2, x, y, y + h - 1, r, g, b)
+        DrawVLine(s3, x + w - 1, y, y + h - 1, r, g, b)
 
 Def FillRect(sc As Scribbler, x As Number, y As Number, w As Number, h As Number, r As Number, g As Number, b As Number) As Scribbler
-    Fold(Range(y, y + h - 1), sc, Fn(s, row) => DrawHLine(s, row, x, x + w - 1, r, g, b))
+    If w <= 0 Or h <= 0 Then
+        CheckColor(sc, r, g, b)
+    Else
+        Fold(Range(y, y + h - 1), sc, Fn(s, row) => DrawHLine(s, row, x, x + w - 1, r, g, b))
 
 Rem Midpoint circle: walk one octant, plot all eight reflections.
 Def DrawCircle(sc As Scribbler, cx As Number, cy As Number, radius As Number, r As Number, g As Number, b As Number) As Scribbler
-    CircleStep(sc, cx, cy, 0, radius, 3 - 2 * radius, r, g, b)
+    CircleStep(CheckColor(sc, r, g, b), cx, cy, 0, radius, 3 - 2 * radius, r, g, b)
 
 Def CircleStep(sc As Scribbler, cx As Number, cy As Number, x As Number, y As Number, d As Number, r As Number, g As Number, b As Number) As Scribbler
     If x > y Then
@@ -389,7 +441,7 @@ Def CirclePoints(sc As Scribbler, cx As Number, cy As Number, x As Number, y As 
     ScribblerPixel(s7, cx - y, cy - x, r, g, b)
 
 Def FillCircle(sc As Scribbler, cx As Number, cy As Number, radius As Number, r As Number, g As Number, b As Number) As Scribbler
-    Fold(Range(-radius, radius), sc, Fn(s, dy) => FillCircleRow(s, cx, cy, radius, dy, r, g, b))
+    Fold(Range(-radius, radius), CheckColor(sc, r, g, b), Fn(s, dy) => FillCircleRow(s, cx, cy, radius, dy, r, g, b))
 
 Def FillCircleRow(sc As Scribbler, cx As Number, cy As Number, radius As Number, dy As Number, r As Number, g As Number, b As Number) As Scribbler
     Let half = Floor(Sqr(radius * radius - dy * dy))
@@ -398,7 +450,7 @@ Def FillCircleRow(sc As Scribbler, cx As Number, cy As Number, radius As Number,
 Rem Open path, no closing edge.
 Def DrawPolyline(sc As Scribbler, points As List Of Point, r As Number, g As Number, b As Number) As Scribbler
     If IsEmpty(points) Then
-        sc
+        CheckColor(sc, r, g, b)
     Else
         PolylineStep(sc, First(points), Rest(points), r, g, b)
 
@@ -412,7 +464,7 @@ Def PolylineStep(sc As Scribbler, p As Point, more As List Of Point, r As Number
 Rem DrawPolyline plus the closing edge.
 Def DrawPolygon(sc As Scribbler, points As List Of Point, r As Number, g As Number, b As Number) As Scribbler
     If IsEmpty(points) Then
-        sc
+        CheckColor(sc, r, g, b)
     Else
         Let s = DrawPolyline(sc, points, r, g, b)
         Let p0 = First(points)
@@ -430,11 +482,12 @@ Rem colour. The bounds check matters: out-of-bounds reads yield 0,0,0,
 Rem which would "match" a black seed forever.
 
 Def FloodFill(sc As Scribbler, x As Number, y As Number, r As Number, g As Number, b As Number) As Scribbler
-    Let seed = ScribblerGetPixel(sc, x, y)
+    Let s0 = CheckColor(sc, r, g, b)
+    Let seed = ScribblerGetPixel(s0, x, y)
     If Nth(seed, 1) = r And Nth(seed, 2) = g And Nth(seed, 3) = b Then
-        sc
+        s0
     Else
-        FillWork(sc, { Point(x, y) }, seed, r, g, b)
+        FillWork(s0, { Point(x, y) }, seed, r, g, b)
 
 Def InBounds(sc As Scribbler, x As Number, y As Number) As Boolean
     x >= 0 And y >= 0 And x < ScribblerWidth(sc) And y < ScribblerHeight(sc)

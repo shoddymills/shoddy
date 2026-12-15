@@ -18,8 +18,9 @@ namespace Shoddy.Compiler;
 /// three mechanical sources:
 ///   1. machines carry a capability tag — a `Rem Capability: X` header
 ///      line, read textually the way docs ground truth is read;
-///   2. a builtin→capability table below, for capabilities that are
-///      engine builtins rather than machines;
+///   2. the runtime's builtin→capability table (Grants.Table), the one
+///      the engine enforces, for capabilities that are engine builtins
+///      rather than machines;
 ///   3. the body of every machine word the program calls, parsed from
 ///      the machine's source: what that body calls counts, through the
 ///      table, through further machine words, and through the tags.
@@ -38,52 +39,10 @@ namespace Shoddy.Compiler;
 /// </summary>
 public static class CapabilityLint
 {
-    /// <summary>Capabilities that are engine builtins, not machine words.
-    /// NETALLOWED is deliberately absent: asking whether the network is
-    /// armed is not using it.</summary>
-    static readonly Dictionary<string, string> BuiltinCaps = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["PRINT"] = "terminal", ["WRITE"] = "terminal", ["INPUT"] = "terminal",
-        ["INPUTLINE"] = "terminal", ["INKEY"] = "terminal",
-
-        ["TCPCONNECT"] = "net", ["TRYTCPCONNECT"] = "net", ["TRYTCPREQUEST"] = "net",
-        ["TCPLISTEN"] = "net", ["TCPACCEPT"] = "net", ["TCPSEND"] = "net",
-        ["TCPRECV"] = "net", ["TCPEOF"] = "net", ["TCPPOLL"] = "net",
-        ["TCPPEER"] = "net", ["TCPCLOSE"] = "net", ["TCPSECURE"] = "net",
-        ["TCPSENDBYTES"] = "net", ["TCPRECVBYTES"] = "net",
-
-        ["READFILE"] = "file", ["TRYREADFILE"] = "file", ["TRYREADLINES"] = "file",
-        ["WRITEFILE"] = "file",
-        ["APPENDFILE"] = "file", ["TRYWRITEFILE"] = "file", ["FILEEXISTS"] = "file",
-        ["DELETEFILE"] = "file", ["TRYDELETEFILE"] = "file",
-        ["BOPEN"] = "file", ["TRYBOPEN"] = "file", ["BCLOSE"] = "file",
-        ["SEEK"] = "file", ["BPOS"] = "file", ["BSIZE"] = "file",
-        ["BREAD"] = "file", ["BWRITE"] = "file", ["PUTSTR"] = "file", ["GETSTR"] = "file",
-        ["READBYTES"] = "file", ["TRYREADBYTES"] = "file", ["WRITEBYTES"] = "file",
-        ["TRYWRITEBYTES"] = "file", ["APPENDBYTES"] = "file",
-
-        ["CLOCK"] = "clock", ["TICKS"] = "clock", ["SLEEP"] = "clock",
-        ["RND"] = "random", ["SEED"] = "random",
-        ["SHUFFLE"] = "random", ["SAMPLE"] = "random",     // draw from RND: random.shoddy's words until lists became cells
-
-        ["SCRIBBLEROPEN"] = "scribbler", ["TRYSCRIBBLEROPEN"] = "scribbler",
-        ["SCRIBBLEROF"] = "scribbler", ["SCRIBBLERSHUT"] = "scribbler",
-        ["SCRIBBLERPIXEL"] = "scribbler", ["SCRIBBLERFILL"] = "scribbler",
-        ["SCRIBBLERTEXT"] = "scribbler", ["SCRIBBLERGETPIXEL"] = "scribbler",
-        ["SCRIBBLERWIDTH"] = "scribbler", ["SCRIBBLERHEIGHT"] = "scribbler",
-        ["SCRIBBLERBLIT"] = "scribbler", ["SCRIBBLERCLOSE"] = "scribbler",
-        ["SCRIBBLERTITLE"] = "scribbler", ["SCRIBBLERPOLL"] = "scribbler",
-        ["SCRIBBLERWAIT"] = "scribbler", ["SCRIBBLERSETINTERVAL"] = "scribbler",
-        ["SCRIBBLERSAVE"] = "scribbler", ["SCRIBBLERPLACE"] = "scribbler",
-        // The rule is the name: every Scribbler word needs the capability,
-        // the canvas among them. The Image and Color words need none.
-        ["SCRIBBLERIMAGE"] = "scribbler", ["SCRIBBLERINDEXED"] = "scribbler",
-        ["SCRIBBLERCANVAS"] = "scribbler",
-
-        ["SOUND"] = "buzzer", ["NOTEON"] = "buzzer", ["NOTEOFF"] = "buzzer",
-        ["SOUNDQUEUE"] = "buzzer", ["SOUNDQUEUED"] = "buzzer",
-        ["SOUNDSTOP"] = "buzzer", ["SOUNDGAIN"] = "buzzer", ["SOUNDWAVE"] = "buzzer",
-    };
+    /// <summary>Capabilities that are engine builtins, not machine words:
+    /// the runtime's own table, the one the engine enforces, so the lint
+    /// and the engine cannot disagree.</summary>
+    static IReadOnlyDictionary<string, string> BuiltinCaps => Grants.Table;
 
     /// <summary>A machine source's capability tag: the first
     /// `Rem Capability: X` line, or null for a pure machine.</summary>

@@ -22,7 +22,8 @@ using Xunit;
 // alongside them. So the global network switch was being toggled underneath
 // tests that assumed it was steady, and the symptom was not a failed
 // assertion but a DEAD TEST HOST - the run aborting partway with
-// "TCPSECURE: handle is a listener" and everything after it never running.
+// a TCPSECURE stop that said the handle was a listener, and everything
+// after it never running.
 //
 // TWO SEPARATE FAULTS PRODUCED THE SAME SYMPTOM, which is what made this
 // expensive to find. The other one was a pipe deadlock in the process

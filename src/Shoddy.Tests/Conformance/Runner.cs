@@ -290,9 +290,6 @@ sealed class Runner : IDisposable
         foreach (string name in psi.Environment.Keys
                      .Where(k => k.StartsWith("SHODDY", StringComparison.OrdinalIgnoreCase)).ToList())
             psi.Environment.Remove(name);
-        // --allow-net is a flag of the mill. A woven program is told the
-        // same thing through the variable the mill itself sets.
-        if (woven && c.Flags.Contains("--allow-net")) psi.Environment["SHODDY_ALLOW_NET"] = "1";
         foreach ((string name, string value) in c.Env) psi.Environment[name] = value;
         return psi;
     }

@@ -100,5 +100,8 @@ it. It runs each case four ways, each in a process of its own: under
 machines and as source. A case passes when all four give the result in its
 expect file.
 
-For a woven program the runner sets `SHODDY_ALLOW_NET=1` when the flags of the
-case hold `--allow-net`, as the mill does for `mill run`.
+The flags of a case go before the program file, to `mill run` and to
+`mill weave` alike, so a case with `--allow-net` runs with the network on
+under the mill and is woven with the network granted. No environment
+variable grants anything, and the runner removes every `SHODDY` variable of
+its own host before it starts a case.

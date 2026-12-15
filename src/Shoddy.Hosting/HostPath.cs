@@ -23,7 +23,7 @@ public static class HostPath
     /// is, which is what the engine does with no root too.</summary>
     public static string? Under(string? root, string path)
     {
-        string? real = FileRoot.Of(root);
-        return real is null ? path : FileRoot.Contain(real, path);
+        FileRoot? real = FileRoot.Of(root);
+        return real is null ? path : real.Contain(path);
     }
 }

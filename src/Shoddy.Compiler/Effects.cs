@@ -64,6 +64,7 @@ public static class Effects
         ["TRYREADFILE"] = new(1, 1), ["TRYREADLINES"] = new(1, 1),
         ["WRITEFILE"] = new(2, 0), ["APPENDFILE"] = new(2, 0),
         ["TRYWRITEFILE"] = new(2, 1), ["FILEEXISTS"] = new(1, 1),
+        ["TRYAPPENDFILE"] = new(2, 1), ["TRYAPPENDLINE"] = new(2, 1),
         ["DELETEFILE"] = new(1, 0), ["TRYDELETEFILE"] = new(1, 1),
         ["BOPEN"] = new(1, 1), ["TRYBOPEN"] = new(1, 1),
         ["BCLOSE"] = new(1, 0), ["SEEK"] = new(2, 0),
@@ -95,6 +96,7 @@ public static class Effects
         // network (gated)
         ["TCPCONNECT"] = new(2, 1), ["TRYTCPCONNECT"] = new(2, 1),
         ["TRYTCPREQUEST"] = new(4, 1),
+        ["TRYTCPSEND"] = new(2, 1), ["TRYTCPRECV"] = new(2, 1),
         ["NETALLOWED"] = new(0, 1),
         ["TCPLISTEN"] = new(2, 1),
         ["TCPACCEPT"] = new(1, 1), ["TCPSEND"] = new(2, 0),
@@ -120,7 +122,7 @@ public static class Effects
         ["TAKEN"] = new(2, 1), ["DROPN"] = new(2, 1), ["DROPAT"] = new(2, 1),
         ["ZIPWITH"] = new(3, 1), ["SHUFFLE"] = new(1, 1), ["SAMPLE"] = new(2, 1),
         // time
-        ["TICKS"] = new(0, 1), ["SLEEP"] = new(1, 0), ["CLOCK"] = new(0, 1),
+        ["TICKS"] = new(0, 1), ["SLEEP"] = new(1, 0), ["CLOCK"] = new(0, 1), ["CLOCKUTC"] = new(0, 1),
         // scribbler
         ["SCRIBBLEROPEN"] = new(2, 1), ["TRYSCRIBBLEROPEN"] = new(2, 1),
         ["SCRIBBLEROF"] = new(1, 1), ["SCRIBBLERSHUT"] = new(1, 1), ["SCRIBBLERPIXEL"] = new(6, 1),

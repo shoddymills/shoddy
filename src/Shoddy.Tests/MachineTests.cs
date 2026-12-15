@@ -68,7 +68,7 @@ public class MachineTests
         Assert.Single(Directory.GetFiles(Path.Combine(ws, "out"), "Shoddy.Machines*.dll"));
 
         var asm = Assembly.Load(File.ReadAllBytes(dll));
-        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run")!;
+        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run", new[] { typeof(TextWriter), typeof(TextReader), typeof(string[]) })!;
         var output = new StringWriter();
         string cwd = Environment.CurrentDirectory;
         Environment.CurrentDirectory = ws;          // libtest's file I/O stays in the workspace

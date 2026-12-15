@@ -39,8 +39,8 @@ x: "&lt;!doctype html&gt;&lt;html lang=\"en\"&gt;&lt;head&gt;&lt;title&gt;Exampl
 <table>
 <tr><th>Objection</th><th>What became of it</th></tr>
 <tr><td><strong>The handle.</strong> A socket (a live network connection) must not reach the stack.</td><td>Never does. A request opens, talks and closes inside one word. Unlike a file or a window, there is no life between lines, so this seed does not use the resource table at all.</td></tr>
-<tr><td><strong>The capability.</strong> The tree recorded this as decisive: <code>--allow-net</code> is not something a session can obtain half way through.</td><td>True, and it does not follow. A mill <em>started</em> with the flag has it. What was missing was a way to <em>ask</em>, since every socket builtin begins by aborting when the network is off. <code>NetAllowed</code> is that question, and it is deliberately not gated itself.</td></tr>
-<tr><td><strong>The aborts.</strong></td><td><strong>The real obstacle, and the largest.</strong> <code>TCPSend</code> and <code>TCPRecv</code> abort eight ways between them on plain network faults, and <code>TCPSecure</code> takes the handle with it on a failed handshake.</td></tr>
+<tr><td><strong>The capability.</strong> The tree recorded this as decisive: <code>--allow-net</code> is not something a session can obtain half way through.</td><td>True, and it does not follow. A mill <em>started</em> with the flag has it. What was missing was a way to <em>ask</em>, since every plain socket builtin begins by aborting when net is not granted. <code>NetAllowed</code> is that question, and it is deliberately not gated itself.</td></tr>
+<tr><td><strong>The aborts.</strong></td><td><strong>The real obstacle, and the largest.</strong> <code>TCPSend</code> and <code>TCPRecv</code> stop on ordinary network faults, and <code>TCPSecure</code> takes the handle with it on a failed handshake.</td></tr>
 </table>
 <p><strong>So the runtime guards the whole conversation, not the parts.</strong>
 <code>TryTcpRequest</code> connects, optionally secures, sends, reads to
@@ -56,7 +56,8 @@ a program. <a href="net.html">net</a>'s own <code>RecvAll</code> polls
 until the peer closes, so against a keep-alive server (one that
 holds the connection open for the next request) it never returns.
 A session would sit there with no way back. The runtime's read is bounded
-by a deadline, and it gives back what it has.</p>
+by one deadline of 30 seconds, and a reply that has not ended by then is
+the refusal <code>TIMED OUT</code>, never a part of the reply.</p>
 <p><strong>A bare host means HTTPS.</strong> A bare host (an
 address typed with no <code>http://</code> or <code>https://</code> in
 front) means HTTPS on the modern web, so it means HTTPS here.
@@ -96,7 +97,7 @@ NETGET: CANNOT REACH 'no.such.host.invalid:443' (NO SUCH HOST)
 &gt; "example.com" 443 True "GET / HTTP/1.0\r\nHost: example.com\r\n\r\n" NETREQUEST
 x: "&hellip;"</code></pre>
 <p>Without <code>--allow-net</code> every fetch refuses with
-<code>THE NETWORK IS OFF &mdash; START THE MILL WITH --allow-net</code>.
+<code>{WORD} NEEDS THE NET CAPABILITY, WHICH THIS HOST DID NOT GRANT. RUN OR WEAVE THE PROGRAM WITH --allow-net</code>.
 The session carries on either way. That refusal is the branch this seed
 exists to make possible, and it used to be an abort.</p>
 

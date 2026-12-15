@@ -34,8 +34,12 @@ Rem where a reader goes looking for them. The flat reference is section
 Rem 10 of docs/spec.html, and the stack effects below are the ones the
 Rem compiler's own Effects.cs table declares.
 Rem
-Rem CLASSIC BASIC RECORD FILES. A handle is a Number, drawn from the
-Rem same table of sixteen that sockets use. Byte positions are 1-BASED,
+Rem CLASSIC BASIC RECORD FILES. A handle is a Number, and a run never
+Rem gives the same number twice, to a file or to a socket: a handle
+Rem used after BClose stops with "handle N is closed", and a socket
+Rem handle given to a file word stops too. Every handle a program
+Rem leaves open is closed when the run ends, however it ends, and what
+Rem was written reaches the file. Byte positions are 1-BASED,
 Rem like everything else in this language. Every transfer word advances
 Rem the position by exactly the width it moved, which is what makes
 Rem record layouts computable: a Name(12) + Score(8) record is 20 bytes,
@@ -47,8 +51,11 @@ Rem field. Everything here is effectful — Main's side of the program.
 
 Rem BOpen(path As String) As Number                   ( path -- h )
 Rem     Open path read/write and answer its handle, CREATING the file if
-Rem     it is absent. Up to 16 handles may be open at once. Aborts if it
-Rem     cannot open.
+Rem     it is absent. Up to 16 files may be open at once. Aborts if it
+Rem     cannot open, and with "BOPEN: 'path' is already open" when the
+Rem     program has the path open already. A file the program may read
+Rem     and not write opens for reading, and a write to it stops with
+Rem     "the file is read-only".
 Rem
 Rem     THE OPEN-OR-CREATE IS A TRAP WORTH NAMING: asking whether a
 Rem     binary file is there by opening it leaves an empty file behind
@@ -56,15 +63,17 @@ Rem     when it was not. TryBOpen is the word for that question.
 
 Rem TryBOpen(path As String) As Result                ( path -- result )
 Rem     Ok(handle), or Err(why, 0) with why = CANNOT OPEN 'path' (…)
-Rem     from the same closed set TryReadFile uses, plus TOO MANY OPEN
-Rem     FILES. It differs from BOpen twice over and both differences are
+Rem     ending in one of NO SUCH FILE, IS A DIRECTORY, ACCESS DENIED,
+Rem     UNREADABLE, TOO MANY OPEN FILES, ALREADY OPEN, OUTSIDE THE FILE
+Rem     ROOT or FILE IS NOT GRANTED. It differs from BOpen twice over and both differences are
 Rem     the point: the failure is REPORTED rather than fatal, and it
 Rem     opens an EXISTING FILE ONLY. Since nothing can learn a file's
 Rem     size or its leading bytes without opening it, this is the only
 Rem     way to pre-flight a binary read at all.
 
 Rem BClose(h As Number)                               ( h -- )
-Rem     Close the handle and free its slot.
+Rem     Close the handle, writing out what was written to it. Its
+Rem     number is never given again in the run.
 
 Rem Seek(h As Number, pos As Number)                  ( h pos -- )
 Rem     Move to byte position pos, counting from 1.
@@ -87,15 +96,18 @@ Rem BWrite(h As Number, b As Bytes)                   ( h b -- )
 Rem     Write every byte of b and advance BytesLen(b). A Number field is
 Rem     BWrite(h, BytesOfNum(x)), the 8-byte IEEE double a Number has
 Rem     always had on disk; a Boolean field is BWrite(h, BytesOf({ 1 }))
-Rem     or BytesOf({ 0 }).
+Rem     or BytesOf({ 0 }). The bytes reach the file before it returns,
+Rem     and a write the system refuses stops the program.
 
 Rem PutStr(h As Number, s As String, width As Number) ( h s width -- )
-Rem     Write EXACTLY width bytes: s, zero-padded out to the field. An
-Rem     over-length string ABORTS rather than being silently truncated,
-Rem     which is what keeps a fixed layout honest.
+Rem     Write EXACTLY width bytes: s in UTF-8, zero-padded out to the
+Rem     field. An over-length string ABORTS rather than being silently
+Rem     truncated, which is what keeps a fixed layout honest.
 
 Rem GetStr(h As Number, width As Number) As String    ( h width -- s )
-Rem     Read exactly width bytes and strip the zero padding back off.
+Rem     Read exactly width bytes and strip the zero padding at the end
+Rem     back off. A NUL before other characters is kept. Bytes that are
+Rem     not UTF-8 stop the program.
 
 Rem ---- this machine's own words --------------------------------------
 
@@ -116,8 +128,15 @@ Def PutRec(f As Number, k As Number, size As Number, writer As [ Number Any t --
     RecSeek(f, k, size)
     Call(writer, f, v)
 
+Rem AppendRec stops on a file whose length is not a whole number of
+Rem records. A file whose length is not a whole number of records is not a file
+Rem of these records, and a record put after its last whole record would
+Rem overwrite the part at the end, so it stops and writes nothing.
 Def AppendRec(f As Number, size As Number, writer As [ Number Any t -- ], v As Any t)
-    PutRec(f, RecCount(f, size) + 1, size, writer, v)
+    If Mod(BSize(f), size) <> 0 Then
+        Error("AppendRec: the file is " & Str(BSize(f)) & " bytes, which is not a whole number of " & Str(size) & "-byte records")
+    Else
+        PutRec(f, RecCount(f, size) + 1, size, writer, v)
 
 Def AllRecs(f As Number, size As Number, reader As [ Number -- Any t ]) As List Of Any t
     Map(Range(1, RecCount(f, size)), Fn(k) => GetRec(f, k, size, reader))

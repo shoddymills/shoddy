@@ -138,11 +138,12 @@ Def Main()
     Assert(HttpBody(twogaps) = "para one" & CRLF() & CRLF() & "para two",
            "ONLY THE FIRST BLANK LINE SEPARATES")
 
-    Rem Bytes, not characters: a body is whatever arrived, high bytes and
-    Rem all, exactly as ReadFile would have handed it over.
-    Let bytes = ReplyOf({ "HTTP/1.1 200 OK" }, Chr(200) & Chr(255) & Chr(1))
-    Assert(Len(HttpBody(bytes)) = 3, "A BODY IS BYTES, NOT CHARACTERS")
-    Assert(Asc(Left(HttpBody(bytes), 1)) = 200, "AND THEY ARRIVE UNCHANGED")
+    Rem A body is every character after the gap, characters above 127
+    Rem and a control character among them. A binary body is the Bytes
+    Rem twins' job, below.
+    Let chars = ReplyOf({ "HTTP/1.1 200 OK" }, Chr(200) & Chr(8364) & Chr(1))
+    Assert(Len(HttpBody(chars)) = 3, "A BODY IS EVERY CHARACTER AFTER THE GAP")
+    Assert(Asc(Left(HttpBody(chars), 1)) = 200, "AND THEY ARRIVE UNCHANGED")
 
     Print("--- a real reply, as api.weather.gov actually answers ---")
     Rem Port 80 answers a redirect with no body, which is exactly why
@@ -165,7 +166,7 @@ Def Main()
     Let braw = BytesJoin(BytesOfText(ReplyOf({ "HTTP/1.1 200 OK", "Content-Type: application/octet-stream" }, "")), BytesOf({ 0, 200, 255, 10, 10 }))
     Assert(HttpStatus(HttpHeadOf(braw)) = 200, "THE STATUS READS FROM THE HEAD OF A BYTES REPLY")
     Assert(HttpHeader(HttpHeadOf(braw), "Content-Type", "?") = "application/octet-stream", "AND SO DO THE HEADERS")
-    Assert(HttpHeadOf(braw) = HttpHead(BytesText(braw)), "AND HTTPHEADOF AGREES WITH HTTPHEAD ON THE SAME BYTES")
+    Assert(HttpHeadOf(braw) = HttpHead(ReplyOf({ "HTTP/1.1 200 OK", "Content-Type: application/octet-stream" }, "")), "AND HTTPHEADOF AGREES WITH HTTPHEAD ON THE SAME HEAD")
     Assert(HttpBodyBytes(braw) = BytesOf({ 0, 200, 255, 10, 10 }), "THE BODY IS THE BYTES AFTER THE FIRST BLANK LINE, A 0 AND A SECOND GAP AMONG THEM")
     Assert(BytesLen(HttpBodyBytes(BytesOfText(ReplyOf({ "HTTP/1.0 204 No Content" }, "")))) = 0, "AN EMPTY BODY IS AN EMPTY VALUE")
     Let blax = BytesOfText("HTTP/1.0 200 OK" & LF() & "Server: careless" & LF() & LF() & "still a body")

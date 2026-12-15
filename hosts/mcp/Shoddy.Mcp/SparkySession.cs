@@ -110,19 +110,22 @@ public sealed class SparkySession : IDisposable
     public static SparkySession Open(string name, string root, bool allowNet, SparkyCanvas canvas) =>
         new(name, root, allowNet, canvas);
 
-    /// <summary>A new engine, armed for this host only. ShoddyHost.Load
-    /// sets and restores the ambient net switch inside a construction
-    /// gate, so the grant applies to Sparky's Mode N engines and nothing
-    /// else in the process. ArmNetForProcess is a Mode T concern and is
-    /// never called.</summary>
+    /// <summary>A new engine with exactly the capabilities Sparky's
+    /// manifest declares: every one but buzzer, and net only when the
+    /// server was started with it. The grants belong to this engine and
+    /// no other in the process. ArmNetForProcess is a Mode T concern and
+    /// is never called.</summary>
     (ShoddyHost, Pen) LoadHost()
     {
         var p = new Pen();
         // The woven core, and the reckoner machine out of the standard
         // library it was woven against: the library is one assembly, so
         // the machine is picked by name.
+        var options = new ShoddyHostOptions { FileRoot = root, Output = p };
+        options.Capabilities.Remove("buzzer");
+        if (allowNet) options.Capabilities.Add("net");
         ShoddyHost h = ShoddyHost.Load(
-            new ShoddyHostOptions { FileRoot = root, AllowNet = allowNet, Output = p },
+            options,
             Assembly.Load("Shoddy.Machines.Sparky-core"),
             ShoddyHost.Pick(Assembly.Load("Shoddy.Machines"), "reckoner"));
         return (h, p);

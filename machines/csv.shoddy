@@ -121,16 +121,11 @@ Rem Ragged rows are not an error. Files in the wild are ragged, and a
 Rem reader that aborted on them would be useless for the job you have.
 Rem CsvIsRect asks, CsvWidth measures, CsvRect pads to the widest row.
 Rem
-Rem A byte-order mark is stripped, both the UTF-8 spelling (three chars,
-Rem since file i/o is one byte per char) and a bare U+FEFF.
+Rem A byte-order mark is stripped. ReadFile passes over one at the start
+Rem of a file, and CsvRead takes a U+FEFF off a string from anywhere else.
 Rem
-Rem NUL cannot be carried. Chr(0) is the empty string in Shoddy, so a
-Rem NUL in the file would silently shorten a cell — but nothing here can
-Rem produce one, and a CSV file containing one is not text.
-Rem
-Rem Numbers are Str and Val, so a cell written from a Number carries ten
-Rem significant digits (see json.shoddy on the same point). Values that
-Rem survive ten digits round-trip exactly.
+Rem Numbers are Str and Val. Str gives the shortest text that Val reads
+Rem back as the same number, so every Number round-trips exactly.
 Rem ==================================================================
 
 Include "seq.shoddy"
@@ -370,14 +365,13 @@ Def CRecords(s As String, i As Number, acc As List Of List Of String, d As CsvDi
 Rem ---- the public reader -----------------------------------------------
 
 Rem Excel writes one; nothing downstream wants it in the first header.
+Rem ReadFile passes over a byte order mark at the start of a file, and
+Rem this takes one off a string that came from anywhere else.
 Def CsvNoBom(s As String) As String
-    If StartsWith(s, Chr(239) & Chr(187) & Chr(191)) Then
-        Mid(s, 4, Len(s))
+    If StartsWith(s, Chr(65279)) Then
+        Mid(s, 2, Len(s))
     Else
-        If StartsWith(s, Chr(65279)) Then
-            Mid(s, 2, Len(s))
-        Else
-            s
+        s
 
 Def CsvReadAs(s As String, d As CsvDialect) As CsvDoc
     CRecords(CsvNoBom(s), 1, { }, d)

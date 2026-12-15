@@ -164,7 +164,7 @@ public class BytesDocsTests
 
         foreach ((string shown, string program, string given) in new[]
         {
-            ("{WORD}: value {v} is outside 0 to 2 ^ 53 - 1", "Print(BitCount(2 ^ 53))", "BITCOUNT: value 9.007199255e+15 is outside 0 to 2 ^ 53 - 1"),
+            ("{WORD}: value {v} is outside 0 to 2 ^ 53 - 1", "Print(BitCount(2 ^ 53))", "BITCOUNT: value 9007199254740992 is outside 0 to 2 ^ 53 - 1"),
             ("{WORD}: value {v} is not a whole number", "Print(BitXor(0.5, 1))", "BITXOR: value 0.5 is not a whole number"),
         })
         {
@@ -183,13 +183,14 @@ public class BytesDocsTests
             "<div class=\"bad\"><b>Broken</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
         var mended = Regex.Matches(section,
             "<div class=\"good\"><b>Fixed</b><pre><code>(.*?)</code></pre></div>", RegexOptions.Singleline);
-        Assert.Equal(9, broken.Count);
+        Assert.Equal(10, broken.Count);
         Assert.Equal(broken.Count, mended.Count);
 
         string[] stops =
         {
             "BYTESLEN expects BYTES, got STRING",
             "BYTESOF: value 300 is outside 0 to 255",
+            "BYTESTEXT: not valid UTF-8",
             "NUMOFBYTES: a Number is 8 bytes, got 9",
             "BYTEAT: position 0 is outside a value of 4 bytes",
             "BYTESNEW: length -1 is outside 0 to 268435456",
@@ -209,6 +210,7 @@ public class BytesDocsTests
         {
             "5\n3\n",
             "Bytes(2)\n",
+            "2\n",
             "96\n",
             "7\nBytes(2)\n",
             "Bytes(0)\n",
@@ -235,7 +237,7 @@ public class BytesDocsTests
         (string Shown, string Program, string Given)[] cases =
         {
             ("{WORD}: value {v} is not a whole number", "Print(BytesNew(1, 0.5))", "BYTESNEW: value 0.5 is not a whole number"),
-            ("BYTESOFTEXT: character {k} has code {c}, which is above 255", "Print(BytesOfText(FromCodes({ 300 })))", "BYTESOFTEXT: character 1 has code 300, which is above 255"),
+            ("BYTESTEXT: not valid UTF-8", "Print(BytesText(BytesOf({ 72, 233 })))", "BYTESTEXT: not valid UTF-8"),
             ("{WORD}: position {k} is not a whole number", "Print(ByteAt(BytesNew(2, 0), 1.5))", "BYTEAT: position 1.5 is not a whole number"),
             ("{WORD}: {n} bytes from position {s} run past the end of a value of {len} bytes", "Print(BytesPart(BytesNew(2, 0), 2, 2))", "BYTESPART: 2 bytes from position 2 run past the end of a value of 2 bytes"),
             ("{WORD}: start {s} is below 1", "Print(BytesPart(BytesNew(2, 0), 0, 1))", "BYTESPART: start 0 is below 1"),

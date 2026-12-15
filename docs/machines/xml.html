@@ -176,20 +176,14 @@ same reason, and more forcefully. Carrying characters exactly is the entire
 purpose of CDATA. Two spaces of indentation would end up inside the program
 it was carrying.</p>
 
-<h3>Entities become bytes, not code points</h3>
-<p>This is the decision the rest of the machine depends on, and it comes from the
-runtime rather than from XML. <code>ReadFile</code> is Latin-1, an encoding
-where one byte in the file becomes one character in the string. That is what
-lets the same words read a PNG. So an em dash sitting literally in a UTF-8
-document (UTF-8 spells one character as one to four bytes) arrives as the
-three characters 226, 128, 148.</p>
-<p>Suppose <code>&amp;#8212;</code> decoded to <code>Chr(8212)</code>
-instead. The same character written two ways would then give two different
-strings, and <code>XEqual</code> would say they differ. <code>WriteFile</code>
-would turn the second into a question mark, because a character above 255 has
-no byte to be written as. So a numeric reference is encoded to its
-<strong>UTF-8 bytes</strong>. The entity and the literal agree, and what
-comes out is a valid UTF-8 file again.</p>
+<h3>Entities become characters</h3>
+<p><code>ReadFile</code> reads UTF-8, so an em dash sitting literally in a
+document arrives as the one character 8212, and <code>&amp;#8212;</code>
+decodes to <code>Chr(8212)</code>, the same character. The same character
+written two ways gives the same string, and <code>XEqual</code> agrees.
+A reference to a code point XML does not allow, such as a surrogate or a
+control character other than tab, line feed and carriage return, is refused by
+name, so what comes out can always be written and read again.</p>
 
 <h3>The depth budget</h3>
 <p>Elements nest, so the reader is recursive: it calls itself once
@@ -197,9 +191,9 @@ for each level of nesting. Each call spends a little of the machine&#39;s
 stack, its working memory for calls in progress. That cost is small for real
 documents and unbounded on hostile ones. A budget of 200 levels is spent one
 level at a time, and running out is an error like any other. The loops that
-scan a long name, a wide element or a run of text call only themselves in
-tail position (as their very last step), so they compile to
-loops and cost no stack at all.</p>
+scan a long name, a wide element or a run of text call themselves in
+tail position (as their very last step). Every call in tail position is
+a jump, so they cost no stack at all.</p>
 
 <h3>What is not here</h3>
 <ul>
@@ -214,10 +208,10 @@ silently emptied.</li>
 <li><strong>The encoding declaration is advisory.</strong>
 <code>ReadFile</code> decided the bytes long before this machine saw
 them.</li>
-<li><strong>NUL cannot be carried.</strong> NUL is the character with code
-zero. <code>Chr(0)</code> is the empty string in Shoddy, so
-<code>&amp;#0;</code> is rejected by name rather than silently shortening the
-text.</li>
+<li><strong>NUL is refused.</strong> NUL is the character with code zero,
+and XML does not allow it in a document, so <code>&amp;#0;</code> is
+rejected by name, as is every other reference to a code point XML does not
+allow.</li>
 </ul>
 
 <h2 id="words">Word Reference</h2>
@@ -239,7 +233,7 @@ text.</li>
 <tr><td><code>XmlEscape(s)</code></td><td><code>&amp;</code>, <code>&lt;</code> and <code>&gt;</code> to references.</td></tr>
 <tr><td><code>XmlEscapeAttr(s)</code></td><td>Those, plus the quote and the control characters.</td></tr>
 <tr><td><code>XmlUnescape(s)</code></td><td>References back to text.</td></tr>
-<tr><td><code>XUtf8(n)</code></td><td>A code point as its UTF-8 bytes.</td></tr>
+<tr><td><code>XIsXmlChar(n)</code></td><td>Whether a code point is a character XML allows.</td></tr>
 </table>
 <h3>Navigating</h3>
 <table>

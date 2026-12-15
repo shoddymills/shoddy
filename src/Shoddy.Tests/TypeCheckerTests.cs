@@ -2220,7 +2220,7 @@ public class TypeCheckerTests
             "            Print(\"none\")",
             "",
             "Def Main()",
-            "    Let sc = ScribblerOpen(4, 4)",
+            "    Let sc = ScribblerOpen(32, 32)",
             "    Show(NextEvent(sc))",
             "    Show(PeekEvent(sc))",
             "    Show(NextEvent(sc))",
@@ -2232,7 +2232,7 @@ public class TypeCheckerTests
             "    Show(PeekEvent(sc))"));
         string output = ScribblerTests.RunFile(program, preloaded: h =>
         {
-            void Add(ScribblerEvent e) => h.Events.Enqueue(e);
+            void Add(ScribblerEvent e) => h.Enqueue(e);
             Add(new ScribblerEvent { Type = ScribblerEvent.Kind.MouseDown, X = 10, Y = 20, Button = 1, Mods = ScribblerEvent.Mod.Shift, At = 5 });
             Add(new ScribblerEvent { Type = ScribblerEvent.Kind.MouseMove, X = 11, Y = 21, Mods = ScribblerEvent.Mod.Ctrl, At = 6 });
             Add(new ScribblerEvent { Type = ScribblerEvent.Kind.MouseUp, X = 12, Y = 22, Button = 2, At = 7 });

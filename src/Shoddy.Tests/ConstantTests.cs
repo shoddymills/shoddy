@@ -101,7 +101,7 @@ public class ConstantTests
         string dll = Path.Combine(ws.Dir, "out", Path.GetFileNameWithoutExtension(path) + ".dll");
         Weaver.Weave(prog, dll, set.Machines);
         Assembly asm = Assembly.Load(File.ReadAllBytes(dll));
-        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run")!;
+        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run", new[] { typeof(TextWriter), typeof(TextReader), typeof(string[]) })!;
         var output = new StringWriter();
         int rc = (int)run.Invoke(null, new object?[] { output, TextReader.Null, Array.Empty<string>() })!;
         Assert.Equal(0, rc);
@@ -562,8 +562,7 @@ public class ConstantTests
             "",
             "Def BadE() As List",
             "    early"));
-        Assert.Contains("cannot be computed", m);
-        Assert.Contains("not bound until later", m);
+        Assert.Contains("later is a top-level Let written below this one, so it has no value yet", m);
     }
 
     // ---- the five lint passes that walk InitQuot (R3.6) -----------------

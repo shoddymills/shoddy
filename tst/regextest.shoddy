@@ -524,7 +524,7 @@ Def Main()
     Assert(RxTest(Reads("\\s"), "a b") And Not RxTest(Reads("\\s"), "ab"), "THE SPACE CLASS")
     Assert(RxTest(Reads("\\S"), "  x  ") And Not RxTest(Reads("\\S"), "     "), "AND ITS NEGATION")
     Assert(RxTest(Reads("a\\nb"), "a\nb") And RxTest(Reads("a\\tb"), "a\tb") And RxTest(Reads("a\\rb"), "a\rb"), "THE CONTROL ESCAPES")
-    Assert(RxTest(Reads("\\x41"), "xAx") And RxTest(Reads("\\x7A"), "z"), "A CODE UNIT BY TWO HEX DIGITS")
+    Assert(RxTest(Reads("\\x41"), "xAx") And RxTest(Reads("\\x7A"), "z"), "A CHARACTER BY TWO HEX DIGITS")
     Assert(RxTest(Reads("a\\.b"), "a.b") And Not RxTest(Reads("a\\.b"), "axb"), "AN ESCAPED METACHARACTER IS LITERAL")
     Assert(RxTest(Reads("\\{\\}\\[\\]\\(\\)\\*\\+\\?\\|\\^\\$\\-\\\\"), "{}[]()*+?|^$-\\"), "EVERY ONE OF THEM, IN ONE PATTERN")
     Assert(HitAt(RxFind(Reads("^ab"), "abab")) = 1 And Missed(RxFind(Reads("^b"), "ab")), "CARET IS THE START OF THE SUBJECT")
@@ -593,15 +593,14 @@ Def Main()
     Assert(Not RxTest(ReadsAs("[^a]", RxFoldOpts()), "A"), "AND INTO A NEGATED ONE, WHICH IS WHERE IT WOULD GO WRONG")
     Assert(Not RxTest(ReadsAs(FromCodes({ 196 }), RxFoldOpts()), FromCodes({ 228 })), "AND DOES NOT MATCH A-DIAERESIS WITH ITS LOWER CASE — THE FOLDING IS ASCII, EXACTLY")
     Assert(Not RxTest(ReadsAs("abc", RxNoOpts()), "ABC"), "AND WITHOUT THE OPTION CASE IS COMPARED EXACTLY")
-    Rem A non-BMP character is TWO code units and the dot matches one.
-    Let pair = FromCodes({ 55357, 56832 })
-    Assert(Len(pair) = 2, "A NON-BMP CHARACTER IS TWO CODE UNITS")
-    Assert(HitLen(RxFind(Reads("^..$"), pair)) = 2, "AND TWO DOTS MATCH IT WHOLE")
-    Assert(HitLen(RxFind(Reads("."), pair)) = 1, "AND ONE DOT MATCHES ONE OF THEM")
-    Rem NUL. This is the assertion that would have to be deleted if the
-    Rem runtime ever went back on FromCodes.
-    Let withNul = FromCodes({ 65, 0, 66 })
-    Assert(Len(withNul) = 3, "A STRING CAN CARRY A NUL, BECAUSE FromCodes CAN BUILD ONE")
+    Rem A character above 65535 is ONE character and the dot matches it.
+    Let face = Chr(128512)
+    Assert(Len(face) = 1, "A CHARACTER ABOVE 65535 IS ONE CHARACTER")
+    Assert(HitLen(RxFind(Reads("^.$"), face)) = 1, "AND ONE DOT MATCHES IT WHOLE")
+    Assert(Not RxTest(Reads("^..$"), face), "AND TWO DOTS DO NOT")
+    Rem NUL is a character like any other.
+    Let withNul = "A" & Chr(0) & "B"
+    Assert(Len(withNul) = 3, "A STRING CAN CARRY A NUL")
     Assert(RxTest(Reads("A\\x00B"), withNul), "AND \\x00 MATCHES IT")
     Assert(RxTest(Reads("A\\0B"), withNul), "AND SO DOES \\0")
     Assert(RxTest(Reads("A[\\0]B"), withNul), "AND SO DOES A NUL INSIDE A CLASS")

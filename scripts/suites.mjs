@@ -1,6 +1,6 @@
 // THE SUITE ROSTER - THE ONLY COPY.
 //
-// build.ps1 and build.sh read these lists through node, and
+// build.ps1 reads these lists through node, and
 // scripts/verify-suites.js proves every tst/*.shoddy is either run by a
 // list here or excluded below with its reason written down. Suites keep
 // falling out of hand-kept lists silently - nine at once historically,
@@ -75,7 +75,7 @@ export const MACHINE_SUITES = [
     'seedjuliantest', 'seedephemeristest', 'seedsinqtest',
 ];
 
-// tst/ files run by a dedicated line in build.ps1/build.sh rather than by
+// tst/ files run by a dedicated line in build.ps1 rather than by
 // a loop, each because it needs something the loop cannot give it:
 // net-demo needs --allow-net, sinq-demo asserts nothing (it proves the
 // docs' worked example still compiles), and the isam pair is ordered -

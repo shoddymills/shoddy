@@ -9,9 +9,8 @@
 # dirty or untracked falls back to its mtime, so a local run before a commit
 # still stamps today.
 #
-# The twin of shoddy-make-sitemap.sh. The Pages runner is Linux and calls the .sh;
-# this half exists so a sitemap can be regenerated and eyeballed on the
-# machine the site is actually written on, before anything is pushed.
+# The Pages workflow runs this on its Linux runner, and the same command
+# regenerates a sitemap locally to eyeball before anything is pushed.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$DocsDir = 'docs',
@@ -31,8 +30,8 @@ $lines = [System.Collections.Generic.List[string]]::new()
 $lines.Add('<?xml version="1.0" encoding="UTF-8"?>')
 $lines.Add('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
 
-# Sorted by ORDINAL - byte order, as `LC_ALL=C sort` sorts in the .sh twin -
-# so the two write byte-identical files. Sort-Object compares by culture,
+# Sorted by ORDINAL - byte order - so every platform writes a
+# byte-identical file. Sort-Object compares by culture,
 # even with -CaseSensitive, which puts '-' and '_' elsewhere.
 $pages = @(Get-ChildItem $docs -Recurse -File -Filter '*.html' |
     Where-Object { $_.Name -ne '404.html' })
@@ -74,7 +73,7 @@ foreach ($page in $pages) {
 
 $lines.Add('</urlset>')
 
-# LF and no BOM, matching what the twin writes. Set-Content would use the
+# LF and no BOM on every platform. Set-Content would use the
 # platform ending and a UTF-8 BOM.
 $text = ($lines -join "`n") + "`n"
 [System.IO.File]::WriteAllText($out, $text, (New-Object System.Text.UTF8Encoding($false)))

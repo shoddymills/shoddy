@@ -14,7 +14,7 @@
 // comment quoting a host to say why it is excluded — opts out with the
 // marker string below, the encoding check's pattern.
 //
-// One of the seven gates `build check` runs, and ci.yml's checks job runs
+// One of the six gates `build check` runs, and ci.yml's checks job runs
 // the same seven.
 
 const fs = require("fs");
@@ -46,7 +46,7 @@ const ROOTS = [
 
 const TEXT_EXT = new Set([".md", ".html", ".shoddy", ".js", ".json", ".ts",
                           ".cs", ".csproj", ".slnx", ".props", ".targets",
-                          ".sh", ".ps1", ".txt", ".yml", ".xml", ".svg"]);
+                          ".ps1", ".txt", ".yml", ".xml", ".svg"]);
 // bin/obj/artifacts are build output; the extension's mill/ and machines/
 // are the staged toolchain (build output too, and full of runtime RIDs
 // that legitimately name platforms); out/ is the compiled extension.

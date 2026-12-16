@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the emley-moor mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the emley-moor mill.
 #
 #   ./build.ps1            serve on http://127.0.0.1:8080/
 #   ./build.ps1 run        same as above

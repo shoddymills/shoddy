@@ -470,15 +470,16 @@ else for (const f of [...pages.map(p => path.relative(root, p).replace(/\\/g, "/
 // The maintainer docs are instructions, and an instruction naming a verb a
 // script no longer has - or a script that is gone, or the retired bin/mill -
 // is how a release used to meet its procedure's drift for the first time
-// halfway through. A verb counts when the script's OWN header lists it, the
-// same rule verify-twins.js reads the surface by. `./build.sh VERB` in a
-// page resolves to the build script that page is about; a path written out
-// (hosts/mcp/build.sh publish) resolves to that path.
+// halfway through. A verb counts when the script's OWN header lists it.
+// `./build.ps1 VERB` in a page resolves to the build script that page is
+// about; a path written out (hosts/mcp/build.ps1 publish) resolves to that
+// path. Every build and release script is PowerShell, so a page naming a
+// .sh build script names one that does not exist.
 function headerVerbs(file) {
   const text = fs.readFileSync(file, "utf8");
   const base = path.basename(file).replace(/\./g, "\\.");
-  // As verify-twins.js reads a header, plus one more column break: a verb
-  // followed by its placeholder (weave FILE.shoddy, run 63011).
+  // A verb ends at a column break, or at its placeholder (weave
+  // FILE.shoddy, run 63011).
   const pattern = new RegExp(`^(?:\\S*[\\\\/])?${base}\\s+([A-Za-z][A-Za-z0-9-]*)(?=\\s{2,}|\\s*$|\\s\\[|\\s[A-Z0-9])`);
   const found = new Set(["help"]);
   for (const line of text.split("\n")) {
@@ -513,12 +514,16 @@ for (const rel of commandDocs) {
       console.log(`${at}: names bin/mill, which no build writes - the mill is artifacts/bin/Shoddy.Mill/release/mill, or the wrapper`);
       bad++;
     }
-    for (const m of line.matchAll(/(\.\/|(?:[\w.-]+\/)+)build\.(sh|ps1)\s+([a-z][a-z-]*)\b/g)) {
+    if (/\bbuild\.sh\b/.test(line)) {
+      console.log(`${at}: names build.sh - every build script is PowerShell: build.ps1`);
+      bad++;
+    }
+    for (const m of line.matchAll(/(\.\/|(?:[\w.-]+\/)+)build\.ps1\s+([a-z][a-z-]*)\b/g)) {
       const prefix = m[1] === "./" ? docHome(rel) : m[1].replace(/^\.\//, "");
-      const script = path.join(root, prefix, "build." + m[2]);
+      const script = path.join(root, prefix, "build.ps1");
       if (!fs.existsSync(script)) continue;   // a path relative to something else
-      if (!verbsOf(script).has(m[3])) {
-        console.log(`${at}: ${path.relative(root, script).replace(/\\/g, "/")} has no '${m[3]}' verb in its header`);
+      if (!verbsOf(script).has(m[2])) {
+        console.log(`${at}: ${path.relative(root, script).replace(/\\/g, "/")} has no '${m[2]}' verb in its header`);
         bad++;
       }
     }
@@ -559,7 +564,7 @@ const MOJI = new RegExp(MOJI_LEAD + MOJI_NEXT);
 const MOJI_OPT_OUT = "verify-docs: mojibake is the subject here";
 
 const TEXT_EXT = new Set([".md", ".html", ".shoddy", ".js", ".json", ".xml",
-                          ".svg", ".cs", ".sh", ".ps1", ".txt", ".yml"]);
+                          ".svg", ".cs", ".ps1", ".txt", ".yml"]);
 const SKIP_DIR = new Set([".git", "bin", "obj", "artifacts", "node_modules"]);
 
 function textFiles(dir, out = []) {

@@ -1,12 +1,12 @@
 # tally spec - study hours against final marks
 #
-#     ./build.sh run             show the chart in a window
-#     ./build.sh capture         write the PNG, nothing on screen
+#     ./build.ps1 run             show the chart in a window
+#     ./build.ps1 capture         write the PNG, nothing on screen
 #
 # Paths below are relative to the directory tally is RUN from, and both
 # build wrappers run from THIS mill's folder - hence files/... A spec is
 # a small thing you keep beside your data, and naming it the way it sits
-# beside you is what lets ./build.sh run files/grades.spec read like what
+# beside you is what lets ./build.ps1 run files/grades.spec read like what
 # it does. It is the same rule demographics and iris use for their
 # dat/... paths.
 #

@@ -434,9 +434,9 @@ is in [the heritage of the name](https://shoddymills.github.io/shoddy/heritage.h
 | Path  | Contents                                                    |
 |-------|-------------------------------------------------------------|
 | `src/`| The .NET solution: `Shoddy.Runtime`, `Shoddy.Devil` (the front end), `Shoddy.Compiler`, `Shoddy.Mill`, `Shoddy.Mill.Headless`, `Shoddy.Perch` (the debugger), `Shoddy.Build` (ShoddyWeave, the csproj integration), `Shoddy.Hosting`, `Shoddy.Tests` |
-| `artifacts/`| Build output, in the .NET SDK's own layout: every project's output under `artifacts/bin/<project>/<configuration>/`. The built mill is `artifacts/bin/Shoddy.Mill/release/mill`, with the machine library and sources beside it (not committed; `./build.sh build`) |
+| `artifacts/`| Build output, in the .NET SDK's own layout: every project's output under `artifacts/bin/<project>/<configuration>/`. The built mill is `artifacts/bin/Shoddy.Mill/release/mill`, with the machine library and sources beside it (not committed; `./build.ps1 build`) |
 | `machines/`| The standard library, one `.shoddy` file per machine, with the reckoner seeds under `machines/seeds/`. Every machine is tiled under "The machines" above and has a page in [the machines catalog](https://shoddymills.github.io/shoddy/machines/index.html). |
-| `mills/`| Complete example programs, one folder per mill, each with its own `build.sh` / `build.ps1` wrapper. Every mill is tiled under "See it run" above and has a page in [the mills catalog](https://shoddymills.github.io/shoddy/mills/index.html). |
+| `mills/`| Complete example programs, one folder per mill, each with its own `build.ps1` wrapper. Every mill is tiled under "See it run" above and has a page in [the mills catalog](https://shoddymills.github.io/shoddy/mills/index.html). |
 | `docs/`| The documentation site, published to GitHub Pages as it stands. `index.html` is the front door; the "Documentation" section below maps the rest; `machines/` and `mills/` hold one page each. |
 | `tst/`| The suites: `libtest.shoddy` (the assertion suite), the per-machine and per-seed suites, the `*-demo.shoddy` demos, and `golden/` (the golden fixtures every run is graded against) |
 | `conformance/`| The conformance suite: Shoddy programs beside the results they must give, for any engine to copy and run. [Its README](conformance/README.md) states the format. |
@@ -476,17 +476,18 @@ and the grounding prompt the server also serves itself.
 ### Build from source
 
 For working on the language itself, or to get `mill` on your command line.
-Requires the .NET 10 SDK. Build the mill (it is not committed), then run a
-program and the tests:
+Requires the .NET 10 SDK and PowerShell 7 (`pwsh`) on Windows, macOS or
+Linux; run every command below from a `pwsh` prompt. Build the mill (it is
+not committed), then run a program and the tests:
 
 ```
-./build.sh build                                   # the mill, under artifacts/ (./build.ps1 build on Windows)
-./build.sh run tst/examples.shoddy                 # compile in memory and run
+./build.ps1 build                                  # the mill, under artifacts/
+./build.ps1 run tst/examples.shoddy                # compile in memory and run
 dotnet test src/Shoddy.Tests                       # the C# tests
 ```
 
-Or use the build wrapper (`./build.sh <cmd>` on Linux/macOS/WSL,
-`./build.ps1 <cmd>` on Windows), which bundles the common tasks: `build`,
+Or use the build wrapper, `./build.ps1 <cmd>`, which bundles the common
+tasks: `build`,
 `test` (the whole suite: the C# tests, every machine, every mill), `check`
 (the fast verify gates), `prove` (the release proof: everything CI and the
 release run that this machine can), `reproducible`, `run FILE`,
@@ -497,8 +498,8 @@ release run that this machine can), `reproducible`, `run FILE`,
 every machine into the package, so installing the `.vsix` needs only the
 .NET 10 *runtime*: no SDK, no checkout, no `SHODDYLIB`.
 
-The full toolchain (weaving to an assembly, building library machines, and
-the Windows PowerShell notes) is in [the toolchain guide](https://shoddymills.github.io/shoddy/build.html).
+The full toolchain (weaving to an assembly and building library machines)
+is in [the toolchain guide](https://shoddymills.github.io/shoddy/build.html).
 
 ---
 

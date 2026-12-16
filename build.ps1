@@ -1,12 +1,13 @@
 #!/usr/bin/env pwsh
-# Shoddy build wrapper (Windows). Unix users: use build.sh (same commands).
+# Shoddy build wrapper. Runs under PowerShell 7 (pwsh) on Windows, macOS
+# and Linux.
 #
 #   ./build.ps1 all [bump|X.Y.Z]      everything: clean, test, then .vsix
 #   ./build.ps1 build                 build the mill, with the machine library
 #   ./build.ps1 test                  everything: dotnet tests, the machine
 #                                     suites and every mill's own suite
 #   ./build.ps1 check                 the fast gates: docs, errors, permissions,
-#                                     host-blind, suites, twins, lanes (read-only)
+#                                     host-blind, suites, lanes (read-only)
 #   ./build.ps1 prove                 THE RELEASE PROOF: everything CI and the
 #                                     release run that this machine can, in
 #                                     CI mode, and the display suites
@@ -91,9 +92,9 @@ function Native {
     $rest = @($args[1..($args.Count - 1)])
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    # Standard input is closed ($null), as build.sh closes it with
-    # </dev/null: nothing this script runs reads a keyboard, and a suite
-    # that asks for input must see end-of-file, not hang the run.
+    # Standard input is closed ($null): nothing this script runs reads a
+    # keyboard, and a suite that asks for input must see end-of-file, not
+    # hang the run.
     try { $null | & $exe @rest } finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
@@ -122,8 +123,7 @@ function Assert-Package([string]$Version) {
 # The full toolchain, where `dotnet build` puts it: the apphost beside
 # mill.dll, the machine library in lib/ and lib/debug/ beside that, the
 # machine sources in machines/.
-# mill.exe on Windows, mill (the apphost) everywhere else: pwsh runs this
-# script on macOS and Linux too, and the .sh twin's path is the same file.
+# mill.exe on Windows, mill (the apphost) on macOS and Linux.
 $MillExe = if ($env:OS -eq 'Windows_NT') { 'mill.exe' } else { 'mill' }
 $Mill = Join-Path 'artifacts' (Join-Path 'bin' (Join-Path 'Shoddy.Mill' (Join-Path 'release' $MillExe)))
 # A checkout pins the mill to its own machine sources: every mill in
@@ -141,7 +141,7 @@ function Invoke-Build {
 }
 
 # Read a list out of scripts/suites.mjs - THE ONLY COPY of the suite
-# roster, shared with build.sh and proved complete by verify-suites.js.
+# roster, proved complete by verify-suites.js.
 function Read-Roster([string]$Name) {
     $code = "const m = await import('./scripts/suites.mjs'); console.log(m.$Name.join(' '))"
     $prev = $ErrorActionPreference
@@ -204,8 +204,8 @@ function Invoke-Test {
         --results-directory artifacts/test-results
     # The core suites: the golden library suite, the builtin surface check,
     # and the numerics/property suites. The roster is CORE_SUITES in
-    # scripts/suites.mjs - THE ONLY COPY, shared with build.sh and proved
-    # complete by scripts/verify-suites.js - and the reasoning for each
+    # scripts/suites.mjs - THE ONLY COPY, proved complete by
+    # scripts/verify-suites.js - and the reasoning for each
     # suite is written beside its name there.
     foreach ($suite in (Read-Roster 'CORE_SUITES')) {
         Write-Host "==> tst/$suite.shoddy"
@@ -249,8 +249,8 @@ function Invoke-Test {
 # deterministic settings in Directory.Build.props are proved, not
 # assumed. Every DLL under artifacts/bin is compared - the toolchain,
 # both library configurations, the headless mill. ci.yml's core job
-# calls this verb; it is the only copy. Only artifacts/ is removed, as
-# in build.sh: the stage is not part of the build being compared.
+# calls this verb; it is the only copy. Only artifacts/ is removed: the
+# stage is not part of the build being compared.
 function Invoke-Reproducible {
     $base = (Join-Path $PSScriptRoot 'artifacts/bin')
     $sums = {
@@ -356,10 +356,8 @@ function Invoke-Prove {
 # here, by name rather than by glob: a suite that stops being listed is a
 # suite that stops running, and that is how nine of them once stopped
 # running unnoticed. The list itself lives in scripts/suites.mjs -
-# THE ONLY COPY. This script and build.sh both read it through node, after
-# three hand-kept copies drifted apart and dropped seedterminaltest
-# between them; scripts/verify-suites.js (build check, and CI) proves the
-# roster complete. isamdump runs after isamtest and takes DELETE, because
+# THE ONLY COPY, read through node; scripts/verify-suites.js (build
+# check, and CI) proves the roster complete. isamdump runs after isamtest and takes DELETE, because
 # it reopens the file isamtest leaves behind - the round trip across two
 # processes is the thing being proved, and DELETE clears up after it.
 function Invoke-MachineSuites {
@@ -399,15 +397,13 @@ function Invoke-MachineSuites {
 # fails here with its usage message, which is the intended answer to
 # shipping one without a suite.
 #
-# Every mill carries a native build.ps1 beside its build.sh, so this runs
-# PowerShell to PowerShell and needs no bash on the machine at all. A mill
-# missing its .ps1 fails loudly rather than silently falling back, because
-# a silent fallback is how the gap lasted this long.
+# Every mill carries a build.ps1, run here in the same PowerShell. A mill
+# missing its build.ps1 fails loudly.
 function Invoke-MillSuites {
     foreach ($m in Get-ChildItem mills -Directory | Sort-Object Name) {
         $script = Join-Path $m.FullName 'build.ps1'
         if (-not (Test-Path $script)) {
-            [Console]::Error.WriteLine("mills/$($m.Name) has no build.ps1 - every mill carries both twins.")
+            [Console]::Error.WriteLine("mills/$($m.Name) has no build.ps1 - every mill carries one.")
             exit 1
         }
         Write-Host "==> mills/$($m.Name)/build.ps1 test"
@@ -423,7 +419,7 @@ function Invoke-MillSuites {
 # node scripts/verify-permissions.js
 function Invoke-Check {
     foreach ($gate in 'verify-docs', 'verify-errors', 'verify-permissions',
-                      'verify-host-blind', 'verify-suites', 'verify-twins', 'verify-lanes') {
+                      'verify-host-blind', 'verify-suites', 'verify-lanes') {
         Write-Host "==> scripts/$gate.js"
         if ($gate -eq 'verify-permissions') { Native node "scripts/$gate.js" --check }
         else { Native node "scripts/$gate.js" }
@@ -549,8 +545,8 @@ function Invoke-Clean {
 
 switch ($Command) {
     'all' {
-        # The build.sh twin re-invokes itself per step; here the steps are
-        # called as functions instead, because a .ps1 invoked with & does
+        # The steps are called as functions, not by re-invoking this
+        # script, because a .ps1 invoked with & does
         # not reliably surface its exit code to the caller - the explicit
         # $LASTEXITCODE guards inside each function are what stop the chain,
         # so a red test never reaches the packager.
@@ -569,7 +565,7 @@ switch ($Command) {
         # as-is; everything after the file is the program's, reaching it
         # through Args (weather-glass takes its ZIP there). $File is only
         # the first word after `run`, which may be a switch, so the words
-        # are rejoined and read in order exactly as build.sh reads them.
+        # are rejoined and read in order.
         # An unknown switch is refused here rather than handed on, where
         # the mill would take it for the file name.
         $usage = 'usage: ./build.ps1 run [--allow-net] [--no-window] [--no-lint] [--lint-verbose] FILE.shoddy [ARGS...]'

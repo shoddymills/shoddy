@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the demographics mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the demographics mill.
 #
 #   ./build.ps1            build both programs into bin/
 #   ./build.ps1 build      same as above

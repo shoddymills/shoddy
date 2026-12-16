@@ -16,16 +16,17 @@ that license (see the [Developer Certificate of Origin](https://developercertifi
 
 1. Open an issue to discuss anything non-trivial before you start.
 2. Fork, branch, and make your change.
-3. Build and run the tests locally:
+3. Build and run the tests locally, from a PowerShell 7 (`pwsh`) prompt on
+   Windows, macOS or Linux, with the .NET 10 SDK installed:
    ```
-   ./build.sh build                    # the mill, under artifacts/ (./build.ps1 build on Windows)
-   dotnet test src/Shoddy.Tests        # the C# tests
-   ./build.sh run tst/libtest.shoddy   # ends: ALL ASSERTIONS PASSED
+   ./build.ps1 build                    # the mill, under artifacts/
+   dotnet test src/Shoddy.Tests         # the C# tests
+   ./build.ps1 run tst/libtest.shoddy   # ends: ALL ASSERTIONS PASSED
    ```
-   `./build.sh test` runs the whole suite (the C# tests, every machine,
-   every mill) and `./build.sh check` runs the same seven fast verify
+   `./build.ps1 test` runs the whole suite (the C# tests, every machine,
+   every mill) and `./build.ps1 check` runs the same six fast verify
    gates CI's checks job runs on your pull request, read-only.
-   `./build.sh prove` runs everything CI does that your machine can, as CI
+   `./build.ps1 prove` runs everything CI does that your machine can, as CI
    runs it, and is what a maintainer runs before a pull request. All three
    are optional for a contributor, since CI is the arbiter either way.
 4. Keep the golden fixtures (`tst/golden/`) authoritative; if your change

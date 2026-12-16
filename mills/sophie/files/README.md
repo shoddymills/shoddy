@@ -24,7 +24,7 @@ from another machine.
 
 Delete `NAME.out` and run the suite:
 
-    ./build.sh test
+    ./build.ps1 test
 
 Read the new file before keeping it. A golden that changed is either a
 change you meant or a bug.

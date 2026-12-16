@@ -94,7 +94,7 @@ writes its own test for each `engine` line.
 
 ## How this repository runs it
 
-The runner is in `src/Shoddy.Tests/Conformance`, and `./build.sh test` runs
+The runner is in `src/Shoddy.Tests/Conformance`, and `./build.ps1 test` runs
 it. It runs each case four ways, each in a process of its own: under
 `mill run` and as a woven program, each with the standard library as compiled
 machines and as source. A case passes when all four give the result in its

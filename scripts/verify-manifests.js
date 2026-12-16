@@ -2,7 +2,7 @@
 //
 //   node scripts/verify-manifests.js
 //
-// Needs the full mill, where `./build.sh build` puts it.
+// Needs the full mill, where `./build.ps1 build` puts it.
 //
 // A mill.manifest names the machines a mill is woven from, and a host reads
 // it to know what it is embedding. It is GENERATED, which is exactly why it
@@ -30,7 +30,7 @@ const millDir = path.join(root, "artifacts", "bin", "Shoddy.Mill", "release");
 const mill = path.join(millDir, process.platform === "win32" ? "mill.exe" : "mill");
 if (!fs.existsSync(mill)) {
     console.log("the mill is not built - build it first: "
-        + "./build.sh build (./build.ps1 build on Windows)");
+        + "./build.ps1 build");
     process.exit(1);
 }
 
@@ -40,11 +40,11 @@ if (!fs.existsSync(mill)) {
 // companion) it is a machine, anywhere else it is spliced. halifax and
 // sparky reach the seeds by relative path into the checkout's
 // machines/seeds/, so those are machines only when SHODDYLIB names the
-// checkout's machines/. build.sh and build.ps1 export exactly that, and
+// checkout's machines/. build.ps1 exports exactly that, and
 // the xUnit manifest test sets it, so that is the truth the repository
 // means. Judged without it, the seeds are source, the truth drops them,
-// and a manifest regenerated that way fails ./build.sh test. Name it here
-// so a bare run of this script and a build.sh run judge the same way.
+// and a manifest regenerated that way fails ./build.ps1 test. Name it here
+// so a bare run of this script and a build.ps1 run judge the same way.
 const lib = path.join(root, "machines");
 const env = { ...process.env, SHODDYLIB: lib };
 
@@ -67,8 +67,8 @@ for (const entry of fs.readdirSync(millsDir, { withFileTypes: true })) {
             if (line.trim()) console.log(`    ${line.trim()}`);
         }
         // Under the same library, or the regenerated file is stale again
-        // the moment build.sh judges it.
-        console.log(`    regenerate it, with the library named as build.sh names it: `
+        // the moment build.ps1 judges it.
+        console.log(`    regenerate it, with the library named as build.ps1 names it: `
             + `SHODDYLIB="${path.relative(root, lib)}" ${path.relative(root, mill)} manifest --write mills/${entry.name}`);
         bad++;
     }

@@ -78,14 +78,13 @@ if (-not $dirty) { Fail 'nothing to commit - the tree is clean.' }
 # bit set, and verify-permissions.js cannot cover it: that check walks
 # TRACKED files, so the window between writing a script and adding it is
 # invisible to it. v1.8.0 shipped four scripts through that window and one
-# of them took the Release workflow down with "Permission denied", exit 126
-# (mills/devils-dust/build.sh).
+# of them took the Release workflow down with "Permission denied", exit 126.
 #
 # THE TEST IS THE SHEBANG, NOT THE EXTENSION, because the shebang is the
 # rule verify-permissions.js applies: every tracked file that opens "#!" and
-# is not already 100755. This matched '*.sh' instead until v2.6.0, which is
-# narrower than the gate it exists to run ahead of - so six .ps1 files, each
-# opening "#!/usr/bin/env pwsh", were committed at 100644 and would have
+# is not already 100755. A match on the file extension is narrower than the
+# gate it exists to run ahead of - so six .ps1 files, each
+# opening "#!/usr/bin/env pwsh", were once committed at 100644 and would have
 # failed CI's --check run. Matching the extension was matching the example
 # in the story rather than the rule in the gate.
 #

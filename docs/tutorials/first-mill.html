@@ -636,49 +636,22 @@ work.</li>
 <h2 id="build">13. Build files, so anyone can run it</h2>
 
 <p>Ctrl+R is fine while you are writing. To hand the folder to someone else,
-or to CI (a build server that runs the tests automatically), add the two
-scripts every program in this project carries. They do the same jobs. Ship
-both, so the folder works on any machine.</p>
+or to CI (a build server that runs the tests automatically), add the build
+script every program in this project carries: <code>build.ps1</code>, a
+PowerShell&nbsp;7 script that runs the same way on Windows, macOS and
+Linux.</p>
 
-<p>Make <code>build.sh</code> (Linux, macOS, WSL):</p>
+<p>Make <code>build.ps1</code>:</p>
 
-<pre><code>#!/usr/bin/env bash
-#   ./build.sh          draw the spiral in a window
-#   ./build.sh test     run the headless checks (no window; works in CI)
-set -euo pipefail
-cd "$(dirname "$0")"
-
-find_mill() {
-    if [ -n "${MILL:-}" ]; then echo "$MILL"; return; fi
-    for candidate in ../../artifacts/bin/Shoddy.Mill/release/mill ../../artifacts/bin/Shoddy.Mill/release/mill.exe; do
-        [ -x "$candidate" ] &amp;&amp; { echo "$candidate"; return; }
-    done
-    if command -v mill &gt;/dev/null 2&gt;&amp;1; then echo mill; return; fi
-    echo "no mill found &mdash; set MILL=/path/to/mill, or use the extension" &gt;&amp;2
-    exit 1
-}
-
-MILL_BIN=$(find_mill)
-
-case "${1:-run}" in
-    run)  "$MILL_BIN" run spiro.shoddy ;;
-    test) "$MILL_BIN" run test.shoddy ;;
-    *)    echo "usage: ./build.sh [run|test]" &gt;&amp;2; exit 2 ;;
-esac</code></pre>
-
-<p>On Mac or Linux, make it runnable once: open the Terminal panel with
-<b>Ctrl+`</b> and type <code>chmod +x build.sh</code>.</p>
-
-<p>And <code>build.ps1</code> (Windows):</p>
-
-<pre><code>#   .\build.ps1          draw the spiral in a window
-#   .\build.ps1 test     run the headless checks (no window; works in CI)
+<pre><code>#!/usr/bin/env pwsh
+#   ./build.ps1          draw the spiral in a window
+#   ./build.ps1 test     run the headless checks (no window; works in CI)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 function Find-Mill {
     if ($env:MILL) { return $env:MILL }
-    foreach ($candidate in '..\..\artifacts\bin\Shoddy.Mill\release\mill.exe', '..\..\artifacts\bin\Shoddy.Mill\release\mill') {
+    foreach ($candidate in '../../artifacts/bin/Shoddy.Mill/release/mill.exe', '../../artifacts/bin/Shoddy.Mill/release/mill') {
         if (Test-Path $candidate) { return $candidate }
     }
     if (Get-Command mill -ErrorAction SilentlyContinue) { return 'mill' }
@@ -692,22 +665,28 @@ $target = if ($args.Count -ge 1) { $args[0] } else { 'run' }
 switch ($target) {
     'run'   { &amp; $mill run spiro.shoddy }
     'test'  { &amp; $mill run test.shoddy }
-    default { Write-Error 'usage: .\build.ps1 [run|test]'; exit 2 }
+    default { Write-Error 'usage: ./build.ps1 [run|test]'; exit 2 }
 }
 exit $LASTEXITCODE</code></pre>
 
-<p>Both look for a mill three ways. First they try the <code>MILL</code>
+<p>It looks for a mill three ways. First it tries the <code>MILL</code>
 environment variable, if you set one. Next, the mill a checkout has built
 under <code>artifacts/</code>, if the folder happens to sit inside one. Last,
 whatever <code>mill</code> is on the <code>PATH</code> (the list of folders
-your terminal searches when you type a command). Copy them beside anything
-you write and they keep working.</p>
+your terminal searches when you type a command). Copy it beside anything
+you write and it keeps working.</p>
 
-<p class="note watch"><span class="lab">Windows</span> PowerShell refuses to
-run an unsigned script by default. If <code>.\build.ps1</code> reports that
-running scripts is disabled, bypass the policy for that one invocation
-instead of changing it system-wide: <code>powershell -ExecutionPolicy
-Bypass -File .\build.ps1</code>.</p>
+<p>Run it from a <code>pwsh</code> prompt: open the Terminal panel with
+<b>Ctrl+`</b>, type <code>pwsh</code> if the panel opened a different shell,
+then <code>./build.ps1</code> or <code>./build.ps1 test</code>. The
+<a href="../setup.html#track-b">setup page</a> shows how to install
+PowerShell&nbsp;7.</p>
+
+<p class="note watch"><span class="lab">Watch out</span> On Windows, PowerShell
+refuses to run an unsigned script by default. If <code>./build.ps1</code>
+reports that running scripts is disabled, bypass the policy for that one
+invocation instead of changing it system-wide: <code>pwsh -ExecutionPolicy
+Bypass -File ./build.ps1</code>.</p>
 
 <h2 id="warnings">14. Three warnings you'll meet</h2>
 
@@ -781,7 +760,7 @@ debugger is worth knowing about.)</p>
 
 <p>Windows come from the mill itself, so anything that draws runs under
 <code>mill run</code>, which is what Ctrl+R and
-<code>./build.sh</code> do. Weaving is for console programs (ones that
+<code>./build.ps1</code> do. Weaving is for console programs (ones that
 print text and open no window), including <code>test.shoddy</code>: one more
 reason the pure core was worth separating.</p>
 

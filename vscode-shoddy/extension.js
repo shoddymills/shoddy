@@ -8,7 +8,7 @@ const launch = require('./launch');
 const check = require('./check');
 const route = require('./route');
 
-// This extension ships a mill under its own directory (see `build.sh
+// This extension ships a mill under its own directory (see `build.ps1
 // stage`), with the machine library in lib/ and the machine sources in
 // machines/ beside it, so installing the .vsix is the whole install. A
 // workspace that builds its own mill still wins: a Shoddy hacker's

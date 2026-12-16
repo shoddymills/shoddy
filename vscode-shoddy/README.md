@@ -89,8 +89,8 @@ The `.vsix` isn't committed — download the latest one from
 then in VS Code: Extensions view → `···` menu → **Install from VSIX…** →
 pick the file you downloaded.
 
-(To build one yourself instead: `./build.sh vsix` from the repo root, or
-`./build.ps1 vsix` on Windows — it lands in this folder.)
+(To build one yourself instead: `./build.ps1 vsix` from the repo root, in
+PowerShell 7 — it lands in this folder.)
 
 The extension then appears in the Extensions view and can be updated
 or uninstalled from there like any other.
@@ -103,10 +103,10 @@ optional argument is `patch`/`minor`/`major`, which bumps the version in
 `package.json`, or an exact `X.Y.Z`, which packages this build as that
 version and changes no file:
 
-```sh
-./build.sh vsix patch      # ./build.ps1 vsix patch on Windows
-./build.sh vsix 2.10.0     # mill and package both report 2.10.0
-./build.sh install 2.10.0  # install vscode-shoddy-2.10.0.vsix
+```powershell
+./build.ps1 vsix patch      # bump the patch version and package
+./build.ps1 vsix 2.10.0     # mill and package both report 2.10.0
+./build.ps1 install 2.10.0  # install vscode-shoddy-2.10.0.vsix
 ```
 
 Running `vsce package` by hand in this folder still works, but it packs

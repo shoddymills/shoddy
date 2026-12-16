@@ -1,8 +1,8 @@
 # Branch to tag, start to finish
 
 The maintainer's path for one piece of work: cut a branch, build the thing,
-prove it, ship it. Every command here is the Windows `.ps1`; the `.sh` twin
-takes the same arguments, flags included.
+prove it, ship it. Every command here is PowerShell 7 (`pwsh`), run the same
+way on Windows, macOS and Linux.
 
 **Every step is a script except one.** The pull request is a person reading a
 diff and a green CI run and deciding, and nothing here automates that. The
@@ -123,7 +123,7 @@ builtins, language surface changes, breaking changes first and unmissable.
 ```
 
 **One command, and it is the same proof CI gives.** In CI's order: `check`
-(the seven fast gates, read-only), `test` (the C# suite, every core and
+(the six fast gates, read-only), `test` (the C# suite, every core and
 machine suite, every mill, the manifests, the headless refusal),
 `reproducible` (two clean builds agree byte for byte), the MCP lane's
 `build`, `test`, `release` and a versioned `publish` - each verb grading
@@ -191,8 +191,8 @@ X.Y.Z` says when: its `next` line names `shoddy-ship` only then.
 ```
 
 **The tag is the version.** No file records it: `release.yml` reads the
-number from the tag and passes it to the build verbs - `build.sh all X.Y.Z`
-packages the extension at it, `hosts/mcp/build.sh publish X.Y.Z` publishes
+number from the tag and passes it to the build verbs - `build.ps1 all X.Y.Z`
+packages the extension at it, `hosts/mcp/build.ps1 publish X.Y.Z` publishes
 sparky at it - the same verbs CI and `prove` run at a throwaway version.
 So there is no bump commit, no `release/V*` branch, and nothing to merge
 back; pushing the tag is the whole of it, and the moment it ships.

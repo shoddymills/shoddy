@@ -15,8 +15,8 @@ This folder has its own solution and depends one-way on `src/` (B2.2).
 Nothing here may reference `Shoddy.Mill` or `Shoddy.Compiler` (B2.4);
 `scripts/verify-lanes.js` checks that. The weave arrives through
 `ShoddyWeave` (`src/Shoddy.Build`), driven by the headless mill, which
-the lane's projects build themselves. The lane's `build.ps1` (and
-`build.sh`) runs the repo root's `build` first:
+the lane's projects build themselves. The lane's `build.ps1` runs the
+repo root's `build` first:
 
 ```
 cd hosts/mcp

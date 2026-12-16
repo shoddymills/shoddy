@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the iris mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the iris mill.
 #
 #   ./build.ps1            build both programs into bin/
 #   ./build.ps1 build      same as above

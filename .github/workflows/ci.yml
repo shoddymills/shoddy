@@ -22,11 +22,14 @@ name: CI
 #
 # EVERY CHECK BELOW IS A BUILD VERB OR A scripts/verify-*.js, never inline
 # logic. The only other steps are provisioning: checkout, the SDK, node,
-# vsce, the MAUI workload. `./build.sh prove` runs the same verbs on a
+# vsce, the MAUI workload. `./build.ps1 prove` runs the same verbs on a
 # workstation in the same CI mode (SHODDY_CI=1: locked restore, CI build
 # settings), so what fails here has already failed there. A check written
 # only into this file is a check nobody can run before pushing - which is
 # how a release used to meet its failures for the first time on the runner.
+#
+# Every step runs in PowerShell 7 (pwsh), on every runner, as on every
+# workstation: the build scripts are PowerShell and nothing else.
 on:
   push:
     branches: [main]
@@ -36,9 +39,13 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
   # The cheapest job, and first: pure text, one Linux runner, no build.
-  # The same list `./build.sh check` runs locally, except that
+  # The same list `./build.ps1 check` runs locally, except that
   # verify-permissions runs with --check here - a runner's index is thrown
   # away at the end of the job, so a fixing run would repair the bit,
   # exit 0, and let the fault sail through. A gate that repairs the
@@ -67,9 +74,6 @@ jobs:
       - name: Every tst suite and mill is run or excluded
         run: node scripts/verify-suites.js
 
-      - name: The script twins have not drifted apart
-        run: node scripts/verify-twins.js
-
       - name: The lane boundaries hold
         run: node scripts/verify-lanes.js
 
@@ -78,8 +82,8 @@ jobs:
 
   # The core lane: the mill, the C# tests, the golden library
   # suite, every core and machine suite, and every mill's own suite -
-  # exactly what `./build.sh test` runs locally, because it IS
-  # `./build.sh test`. node is needed: the build script reads the suite
+  # exactly what `./build.ps1 test` runs locally, because it IS
+  # `./build.ps1 test`. node is needed: the build script reads the suite
   # roster out of scripts/suites.mjs.
   #
   # The scribbler/turtle/plotter suites are not here: they open a real
@@ -100,11 +104,11 @@ jobs:
           node-version: '22'
 
       - name: Build the mill
-        run: ./build.sh build
+        run: ./build.ps1 build
 
       # The whole suite, the manifests and the headless refusal.
       - name: Test - the whole suite
-        run: ./build.sh test
+        run: ./build.ps1 test
 
       # The .trx holds the whole of a failure's output; keep it when the
       # suite fails, before anything below deletes artifacts/.
@@ -117,21 +121,20 @@ jobs:
 
       # Two clean builds of one commit must agree byte for byte.
       - name: The build is reproducible
-        run: ./build.sh reproducible
+        run: ./build.ps1 reproducible
 
       # The packaging release.yml does, at a throwaway version, so a
       # broken stage or vsce run fails here and not after a tag is
-      # public. The vsce version is build.sh's VSCE_VERSION.
+      # public. The vsce version is build.ps1's $VsceVersion.
       - name: Install vsce
         run: npm install -g @vscode/vsce@3.2.1
 
       - name: Package the extension
-        run: ./build.sh vsix 0.0.1
+        run: ./build.ps1 vsix 0.0.1
 
-  # The root build.ps1 on Windows, under Windows PowerShell 5.1 - the shell
-  # a Windows machine has before anything is installed. `test` runs every
-  # mill's own build.ps1 too, so this is the only automated proof of the
-  # PowerShell twins; verify-twins compares their verbs, not their logic.
+  # The root build.ps1 on Windows: the fast gates and the whole suite,
+  # every mill's own build.ps1 included, on the platform the core lane
+  # does not run on.
   windows:
     runs-on: windows-latest
     steps:
@@ -145,12 +148,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: The fast gates, from PowerShell
-        shell: powershell
+      - name: The fast gates
         run: ./build.ps1 check
 
-      - name: Test - the whole suite, from PowerShell
-        shell: powershell
+      - name: Test - the whole suite
         run: ./build.ps1 test
 
       - name: Keep the test results
@@ -182,22 +183,22 @@ jobs:
       # The mill's own suite first: if the FOLD is wrong there is no
       # point grading the server over it.
       - name: The sparky mill's headless suite
-        run: ./build.sh test
+        run: ./build.ps1 test
         working-directory: mills/sparky
 
       - name: Build the MCP lane
         working-directory: hosts/mcp
-        run: ./build.sh
+        run: ./build.ps1
 
       - name: Test the MCP lane
         working-directory: hosts/mcp
-        run: ./build.sh test
+        run: ./build.ps1 test
 
       # release grades its own closure: no window, audio, toolchain or
       # third-party protocol package (scripts/verify-closure.js).
       - name: Release build, and its closure
         working-directory: hosts/mcp
-        run: ./build.sh release
+        run: ./build.ps1 release
 
       # The archives a release attaches, cut exactly as release.yml cuts
       # them - versioned, at a throwaway version; publish then checks every
@@ -206,7 +207,7 @@ jobs:
       # (scripts/verify-shipped.js).
       - name: Publish the release archives, and drive the shipped binary
         working-directory: hosts/mcp
-        run: ./build.sh publish 0.0.1
+        run: ./build.ps1 publish 0.0.1
 
   # The MAUI host lane (B2.5), on windows-latest - the Windows lane is a
   # CI release artifact, not a Mac dev target. Canvas and audio proofs run
@@ -230,7 +231,6 @@ jobs:
       # builds on, as setup-dotnet is the SDK. A workstation installs it
       # once; build.ps1 prove fails at the lane's build if it is missing.
       - name: Install MAUI workload
-        shell: pwsh
         run: |
           $attempts = 3
           for ($i = 1; $i -le $attempts; $i++) {

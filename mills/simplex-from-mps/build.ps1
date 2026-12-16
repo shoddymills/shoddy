@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the simplex-from-mps mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the simplex-from-mps mill.
 #
 #   ./build.ps1            build the program into bin/
 #   ./build.ps1 build      same as above
@@ -9,7 +8,7 @@
 #   ./build.ps1 clean      remove built binaries from bin/
 #
 # run is LIVE: FILE (and -z) are resolved from wherever you actually
-# typed .\build.ps1, not from this directory - so a path you give at the
+# typed ./build.ps1, not from this directory - so a path you give at the
 # command line works the way it would for any ordinary program.
 #
 # The build weaves simplex-mps.shoddy to a self-contained assembly and
@@ -21,7 +20,7 @@
 # Add -z (or --zero-lower) to force x >= 0 on every variable.
 # A SIMPLE param block, not [CmdletBinding()]: an advanced script refuses
 # `-z` as a parameter it does not declare, and -z is the program's flag.
-# Undeclared words land in $args, exactly as `"$@"` carries them in the .sh.
+# Undeclared words land in $args.
 param([string]$Command = 'build')
 $Rest = @($args)
 

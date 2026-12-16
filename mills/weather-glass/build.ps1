@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the weather-glass mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the weather-glass mill.
 #
 #   ./build.ps1 run 63011   fetch and draw the report for a US ZIP
 #   ./build.ps1 test        the offline suite - no network, no --allow-net

@@ -8,8 +8,8 @@
 # pushes that tag. Everything else it does is refuse. There is no version
 # bump to commit, no release branch to cut, and nothing to merge back,
 # because the version is not stored in a file - release.yml reads it from
-# the tag and passes it to the build verbs (`build.sh all X.Y.Z`,
-# `hosts/mcp/build.sh publish X.Y.Z`), the same verbs CI runs.
+# the tag and passes it to the build verbs (`build.ps1 all X.Y.Z`,
+# `hosts/mcp/build.ps1 publish X.Y.Z`), the same verbs CI runs.
 #
 # That is the whole design, and it is a deliberate reaction to how this
 # used to work. The version lived in two files, so shipping meant rewriting

@@ -132,7 +132,7 @@ sealed class Runner : IDisposable
 
     /// <summary>What the desktop mill has under a test host. Never a
     /// terminal: a case is run with its streams redirected. A window needs
-    /// a display, by the rule `build.sh prove` uses.</summary>
+    /// a display, by the rule `build.ps1 prove` uses.</summary>
     public static HashSet<string> HostHas()
     {
         var has = new HashSet<string>(StringComparer.Ordinal) { "file", "net", "buzzer", "clock", "random" };

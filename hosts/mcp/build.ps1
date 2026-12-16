@@ -23,8 +23,8 @@
 # replacing any earlier registration. The path never changes, so
 # re-running it is the whole upgrade; a new Claude Code session picks it
 # up. By default it registers at project scope, in the .mcp.json of the
-# folder install was run from, with --root ".": sparky and fettle both
-# root in that repo. An absolute $env:SPARKY_ROOT registers at user scope
+# folder install was run from, with --root ".": sparky roots in that
+# repo. An absolute $env:SPARKY_ROOT registers at user scope
 # with that root instead - see Register-Sparky. Without the claude CLI it
 # installs and prints the command to register by hand.
 #
@@ -106,11 +106,10 @@ function Test-Sparky([string]$Exe) {
 #
 # OTHERWISE IT REGISTERS AT PROJECT SCOPE, in the .mcp.json of the
 # folder install was run from, with --root SPARKY_ROOT (default "."). sparky resolves --root against the
-# folder Claude Code launches it in; fettle resolves it against the
-# folder holding the registration. Only a project registration makes
-# those one folder, so only there does "." mean the repo to both. The
-# user-scope "sparky" is removed either way: fettle reads ~/.claude.json
-# first, and would pair with that one instead.
+# folder Claude Code launches it in, which for a project registration
+# is the folder holding it, so "." means the repo. The user-scope
+# "sparky" is removed either way, so no older registration is left
+# answering to the same name.
 function Register-Sparky([string]$Exe) {
     $root = if ($env:SPARKY_ROOT) { $env:SPARKY_ROOT } else { '.' }
     $scope = 'project'

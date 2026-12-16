@@ -223,11 +223,11 @@ for (const [dir, names] of [["machines", machineNames], ["mills", mills]])
       { console.log("docs/" + dir + "/" + f + ": page with no " + dir.replace(/s$/, "") + " behind it"); bad++; }
 
 // ---- navigation: one nav bar, copied into every page ----
-// The bar is two <nav class="docnav"> rows — "meta" (GitHub, Fettler,
+// The bar is two <nav class="docnav"> rows — "meta" (GitHub,
 // Heritage, Authorship) beside the wordmark, "main" beneath — so every row is collected and the
 // items compared as one sequence. Checking only the first would leave the
 // thirteen items in the second row unguarded.
-// Items may carry a class of their own (GitHub and Fettler wear "tool" in the
+// Items may carry a class of their own (GitHub wears "tool" in the
 // meta row),
 // so the item pattern allows attributes after the href and after "here".
 // Requiring a bare > silently dropped any classed item from the key, and an

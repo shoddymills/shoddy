@@ -35,7 +35,7 @@ elsewhere), and registers that path with Claude Code as `sparky`,
 replacing any earlier registration. The path never changes, so
 re-running it is the upgrade; start a new Claude Code session to pick it
 up. It registers at project scope, in the `.mcp.json` of the folder you
-ran install from, with `--root .`, so sparky and fettle both root in
+ran install from, with `--root .`, so sparky roots in
 that repo. An absolute `SPARKY_ROOT` registers at user scope with that
 root instead. Without the `claude` CLI it installs and prints the
 command to give your client.

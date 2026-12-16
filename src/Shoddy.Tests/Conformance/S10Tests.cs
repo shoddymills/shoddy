@@ -60,6 +60,36 @@ public class S10Tests
         }
     }
 
+    /// <summary>A host's reader as ShoddyHost documents it: Peek answers
+    /// at once, Read blocks for one character, and nothing else is
+    /// overridden, so TextReader's own block read waits to fill its whole
+    /// buffer. A host's on-screen terminal feeds keys this way.</summary>
+    sealed class HostQueue : TextReader
+    {
+        readonly ConcurrentQueue<char> pending = new();
+        readonly SemaphoreSlim available = new(0);
+        volatile bool complete;
+
+        public void Send(string s)
+        {
+            foreach (char ch in s) { pending.Enqueue(ch); available.Release(); }
+        }
+
+        public void End() { complete = true; available.Release(); }
+
+        public override int Peek() => pending.TryPeek(out char ch) ? ch : -1;
+
+        public override int Read()
+        {
+            while (true)
+            {
+                if (pending.TryDequeue(out char ch)) return ch;
+                if (complete) return -1;
+                available.Wait();
+            }
+        }
+    }
+
     /// <summary>The first key that is not "", within a second.</summary>
     static string Next(Engine rt)
     {
@@ -220,6 +250,20 @@ public class S10Tests
         feed.Send("4~");
         Assert.Equal(Esc + "[24~", Next(rt));
         feed.End();
+        Assert.Equal("\x04", Next(rt));
+    }
+
+    [Fact]
+    public void S10_1_AKeyFromAHostReaderArrivesWhileTheProgramRuns()
+    {
+        var host = new HostQueue();
+        var rt = new Engine(TextWriter.Null, host);
+        Assert.Equal("", Key(rt));
+        host.Send("p");
+        Assert.Equal("p", Next(rt));
+        host.Send(Esc + "OC");
+        Assert.Equal(Esc + "OC", Next(rt));
+        host.End();
         Assert.Equal("\x04", Next(rt));
     }
 

@@ -158,6 +158,7 @@ public sealed class KeyReader : TextReader
 {
     readonly TextReader? inner;        // null: the live console
     readonly bool pumped;
+    readonly char[] chunk = Array.Empty<char>();   // what one read of a pumped source takes in
     readonly StringBuilder buf = new();
     int head;                          // buf[head..] is what has not been taken
     readonly object gate = new();
@@ -174,6 +175,10 @@ public sealed class KeyReader : TextReader
         if (source != null && source is not StringReader && !ReferenceEquals(source, TextReader.Null))
         {
             pumped = true;
+            // Decided here, not on the thread: a program's first InKey
+            // finds the keys already piped only if the thread is reading
+            // them by then.
+            chunk = new char[BlockReadAnswersWhatArrived(source) ? 4096 : 1];
             new Thread(Pump) { IsBackground = true, Name = "shoddy input" }.Start();
         }
     }
@@ -197,13 +202,27 @@ public sealed class KeyReader : TextReader
         return s;
     }
 
+    /// <summary>Whether a block read of <paramref name="r"/> answers what
+    /// has arrived. A reader that declares its own Read(char[], int, int),
+    /// as StreamReader and the console's reader do, gives what is there
+    /// and waits only when nothing is. TextReader's own does not return
+    /// until it has filled the whole buffer or the input ends, and a host's
+    /// reader overrides only Read() and Peek() (ShoddyHost's contract).</summary>
+    static bool BlockReadAnswersWhatArrived(TextReader r) =>
+        r.GetType().GetMethod(nameof(TextReader.Read), new[] { typeof(char[]), typeof(int), typeof(int) })!
+            .DeclaringType != typeof(TextReader);
+
+    /// <summary>Everything that has arrived goes in at once, so two keys
+    /// sent together are there together. A reader whose block read would
+    /// wait to fill its buffer is read one character at a time, or a key
+    /// typed while the program runs would wait behind thousands that never
+    /// come.</summary>
     void Pump()
     {
-        var chunk = new char[4096];
         while (true)
         {
             int n;
-            try { n = inner!.Read(chunk, 0, chunk.Length); }
+            try { n = chunk.Length == 1 ? OneChar() : inner!.Read(chunk, 0, chunk.Length); }
             catch (Exception e)
             {
                 lock (gate)
@@ -222,6 +241,14 @@ public sealed class KeyReader : TextReader
             }
             if (n <= 0) return;
         }
+    }
+
+    int OneChar()
+    {
+        int c = inner!.Read();
+        if (c < 0) return 0;
+        chunk[0] = (char)c;
+        return 1;
     }
 
     /// <summary>Take in, without waiting, whatever has arrived.</summary>

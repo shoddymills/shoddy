@@ -115,12 +115,11 @@ public class HostingTests
     public void NetArmsPerEngineBothDirections()
     {
         Assembly machine = Machine("hostd");
-        string? saved = Environment.GetEnvironmentVariable("SHODDY_ALLOW_NET");
+        Grants saved = Grants.Process;
         try
         {
-            Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", null);
             ShoddyHost granted = ShoddyHost.Load(
-                new ShoddyHostOptions { AllowNet = true }, machine);
+                new ShoddyHostOptions { Capabilities = { "net" } }, machine);
             ShoddyHost ungranted = ShoddyHost.Load(machine);
             Assert.True(granted.Word("HbNetOk").Call().AsBool());
             Assert.False(ungranted.Word("HbNetOk").Call().AsBool());
@@ -133,7 +132,7 @@ public class HostingTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", saved);
+            Grants.Process = saved;
         }
     }
 

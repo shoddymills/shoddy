@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Run Mungo Caverns (Windows).
-# Unix users: use build.sh (same commands).
+# Run Mungo Caverns.
 #
 #   ./build.ps1          play the game
 #   ./build.ps1 run      same as above
@@ -10,7 +9,7 @@
 # are significant to five letters, as they have been since 1977 -- XYZZY,
 # PLUGH, and PLOVER all still work.
 #
-# run is LIVE: it launches from wherever you actually typed .\build.ps1,
+# run is LIVE: it launches from wherever you actually typed ./build.ps1,
 # not from this directory - so a save-file name you type in-game (SAVE,
 # RESTORE) resolves against your own shell, not the mill's folder. test
 # stays pinned to this directory: it reads the mill's own fixture suites.
@@ -50,9 +49,8 @@ try {
         }
         'test' {
             Assert-Mill
-            # test.shoddy first, then the tests/ suites in name order, which is
-            # the order the .sh glob produces. $null on the pipeline is this
-            # shell's `< /dev/null`: every one of these reads commands, and a
+            # test.shoddy first, then the tests/ suites in name order. $null on
+            # the pipeline closes standard input: every one of these reads commands, and a
             # suite left waiting on a keystroke would hang the run rather than
             # fail it.
             $suites = @('test.shoddy') +

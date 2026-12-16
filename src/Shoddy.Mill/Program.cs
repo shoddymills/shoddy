@@ -9,7 +9,9 @@ using Shoddy.Runtime;
 // serving, audio. 100% compiled: every path weaves to C# and compiles
 // with Roslyn; `run` just keeps the assembly in memory.
 //   mill run FILE.shoddy [a...]  compile in memory and run (default command);
-//                             extra arguments reach the program via Args
+//                             every argument after the file reaches the
+//                             program via Args, and the mill's own flags
+//                             (--allow-net, --no-window) come before it
 //   mill weave FILE.shoddy    compile to a .NET assembly (run: dotnet FILE.dll)
 //   mill machine LIB.shoddy   compile a library to a machine DLL with manifest
 //   mill manifest MILL        verify a mill.manifest (--write: generate)
@@ -31,6 +33,9 @@ if (MillVerbs.WantsVersion(args)) return MillVerbs.Version("full");
 var opt = new MillVerbs.Options();
 args = MillVerbs.StripFlags(args, opt);
 if (opt.NoWindow) ScribblerWindows.Hidden = true;
+// What the program may reach: every capability, and the network only
+// when --allow-net came before the program file. Nothing else grants it.
+Grants.Process = Grants.Mill(opt.AllowNet);
 
 if (args.Length >= 1 && args[0] == "dap")
 {
@@ -77,8 +82,12 @@ try
     // returns without calling ScribblerClose would otherwise wait
     // forever on a window nobody can close. Same reasoning as the
     // perch's linger: false.
+    Engine.OwnsProcess = true;      // this process is the program
+    Engine.CloseOnExit();           // a signal that ends it closes its files
+    Engine.Utf8Console();           // the console reads and writes UTF-8
     return ScribblerWindows.Run(
-        () => Weaver.Execute(prog, machines.Machines, Console.Out, Console.In, cmd.ProgArgs),
+        () => Weaver.Execute(prog, machines.Machines, Console.Out, Console.In, cmd.ProgArgs,
+                             Grants.Mill(opt.AllowNet)),
         linger: !ScribblerWindows.Hidden);
 }
 catch (ShoddyError e)

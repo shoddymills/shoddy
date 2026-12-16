@@ -7,8 +7,10 @@ namespace Shoddy.Runtime;
 
 /// <summary>
 /// Number and value formatting — critical for byte-identical output.
-/// A double prints as C's %.0f when integral and |d| &lt; 1e15, else as
-/// C's %.10g. Records print with their declared spellings; quotations as
+/// A Number prints as the shortest text that reads back as the same
+/// Number, laid out as ECMAScript lays it out: plain digits from 1e-6 up
+/// to 1e21, and an exponent outside that. Negative zero prints as 0.
+/// Records print with their declared spellings; quotations as
 /// space-separated items in brackets; top-level Print of a string is raw.
 /// </summary>
 public static class Format
@@ -19,26 +21,94 @@ public static class Format
     {
         if (double.IsNaN(d)) return "nan";
         if (double.IsInfinity(d)) return d > 0 ? "inf" : "-inf";
-        return d == Math.Floor(d) && Math.Abs(d) < 1e15 ? d.ToString("F0", Inv) : G10(d);
-    }
+        if (d == 0) return "0";                     // negative zero too
 
-    /// <summary>C's %.10g: 10 significant digits, trailing zeros trimmed,
-    /// scientific notation when the decimal exponent is &lt; -4 or &gt;= 10.</summary>
-    static string G10(double d)
-    {
-        string e9 = d.ToString("E9", Inv);           // d.dddddddddE+xxx
-        int ei = e9.IndexOf('E');
-        int exp = int.Parse(e9[(ei + 1)..], Inv);
-        if (exp < -4 || exp >= 10)
+        // The runtime's round-trip form holds the shortest digits that
+        // read back. Take them and the place of the decimal point out of it.
+        string r = Math.Abs(d).ToString("R", Inv);
+        int exp10 = 0;
+        int ei = r.IndexOf('E');
+        if (ei >= 0)
         {
-            string mant = TrimZeros(e9[..ei]);
-            return $"{mant}e{(exp < 0 ? '-' : '+')}{Math.Abs(exp):00}";
+            exp10 = int.Parse(r[(ei + 1)..], Inv);
+            r = r[..ei];
         }
-        return TrimZeros(d.ToString("F" + (9 - exp), Inv));
+        int dot = r.IndexOf('.');
+        string whole = dot < 0 ? r : r[..dot];
+        string digits = whole + (dot < 0 ? "" : r[(dot + 1)..]);
+        int point = whole.Length + exp10;            // the point falls after this many digits
+        int lead = 0;
+        while (lead < digits.Length - 1 && digits[lead] == '0') lead++;
+        digits = digits[lead..].TrimEnd('0');
+        point -= lead;
+
+        int k = digits.Length, n = point;
+        string body;
+        if (k <= n && n <= 21) body = digits + new string('0', n - k);
+        else if (0 < n && n <= 21) body = digits[..n] + "." + digits[n..];
+        else if (-6 < n && n <= 0) body = "0." + new string('0', -n) + digits;
+        else
+        {
+            int e = n - 1;
+            string mant = k == 1 ? digits : digits[..1] + "." + digits[1..];
+            body = mant + "e" + (e < 0 ? "-" : "+") + Math.Abs(e).ToString(Inv);
+        }
+        return d < 0 ? "-" + body : body;
     }
 
-    static string TrimZeros(string s) =>
-        s.Contains('.') ? s.TrimEnd('0').TrimEnd('.') : s;
+    /// <summary>Is s[from..to) a number in the form of a source literal: a
+    /// sign, digits with a point among or before them, and an exponent?
+    /// The lexer, VAL, ISNUMERIC and VALOR all read numbers through this
+    /// one form.</summary>
+    static bool LiteralForm(string s, int from, int to)
+    {
+        int j = from;
+        if (j < to && (s[j] == '+' || s[j] == '-')) j++;
+        int digits = 0;
+        while (j < to && char.IsAsciiDigit(s[j])) { j++; digits++; }
+        if (j < to && s[j] == '.')
+        {
+            j++;
+            while (j < to && char.IsAsciiDigit(s[j])) { j++; digits++; }
+        }
+        if (digits == 0) return false;
+        if (j < to && (s[j] == 'e' || s[j] == 'E'))
+        {
+            j++;
+            if (j < to && (s[j] == '+' || s[j] == '-')) j++;
+            int ed = 0;
+            while (j < to && char.IsAsciiDigit(s[j])) { j++; ed++; }
+            if (ed == 0) return false;
+        }
+        return j == to;
+    }
+
+    /// <summary>Is the whole of s written in the form of a number literal,
+    /// whatever its size? The lexer refuses a literal in this form that is
+    /// too large for a Number.</summary>
+    public static bool HasNumberForm(string s) => LiteralForm(s, 0, s.Length);
+
+    /// <summary>The whole of s as a Number: the form of a source literal,
+    /// and finite. Anything else is false.</summary>
+    public static bool ReadNumber(string s, out double v) => ReadNumber(s, 0, s.Length, out v);
+
+    static bool ReadNumber(string s, int from, int to, out double v)
+    {
+        v = 0;
+        if (!LiteralForm(s, from, to)) return false;
+        if (!double.TryParse(s.AsSpan(from, to - from), NumberStyles.Float, Inv, out v)) return false;
+        return double.IsFinite(v);
+    }
+
+    /// <summary>A number literal with spaces and tabs around it, as VAL,
+    /// ISNUMERIC and VALOR read one. No other character is passed over.</summary>
+    public static bool ReadPadded(string s, out double v)
+    {
+        int from = 0, to = s.Length;
+        while (from < to && (s[from] == ' ' || s[from] == '\t')) from++;
+        while (to > from && (s[to - 1] == ' ' || s[to - 1] == '\t')) to--;
+        return ReadNumber(s, from, to, out v);
+    }
 }
 
 public static class Printer
@@ -50,8 +120,9 @@ public static class Printer
         Repr(o, v);
     }
 
-    /// <summary>Repr form: strings quoted, records and arrays as valid
-    /// input syntax.</summary>
+    /// <summary>Repr form: strings quoted with no escapes added, records as
+    /// a constructor call with named fields, arrays as Array(...). The
+    /// text reads back as source only when every item's text does.</summary>
     public static void Repr(TextWriter o, Value v)
     {
         switch (v.T)

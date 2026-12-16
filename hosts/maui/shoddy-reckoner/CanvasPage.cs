@@ -11,8 +11,10 @@ namespace ShoddyReckoner;
 /// by MAUI with ordinary chrome around it — a picture inside the app's
 /// UI, never the app's UI. Opened when the calculator draws (a plotter
 /// chart, a turtle drawing — B4.5), closed by the navigation bar's own
-/// back affordance or by the mill's SCRIBBLERCLOSE, whichever comes
-/// first; MarkClosed arbitrates so the two cannot double-count.
+/// back affordance or by the program's own close, whichever comes
+/// first; MarkClosed arbitrates so the two cannot double-count. A page
+/// pushed on top of this one hides it without closing it: the window is
+/// still open and still gets its ticks.
 /// </summary>
 public sealed class CanvasPage : ContentPage
 {
@@ -26,12 +28,16 @@ public sealed class CanvasPage : ContentPage
         Content = view;
     }
 
-    protected override void OnDisappearing()
+    protected override void OnNavigatedFrom(NavigatedFromEventArgs args)
     {
-        base.OnDisappearing();
-        // The user navigated away while the mill still holds the
-        // scribbler: same bookkeeping as a window close at the desktop.
-        MauiScribblerBackend.NoteDismissed(handle);
+        base.OnNavigatedFrom(args);
+        // Gone from the stack: the user went back past it, or the
+        // program's close removed it. Still on the stack: another page
+        // was pushed over it, and the window stays open. For a page the
+        // program closed the handle is already closed and nothing is
+        // queued; for one the user left, a Quit is.
+        if (!Navigation.NavigationStack.Contains(this))
+            MauiScribblerBackend.NoteDismissed(handle);
     }
 }
 
@@ -55,9 +61,14 @@ public static class Backends
             },
             dismiss: view =>
             {
+                // The page of the window the program closed, wherever it
+                // sits in the stack; every other page stays.
                 if (!open.Remove(view, out CanvasPage? page)) return;
-                if (Shell.Current.Navigation.NavigationStack.LastOrDefault() == page)
-                    _ = Shell.Current.Navigation.PopAsync();
+                INavigation nav = Shell.Current.Navigation;
+                if (nav.NavigationStack.LastOrDefault() == page)
+                    _ = nav.PopAsync();
+                else if (nav.NavigationStack.Contains(page))
+                    nav.RemovePage(page);
             });
         MauiAudioBackend.Install();
     }

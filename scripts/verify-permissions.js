@@ -7,8 +7,8 @@
 // A script committed without +x runs fine on Windows, where NTFS has no
 // execute bit to check, and only fails once something honors the bit
 // literally - the Linux CI runner, WSL, a Mac. v1.8.0 shipped four scripts
-// this way; one of them broke the Release workflow (mills/devils-dust/build.sh,
-// "Permission denied", exit 126) before the rest were found by hand.
+// this way; one of them broke the Release workflow ("Permission denied",
+// exit 126) before the rest were found by hand.
 //
 // Finds every tracked file that opens with a shebang line and is missing
 // +x. LOCALLY it fixes the bit directly in the index - `git update-index

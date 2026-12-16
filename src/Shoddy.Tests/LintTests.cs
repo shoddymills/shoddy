@@ -282,11 +282,11 @@ public class LintTests
     [Fact]
     public void SectionFeedingANumericSlotWarns()
     {
-        // The NormPdf shape, caught live in stats.shoddy: unary minus
-        // before parens is a section of binary minus.
+        // A binary operator written before parens is a section, so
+        // Mod(z, 2) is a function, not a number.
         Lint.Result r = LintSrc(J(
             "Def F(z As Number) As Number",
-            "    Exp(-(z * z) / 2)",
+            "    Exp(Mod(z, 2))",
             "",
             "Def Main()",
             "    Print(F(1))"));
@@ -469,25 +469,6 @@ public class LintTests
         Assert.DoesNotContain(r.Warnings, w => w.Contains("no word or type from it is used"));
     }
 
-    // The near miss that looks like the same bug and is NOT one. A type
-    // named only in an `As` clause does not keep its Include alive, because
-    // the parser skips annotations outright — `Def Weigh(l As Lid)` compiles
-    // and runs with no Include at all, the annotation being documentation
-    // the weave never resolves. So this warning is telling the truth and
-    // must keep firing: widening the check to count `As` clauses would
-    // silence it, which would be a regression dressed as a fix.
-    [Fact]
-    public void AMachineNamedOnlyInATypeAnnotationIsStillUnused()
-    {
-        Lint.Result r = LintAgainst("lidt", J(
-            "Def Weigh(l As Lid) As Number",
-            "    1",
-            "",
-            "Def Main()",
-            "    Print(Weigh(1))"));
-        Assert.Contains(r.Warnings, w => w.Contains("no word or type from it is used"));
-    }
-
     // The true positive, which is the whole value of the check: teaching it
     // to see Case patterns must not have made it toothless.
     [Fact]
@@ -522,7 +503,7 @@ public class LintTests
     /// than a fresh build — MachineTests weaves the whole standard library
     /// into a temp workspace, which is why including a real machine here
     /// dies with "Assembly with same name is already loaded" instead.</summary>
-    static Lint.Result LintAgainst(string machineName, string src)
+    internal static Lint.Result LintAgainst(string machineName, string src)
     {
         string dir = Path.Combine(Path.GetTempPath(), "shoddy-lint-inc",
                                   Guid.NewGuid().ToString("N"), "machines");
@@ -557,11 +538,11 @@ public class LintTests
     // ---- geo-build-issues 1-3: binders shadowing builtins ---------------
 
     [Fact]
-    public void CallingABuiltinThroughItsOwnShadowWarns()
+    public void CallingABuiltinThroughItsOwnShadowIsNotALintWarning()
     {
-        // The geo hang: parameter `rest` IS the Rest builtin inside its
-        // own body, so Rest(rest) answers the list unchanged and the
-        // walker never advances. The call site is the live wound.
+        // A parameter named rest is the local in its own body, and
+        // Rest(rest) calls the local, which the type checker refuses. The
+        // lint has nothing to add at the call.
         Lint.Result r = LintSrc(J(
             "Def Walk(rest As List Of Number) As Number",
             "    If IsEmpty(rest) Then",
@@ -571,8 +552,7 @@ public class LintTests
             "",
             "Def Main()",
             "    Print(Walk({ 1, 2, 3 }))"));
-        Assert.Contains(r.Warnings,
-            w => w.Contains("REST") && w.Contains("local") && w.Contains("call"));
+        Assert.DoesNotContain(r.Warnings, w => w.Contains("written as a call"));
     }
 
     [Fact]

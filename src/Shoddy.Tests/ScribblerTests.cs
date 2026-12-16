@@ -138,11 +138,11 @@ public class ScribblerTests
     }
 
     [Fact]
-    public void SemigraphicGlyphRenders()
+    public void SextantGlyphRenders()
     {
-        // 129 = 128 + bit 0: the top-left sub-block only — x 0..3, y 0..2.
+        // U+1FB00, BLOCK SEXTANT-1: the top-left part only — x 0..3, y 0..2.
         ScribblerHandle h = NewHandle(16, 16);
-        Font8x8.DrawChar(h, 129, 0, 0, 1, 0, 255, 0);
+        Font8x8.DrawChar(h, 0x1FB00, 0, 0, 1, 0, 255, 0);
         Assert.Equal(((byte)0, (byte)255, (byte)0), Px(h, 0, 0));
         Assert.Equal(((byte)0, (byte)255, (byte)0), Px(h, 3, 2));
         Assert.Equal(((byte)0, (byte)0, (byte)0), Px(h, 4, 0));    // top-right empty
@@ -246,13 +246,13 @@ public class ScribblerTests
             "            Print(\"other\")",
             "",
             "Def Main()",
-            "    Show(DecodeEvent(ToArray({ 1, 10, 20, 1, 0, \"\", 3, 125.5 })))",
-            "    Show(DecodeEvent(ToArray({ 2, 5, 6, 0, 0, \"\", 0, 7 })))",
-            "    Show(DecodeEvent(ToArray({ 4, 0, 0, 0, 262, \"\", 1, 8 })))",
-            "    Show(DecodeEvent(ToArray({ 6, 0, 0, 0, 0, \"q\", 8, 2 })))",
-            "    Show(DecodeEvent(ToArray({ 7, 0, 0, 0, 0, \"\", 0, 99 })))",
-            "    Show(DecodeEvent(ToArray({ 8, 0, 0, 0, 0, \"\", 0, 0 })))",
-            "    Show(DecodeEvent(ToArray({ 0, 0, 0, 0, 0, \"\", 0, 0 })))",
+            "    Show(DecodeEvent(ScribblerRaw(1, 10, 20, 1, 0, \"\", 3, 125.5)))",
+            "    Show(DecodeEvent(ScribblerRaw(2, 5, 6, 0, 0, \"\", 0, 7)))",
+            "    Show(DecodeEvent(ScribblerRaw(4, 0, 0, 0, 262, \"\", 1, 8)))",
+            "    Show(DecodeEvent(ScribblerRaw(6, 0, 0, 0, 0, \"q\", 8, 2)))",
+            "    Show(DecodeEvent(ScribblerRaw(7, 0, 0, 0, 0, \"\", 0, 99)))",
+            "    Show(DecodeEvent(ScribblerRaw(8, 0, 0, 0, 0, \"\", 0, 0)))",
+            "    Show(DecodeEvent(ScribblerRaw(0, 0, 0, 0, 0, \"\", 0, 0)))",
             ""));
         string output = RunFile(program);
         Assert.Equal(string.Join('\n',
@@ -287,7 +287,7 @@ public class ScribblerTests
             "        Case Else",
             "            Print(\"wrong\")",
             ""));
-        string output = RunFile(program, preloaded: h => h.Events.Enqueue(new ScribblerEvent
+        string output = RunFile(program, preloaded: h => h.Enqueue(new ScribblerEvent
         {
             Type = ScribblerEvent.Kind.MouseDown, X = 3, Y = 1, Button = 1, At = 5,
         }));
@@ -556,7 +556,7 @@ public class ScribblerTests
 
     /// <summary>A workspace with a copy of machines/*.shoddy, so Include
     /// resolution works without touching the repo tree.</summary>
-    static string MachineWorkspace()
+    internal static string MachineWorkspace()
     {
         string ws = Path.Combine(Path.GetTempPath(), "shoddy-scribbler", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(ws, "machines"));
@@ -585,7 +585,7 @@ public class ScribblerTests
         return err;
     }
 
-    static string RunFile(string path, Action<ScribblerHandle>? preloaded = null)
+    internal static string RunFile(string path, Action<ScribblerHandle>? preloaded = null)
     {
         var (exit, output, err) = Execute(path, backend: true, null, preloaded);
         Assert.True(exit == 0, $"expected exit 0, got {exit}: {err}");
@@ -608,7 +608,7 @@ public class ScribblerTests
         ScribblerRegistry.CreateScribbler = backend
             ? (w, h) =>
               {
-                  var handle = new ScribblerHandle();
+                  var handle = new ScribblerHandle { Width = w, Height = h };
                   preloaded?.Invoke(handle);
                   return handle;
               }

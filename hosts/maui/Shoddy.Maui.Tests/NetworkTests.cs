@@ -37,7 +37,7 @@ public class NetworkTests
 
         string root = Path.Combine(Path.GetTempPath(), "shoddy-maui-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var session = HalifaxSession.Open(new ShoddyHostOptions { FileRoot = root, AllowNet = true });
+        var session = HalifaxSession.Open(new ShoddyHostOptions { FileRoot = root, Capabilities = { "net" } });
         _ = session.Opening();
 
         try

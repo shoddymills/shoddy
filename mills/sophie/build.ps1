@@ -1,12 +1,11 @@
 #!/usr/bin/env pwsh
-# Build / run the sophie mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the sophie mill.
 #
 #   ./build.ps1 run              BBC BASIC II, at this terminal
 #   ./build.ps1 test             the headless suite: no terminal needed
 #   ./build.ps1 build            weave the program into bin/
 #
-# run is LIVE: it launches from wherever you actually typed .\build.ps1,
+# run is LIVE: it launches from wherever you actually typed ./build.ps1,
 # so a file name given to SAVE or LOAD at the prompt resolves against
 # your own shell. test stays pinned to this directory: it reads the
 # mill's own fixtures under files/.
@@ -56,7 +55,7 @@ try {
 
     # Branches that run no native command leave $LASTEXITCODE at whatever
     # the last one set, so a target like build could report a failure it
-    # had nothing to do with. The .sh twin's case arm returns 0 here.
+    # had nothing to do with, so a branch that reaches here exits 0.
     exit 0
 }
 finally { Pop-Location }

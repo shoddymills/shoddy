@@ -16,12 +16,14 @@ Rem 0 square (the default, and the only voice Sound's anonymous pool
 Rem speaks), 1 triangle, 2 sine. Squares are bright and chip-like but
 Rem below ~60 Hz they read as a click train — the edges are all a small
 Rem speaker can voice — so deep bass wants sine or triangle. Changing
-Rem the wave re-voices a held note in place at its current pitch.
+Rem the wave re-voices a held note in place at its current pitch, and
+Rem notes already queued keep the wave they were queued with.
 Rem
 Rem Sound is audible under `mill run` and `mill dap`. Woven output run
 Rem via bare `dotnet`, and any machine with no audio device, is SILENT:
 Rem every sound word is a no-op there, never an error — though bad
-Rem arguments (channel 0, negative duration) raise even in silence.
+Rem arguments (channel 0, negative duration) and more than five minutes
+Rem queued ahead on a channel stop the program even in silence.
 Rem
 Rem The frequency word is MidiFreq, never Freq — stats.shoddy exports
 Rem Freq and both would fold to FREQ. The note record's fields are
@@ -43,7 +45,12 @@ Rem
 Rem CHANNELS ARE 1 TO 8, and all eight always exist — there is nothing
 Rem to open and no handle anywhere in this family, which is what makes
 Rem it the one device family a program can use without holding a
-Rem resource. Frequencies are in hertz, durations in milliseconds.
+Rem resource. Frequencies are in hertz, from 1 to 20000, and durations
+Rem in milliseconds, from 0 to 300000. A value outside stops the program.
+Rem
+Rem THE SOUND BELONGS TO THE RUN. Each run starts silent, at gain 1 and
+Rem the square wave. When Main returns, held notes stop, and one-off and
+Rem queued sound plays to its end before the program exits.
 Rem
 Rem THREE NOTE-LIFETIME MODELS, and picking the wrong one is the usual
 Rem mistake: Sound is fire-and-forget from an anonymous pool, NoteOn
@@ -54,7 +61,8 @@ Rem
 Rem AUDIBLE UNDER `mill run` AND `mill dap`. Woven output run through
 Rem bare `dotnet`, and any machine with no audio device, is SILENT:
 Rem every word here is a no-op there and never an error. Bad arguments
-Rem — channel 0, a negative duration, wave 3 — still raise in silence.
+Rem — channel 0, a negative duration, wave 3 — and more than five
+Rem minutes queued ahead still stop the program in silence.
 Rem Nothing here blocks, and nothing here can fail the program for want
 Rem of a speaker.
 
@@ -64,18 +72,26 @@ Rem     at once — this does not wait for the note to finish. The pool
 Rem     speaks square waves only; SoundWave does not reach it.
 
 Rem NoteOn(ch As Number, freq As Number)              ( ch freq -- )
-Rem     Start a note on that channel and HOLD it. Nothing stops it but
-Rem     NoteOff, another NoteOn, or the program ending.
+Rem     Start a note on that channel and HOLD it. It sounds until
+Rem     NoteOff, SoundStop, a SoundQueue of more than 0 ms on that
+Rem     channel, or the end of the run, whether Main returns or the
+Rem     program stops. NoteOn on a channel holding a note retunes it in
+Rem     place with no re-attack; on any other channel it starts a new
+Rem     note, and drops what the channel had queued.
 
 Rem NoteOff(ch As Number)                             ( ch -- )
-Rem     Release whatever NoteOn is holding on that channel.
+Rem     Release whatever NoteOn is holding on that channel. The note
+Rem     fades over about 5 ms, and NoteOff returns without waiting.
 
 Rem SoundQueue(ch As Number, freq As Number, ms As Number)
 Rem                                                   ( ch freq ms -- )
 Rem     Add a note to the end of that channel's queue, to start exactly
 Rem     when the one before it ends — which is what makes a tune sound
 Rem     like a tune rather than like a sequence of separate calls. A
-Rem     freq of 0 is a REST. More than five minutes queued ahead aborts.
+Rem     freq of 0 is a REST. More than five minutes queued ahead aborts,
+Rem     with a sound device or without one. A duration of 0 queues
+Rem     nothing, and a held note goes on; any other note releases what the
+Rem     channel holds first.
 
 Rem SoundQueued(ch As Number) As Number               ( ch -- ms )
 Rem     How many milliseconds are already queued ahead on that channel.
@@ -87,12 +103,14 @@ Rem     Silence that channel and throw away whatever it had queued.
 
 Rem SoundGain(ch As Number, vol As Number)            ( ch vol -- )
 Rem     Set that channel's volume. STICKY: it stays until changed, and
-Rem     applies to notes queued after it as well as the one sounding.
+Rem     applies to the note sounding and to every note queued, before it
+Rem     or after it.
 
 Rem SoundWave(ch As Number, wave As Number)           ( ch wave -- )
 Rem     Set that channel's timbre — 0 square (the default), 1 triangle,
 Rem     2 sine. Sticky like the gain, and a HELD note re-voices in place
-Rem     at its current pitch. Squares are bright and chip-like, but
+Rem     at its current pitch; notes already queued keep the wave they were
+Rem     queued with. Squares are bright and chip-like, but
 Rem     below about 60 Hz they read as a click train, because the edges
 Rem     are all a small speaker can voice — so deep bass wants sine or
 Rem     triangle. WaveSquare, WaveTriangle and WaveSine below are the

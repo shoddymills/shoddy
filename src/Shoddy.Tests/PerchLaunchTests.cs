@@ -277,6 +277,11 @@ public class PerchLaunchTests
 
     static string SeqSource => Path.Combine(Root, "machines", "seq.shoddy");
 
+    /// <summary>IndexOf's body in seq.shoddy: the line after its Def,
+    /// read from the file so that a comment above it moves nothing here.</summary>
+    static int IndexOfBody =>
+        Array.FindIndex(File.ReadAllLines(SeqSource), l => l.StartsWith("Def IndexOf(", StringComparison.Ordinal)) + 2;
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -287,11 +292,10 @@ public class PerchLaunchTests
 
         using var s = PerchSession.Start(dir, prog);
         s.Launch(prog);
-        // seq.shoddy:193 is IndexOf's body.
         s.Request("setBreakpoints", new
         {
             source = new { path = SeqSource },
-            breakpoints = new[] { new { line = 193 } },
+            breakpoints = new[] { new { line = IndexOfBody } },
         });
         using (JsonDocument bp = s.WaitForResponse("setBreakpoints"))
             Assert.True(bp.RootElement.GetProperty("body").GetProperty("breakpoints")[0]
@@ -302,7 +306,7 @@ public class PerchLaunchTests
             Assert.Equal("breakpoint", stopped.RootElement.GetProperty("body").GetProperty("reason").GetString());
         JsonElement top = s.TopFrame();
         Assert.Equal("INDEXOF", top.GetProperty("name").GetString());
-        Assert.Equal(193, top.GetProperty("line").GetInt32());
+        Assert.Equal(IndexOfBody, top.GetProperty("line").GetInt32());
         Assert.Equal(Path.GetFullPath(SeqSource),
             top.GetProperty("source").GetProperty("path").GetString(),
             StringComparer.OrdinalIgnoreCase);
@@ -379,7 +383,7 @@ public class PerchLaunchTests
             ["SHODDYLIBBIN"] = Path.Combine(installed, "lib"),
         });
         s.Launch(prog);
-        s.Breakpoints(seq, new { line = 193 });             // IndexOf's body
+        s.Breakpoints(seq, new { line = IndexOfBody });
         s.ConfigurationDone();
 
         using (JsonDocument stopped = s.WaitForEvent("stopped"))

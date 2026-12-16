@@ -75,27 +75,15 @@ public class GameInputAndPaceTests
         {
             var handle = new ScribblerHandle { Width = w, Height = h, Pixels = new byte[w * h * 4] };
             handle.OnBlit = (_, _, _) => Interlocked.Increment(ref blits);
-            ScribblerEvent? lastTick = null;
             handle.OnSetInterval = ms =>
             {
                 tick?.Dispose();
                 tick = null;
+                // One pending tick at most, the handle's rule, as the
+                // app's timer keeps it — a slow frame drops ticks rather
+                // than queueing a backlog ahead of the quit key.
                 if (ms > 0)
-                    tick = new Timer(_ =>
-                    {
-                        // One pending tick at most, as the app's timer
-                        // keeps it — a slow frame drops ticks rather
-                        // than queueing a backlog ahead of the quit key.
-                        if (lastTick != null && !lastTick.Taken) return;
-                        var t = new ScribblerEvent
-                        {
-                            Type = ScribblerEvent.Kind.Tick,
-                            At = Ticker.Now,
-                        };
-                        lastTick = t;
-                        handle.Events.Enqueue(t);
-                        handle.Signal.Release();
-                    }, null, ms, ms);
+                    tick = new Timer(_ => handle.EmitTick(Ticker.Now), null, ms, ms);
             };
             made = handle;
             return handle;
@@ -129,11 +117,10 @@ public class GameInputAndPaceTests
             double silentFps = Interlocked.CompareExchange(ref blits, 0, 0) / 3.0;
             output.WriteLine($"devils-dust, sound off: {silentFps:F1} frames/second");
 
-            made!.Events.Enqueue(new ScribblerEvent
+            made!.Enqueue(new ScribblerEvent
             {
                 Type = ScribblerEvent.Kind.KeyDown, Key = 'Q', At = Ticker.Now,
             });
-            made.Signal.Release();
             int exit = await run.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.Equal(0, exit);
 

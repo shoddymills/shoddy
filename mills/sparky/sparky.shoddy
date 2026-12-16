@@ -4,8 +4,8 @@ Rem Licensed under the MIT License. See the LICENSE file in the project root.
 Rem ==================================================================
 Rem sparky.shoddy — the same dictionary, at a terminal.
 Rem
-Rem     ./build.sh run mills/sparky/sparky.shoddy
-Rem     ./build.sh run                            (from this directory)
+Rem     ./build.ps1 run mills/sparky/sparky.shoddy
+Rem     ./build.ps1 run                            (from this directory)
 Rem
 Rem THIS IS NOT THE PRODUCT. Sparky is an MCP server and its caller is a
 Rem model; this file exists so that the fold can be looked at by a person
@@ -39,10 +39,10 @@ Rem
 Rem ---- why the loop is one Def ---------------------------------------
 Rem
 Rem SpkLoop calls itself and only itself, in tail position. The compiler
-Rem turns a SELF tail call into a jump and a mutual one into a call, so a
-Rem loop written as SpkLoop -> SpkTurn -> SpkLoop would grow the stack by
-Rem a frame per line entered. Gathering an unfinished definition is under
-Rem the same rule: the text typed so far is carried as a second argument
+Rem turns every tail call into a jump, which uses no stack. A loop
+Rem written as SpkLoop -> SpkTurn -> SpkLoop would run in constant stack
+Rem too, so one Def is a choice of shape and not a need. Gathering an
+Rem unfinished definition has the same shape: the text typed so far is carried as a second argument
 Rem rather than recursed into, so three lines of a definition are three
 Rem jumps and no frames.
 Rem
@@ -60,18 +60,19 @@ Include "sparky-core.shoddy"
 Rem ---- reading a line --------------------------------------------------
 
 Rem End of input is not an empty line, and here the difference is the
-Rem whole way out: InputLine reports the two separately, and this lifts
-Rem its flat carrier into an answer that can be matched.
+Rem whole way out: InputLine reports the two separately, as the InEnded
+Rem and InText of its record, and this lifts that into an answer that
+Rem can be matched.
 Type SpkIn = SpkEof | SpkTyped(SpkTypedText As String)
 
 Def SpkAsked(prompt As String) As SpkIn
     SpkAskedOf(InputLine(prompt))
 
-Def SpkAskedOf(r As Array) As SpkIn
-    If Nth(r, 1) Then
+Def SpkAskedOf(r As InputText) As SpkIn
+    If InEnded(r) Then
         SpkEof()
     Else
-        SpkTyped(Nth(r, 2))
+        SpkTyped(InText(r))
 
 Rem ---- the loop --------------------------------------------------------
 

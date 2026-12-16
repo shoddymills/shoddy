@@ -5,17 +5,59 @@
 // github.com/dhepper/font8x8, font8x8_basic.h), reproduced byte-for-byte.
 // Its rows are LSB-first — bit 0 is the LEFTMOST pixel — and the tables
 // here keep that order so they stay diffable against upstream; DrawChar's
-// inner loop tests bit x rather than reversing the bytes.
+// inner loop tests bit x rather than reversing the bytes. The Latin-1
+// glyphs (U+00A0-U+00BF) are drawn for Shoddy in the same style and the
+// same bit order.
 
 namespace Shoddy.Runtime;
 
-/// <summary>An embedded 8x8 monospace glyph renderer. Three codepoint
-/// ranges: printable ASCII (32-126, baked table), TRS-80 semigraphics
-/// (128-191, computed), and light single-line box drawing (U+2500-253C,
-/// computed). Anything else renders blank. Writes go through
-/// ScribblerHandle.SetPixelClamped; no dependencies.</summary>
+/// <summary>An embedded 8x8 monospace glyph renderer. Every character
+/// is drawn as itself: printable ASCII (32-126) and Latin-1 (160-191)
+/// from baked tables, the block sextants (U+1FB00-U+1FB3B, with the
+/// half and full blocks U+258C, U+2590 and U+2588 that complete the set)
+/// and light single-line box drawing (U+2500-253C) computed. Anything
+/// else, the controls 128-159 among them, renders blank. Drawing is cut
+/// to the picture before any pixel is visited, so a glyph of any scale
+/// costs at most the picture's pixels.</summary>
 public static class Font8x8
 {
+    // U+00A0..U+00BF: 32 glyphs x 8 rows, LSB = leftmost pixel.
+    static readonly byte[] Latin1 =
+    {
+        0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // U+00A0 (no-break space)
+        0x18,0x00,0x18,0x18,0x3C,0x3C,0x18,0x00,   // U+00A1 (inverted !)
+        0x18,0x18,0x7E,0x03,0x03,0x7E,0x18,0x18,   // U+00A2 (cent)
+        0x1C,0x36,0x26,0x0F,0x06,0x67,0x3F,0x00,   // U+00A3 (pound)
+        0x00,0x00,0x63,0x3E,0x36,0x3E,0x63,0x00,   // U+00A4 (currency)
+        0x33,0x33,0x1E,0x3F,0x0C,0x3F,0x0C,0x0C,   // U+00A5 (yen)
+        0x18,0x18,0x18,0x00,0x18,0x18,0x18,0x00,   // U+00A6 (broken bar)
+        0x3C,0x02,0x1C,0x22,0x1C,0x20,0x1E,0x00,   // U+00A7 (section)
+        0x33,0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // U+00A8 (diaeresis)
+        0x3C,0x42,0x99,0x85,0x85,0x99,0x42,0x3C,   // U+00A9 (copyright)
+        0x1C,0x30,0x3C,0x36,0x3C,0x00,0x3E,0x00,   // U+00AA (feminine ordinal)
+        0x00,0xCC,0x66,0x33,0x66,0xCC,0x00,0x00,   // U+00AB (left guillemet)
+        0x00,0x00,0x00,0x3F,0x30,0x30,0x00,0x00,   // U+00AC (not)
+        0x00,0x00,0x00,0x3F,0x00,0x00,0x00,0x00,   // U+00AD (soft hyphen, shown as a hyphen)
+        0x3C,0x42,0x9D,0xA5,0x9D,0xA5,0x42,0x3C,   // U+00AE (registered)
+        0x3F,0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // U+00AF (macron)
+        0x1C,0x36,0x36,0x1C,0x00,0x00,0x00,0x00,   // U+00B0 (degree)
+        0x18,0x18,0x7E,0x18,0x18,0x00,0x7E,0x00,   // U+00B1 (plus-minus)
+        0x1C,0x30,0x18,0x0C,0x3C,0x00,0x00,0x00,   // U+00B2 (superscript 2)
+        0x1C,0x30,0x18,0x30,0x1C,0x00,0x00,0x00,   // U+00B3 (superscript 3)
+        0x30,0x18,0x00,0x00,0x00,0x00,0x00,0x00,   // U+00B4 (acute)
+        0x00,0x00,0x66,0x66,0x66,0x3E,0x06,0x03,   // U+00B5 (micro)
+        0x7E,0x2F,0x2F,0x2E,0x28,0x28,0x28,0x00,   // U+00B6 (pilcrow)
+        0x00,0x00,0x00,0x18,0x18,0x00,0x00,0x00,   // U+00B7 (middle dot)
+        0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x0C,   // U+00B8 (cedilla)
+        0x0C,0x08,0x08,0x1C,0x00,0x00,0x00,0x00,   // U+00B9 (superscript 1)
+        0x1C,0x36,0x36,0x36,0x1C,0x00,0x3E,0x00,   // U+00BA (masculine ordinal)
+        0x00,0x33,0x66,0xCC,0x66,0x33,0x00,0x00,   // U+00BB (right guillemet)
+        0x43,0x22,0x12,0x08,0x54,0x72,0x41,0x00,   // U+00BC (one quarter)
+        0x43,0x22,0x12,0x08,0x34,0x22,0x61,0x00,   // U+00BD (one half)
+        0x47,0x26,0x17,0x08,0x54,0x72,0x41,0x00,   // U+00BE (three quarters)
+        0x0C,0x00,0x0C,0x06,0x03,0x33,0x1E,0x00,   // U+00BF (inverted ?)
+    };
+
     // 95 glyphs x 8 rows, one byte per row, LSB = leftmost pixel.
     static readonly byte[] Ascii =
     {
@@ -120,62 +162,83 @@ public static class Font8x8
     /// scale is an integer pixel multiplier (1 = 8x8 px, 2 = 16x16),
     /// nearest-neighbour — not a point size.</summary>
     public static void DrawChar(ScribblerHandle h, int cp, int x, int y,
+                                int scale, byte r, byte g, byte b) =>
+        Draw(h, cp, x, y, scale, r, g, b);
+
+    /// <summary>Draw a string left-to-right, advancing a fixed 8 * scale
+    /// per character — monospace, no kerning, one cell for each code
+    /// point. Positions are counted in long arithmetic, so no scale can
+    /// overflow them, and the walk stops at the right edge of the
+    /// picture, past which nothing can show.</summary>
+    public static void DrawText(ScribblerHandle h, string text, int x, int y,
                                 int scale, byte r, byte g, byte b)
     {
         if (scale < 1) return;
-        if (cp >= 32 && cp <= 126) DrawAscii(h, cp, x, y, scale, r, g, b);
-        else if (cp >= 128 && cp <= 191) DrawSemigraphic(h, cp, x, y, scale, r, g, b);
+        long cx = x, step = 8L * scale;
+        foreach (System.Text.Rune rune in text.EnumerateRunes())
+        {
+            if (cx >= h.Width) return;
+            if (cx + step > 0) Draw(h, rune.Value, cx, y, scale, r, g, b);
+            cx += step;
+        }
+    }
+
+    /// <summary>The block shape a codepoint draws, as six bits in the
+    /// order Unicode numbers a sextant's cells (bit 0 top-left, 1
+    /// top-right, 2 middle-left, 3 middle-right, 4 bottom-left, 5
+    /// bottom-right), or -1 for a codepoint that is not one. U+1FB00 to
+    /// U+1FB3B are the sextants in order of their bits, leaving out the
+    /// three that already had characters: the left half (bits 21, U+258C),
+    /// the right half (bits 42, U+2590) and the full block (bits 63,
+    /// U+2588).</summary>
+    public static int SextantBits(int cp)
+    {
+        if (cp == 0x258C) return 21;
+        if (cp == 0x2590) return 42;
+        if (cp == 0x2588) return 63;
+        if (cp < 0x1FB00 || cp > 0x1FB3B) return -1;
+        int p = cp - 0x1FB00 + 1;
+        if (p >= 21) p++;
+        if (p >= 42) p++;
+        return p;
+    }
+
+    static void Draw(ScribblerHandle h, int cp, long x, long y,
+                     int scale, byte r, byte g, byte b)
+    {
+        if (scale < 1) return;
+        if (cp >= 32 && cp <= 126) DrawTable(h, Ascii, (cp - 32) * 8, x, y, scale, r, g, b);
+        else if (cp >= 0xA0 && cp <= 0xBF) DrawTable(h, Latin1, (cp - 0xA0) * 8, x, y, scale, r, g, b);
+        else if (SextantBits(cp) is int bits and >= 0) DrawSextant(h, bits, x, y, scale, r, g, b);
         else if (cp >= 0x2500 && cp <= 0x253C) DrawBoxDrawing(h, cp, x, y, scale, r, g, b);
         // everything else: blank
     }
 
-    /// <summary>Draw a string left-to-right, advancing a fixed 8 * scale
-    /// per character — monospace, no kerning. Codepoint-aware, so box
-    /// drawing outside the BMP surrogates would need would still be one
-    /// cell (the covered ranges are all BMP anyway).</summary>
-    public static void DrawText(ScribblerHandle h, string text, int x, int y,
-                                int scale, byte r, byte g, byte b)
-    {
-        int cx = x;
-        for (int i = 0; i < text.Length; i++)
-        {
-            int cp = char.ConvertToUtf32(text, i);
-            if (char.IsHighSurrogate(text[i])) i++;
-            DrawChar(h, cp, cx, y, scale, r, g, b);
-            cx += 8 * scale;
-        }
-    }
-
-    static void DrawAscii(ScribblerHandle h, int cp, int x, int y,
+    static void DrawTable(ScribblerHandle h, byte[] table, int off, long x, long y,
                           int scale, byte r, byte g, byte b)
     {
-        int off = (cp - 32) * 8;
         for (int row = 0; row < 8; row++)
         {
-            int bits = Ascii[off + row];
+            int bits = table[off + row];
             if (bits == 0) continue;
             for (int col = 0; col < 8; col++)
                 if ((bits >> col & 1) != 0)         // LSB-first: bit col = pixel col
-                    FillCell(h, x + col * scale, y + row * scale, scale, scale, r, g, b);
+                    FillCell(h, x + (long)col * scale, y + (long)row * scale, scale, scale, r, g, b);
         }
     }
 
-    /// <summary>TRS-80 semigraphics, computed rather than looked up: the
-    /// low 6 bits of the code say directly which of six sub-blocks are
-    /// filled, in the TRS-80's own order (0=top-left, 1=top-right,
-    /// 2=mid-left, 3=mid-right, 4=bottom-left, 5=bottom-right). The 8x8
-    /// cell splits 4/4 across and 3/3/2 down.</summary>
-    static void DrawSemigraphic(ScribblerHandle h, int cp, int x, int y,
-                                int scale, byte r, byte g, byte b)
+    /// <summary>A sextant: the 8x8 cell split 4/4 across and 3/3/2 down,
+    /// each of the six parts filled when its bit is set.</summary>
+    static void DrawSextant(ScribblerHandle h, int bits, long x, long y,
+                            int scale, byte r, byte g, byte b)
     {
-        int bits = cp & 0x3F;
         Span<int> rowY = stackalloc int[] { 0, 3, 6 };   // band tops: 3/3/2 down
         Span<int> rowH = stackalloc int[] { 3, 3, 2 };
         for (int band = 0; band < 3; band++)
             for (int side = 0; side < 2; side++)         // 0=left, 1=right; 4/4 across
                 if ((bits >> (band * 2 + side) & 1) != 0)
-                    FillCell(h, x + side * 4 * scale, y + rowY[band] * scale,
-                             4 * scale, rowH[band] * scale, r, g, b);
+                    FillCell(h, x + side * 4L * scale, y + (long)rowY[band] * scale,
+                             4L * scale, (long)rowH[band] * scale, r, g, b);
     }
 
     // Which of up/down/left/right arms reach the centre, per codepoint,
@@ -201,23 +264,28 @@ public static class Font8x8
     /// <summary>Light single-line box drawing, computed: 1px-wide (times
     /// scale) segments from the centre row/column (row 3, column 3 of the
     /// 8x8 cell) out to whichever edges the glyph's arms reach.</summary>
-    static void DrawBoxDrawing(ScribblerHandle h, int cp, int x, int y,
+    static void DrawBoxDrawing(ScribblerHandle h, int cp, long x, long y,
                                int scale, byte r, byte g, byte b)
     {
         var (up, down, left, right) = BoxArms(cp);
         if (!(up || down || left || right)) return;
-        const int c = 3;                              // centre row/column
-        if (up) FillCell(h, x + c * scale, y, scale, (c + 1) * scale, r, g, b);
-        if (down) FillCell(h, x + c * scale, y + c * scale, scale, (8 - c) * scale, r, g, b);
-        if (left) FillCell(h, x, y + c * scale, (c + 1) * scale, scale, r, g, b);
-        if (right) FillCell(h, x + c * scale, y + c * scale, (8 - c) * scale, scale, r, g, b);
+        const long c = 3;                             // centre row/column
+        long s = scale;
+        if (up) FillCell(h, x + c * s, y, s, (c + 1) * s, r, g, b);
+        if (down) FillCell(h, x + c * s, y + c * s, s, (8 - c) * s, r, g, b);
+        if (left) FillCell(h, x, y + c * s, (c + 1) * s, s, r, g, b);
+        if (right) FillCell(h, x + c * s, y + c * s, (8 - c) * s, s, r, g, b);
     }
 
-    static void FillCell(ScribblerHandle h, int x, int y, int w, int hgt,
+    /// <summary>Fill a rectangle, cut to the picture first: only the
+    /// pixels inside are visited, however large the rectangle.</summary>
+    static void FillCell(ScribblerHandle h, long x, long y, long w, long hgt,
                          byte r, byte g, byte b)
     {
-        for (int dy = 0; dy < hgt; dy++)
-            for (int dx = 0; dx < w; dx++)
-                h.SetPixelClamped(x + dx, y + dy, r, g, b);
+        long x0 = Math.Max(x, 0), y0 = Math.Max(y, 0);
+        long x1 = Math.Min(x + w, h.Width), y1 = Math.Min(y + hgt, h.Height);
+        for (long py = y0; py < y1; py++)
+            for (long px = x0; px < x1; px++)
+                h.SetPixelClamped((int)px, (int)py, r, g, b);
     }
 }

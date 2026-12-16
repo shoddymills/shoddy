@@ -40,6 +40,29 @@ public sealed class Node
                                 // the count is real arity evidence the
                                 // stack machine otherwise erases.
 
+    /// <summary>Where the token this node came from was written: its own
+    /// physical line (Line is the logical line's first) and its column,
+    /// counted from 1. Zero when the node has no token of its own — a
+    /// word the parser made up — and a message then falls back to
+    /// Line.</summary>
+    public int PLine, Col;
+
+    /// <summary>A Select Case's hidden binding carries what the checker
+    /// needs to see whether its Cases cover every constructor.</summary>
+    public SelectInfo? Select;
+
+    // ---- what the type checker found, for code generation to read ----
+    /// <summary>The type of the value this node leaves on top of the
+    /// stack, written as an annotation would write it. Null when the node
+    /// leaves nothing or the checker did not reach it.</summary>
+    public string? TypeText;
+    /// <summary>A field accessor word: the Type whose field it reads.</summary>
+    public string? AccessorType;
+    /// <summary>A builtin that takes a List or an array: LIST or ARRAY,
+    /// whichever the argument is, or SEQ inside a Def over Seq Of Any t,
+    /// where each call settles it.</summary>
+    public string? SeqChoice;
+
     public Node(NType t, int line) { T = t; Line = line; }
 
     public static Node Word(string name, int line, string? file = null) =>
@@ -54,8 +77,201 @@ public sealed class TypeDef
     public string? Disp;                // as-declared spelling, for display
     public readonly List<string> Fields = new();   // folded field names
     public readonly List<string> FDisp = new();    // as-declared field spellings
+    /// <summary>Each field's annotation, or null where the field carries
+    /// no As. A field with none is a type parameter of its Type.</summary>
+    public readonly List<TypeExpr?> FieldTypes = new();
+    /// <summary>The sum type this constructor belongs to, folded, or null
+    /// for a record declared on its own.</summary>
+    public string? Union;
+    /// <summary>Where the declaration writes the name, for a message about
+    /// the name. Null File for a Type the language or a machine declares.</summary>
+    public string? File;
+    public int Line, Col;
 
     public int FieldIndex(string f) => Fields.IndexOf(f);
+
+    /// <summary>The field's annotation, or null.</summary>
+    public TypeExpr? FieldType(int i) => i < FieldTypes.Count ? FieldTypes[i] : null;
+}
+
+/// <summary>A sum type: its name and its constructors, in declared order.
+/// Each constructor is a TypeDef of its own whose Union names this.</summary>
+public sealed class UnionDef
+{
+    public string Name = "";            // folded
+    public string? Disp;
+    public readonly List<string> Variants = new();   // the constructors' TypeDef names
+    /// <summary>Where the declaration writes the name, as on TypeDef.</summary>
+    public string? File;
+    public int Line, Col;
+}
+
+/// <summary>A type annotation as written: a type name, `X Of T`, a type
+/// variable `Any name`, a bare `Any`, or a stack effect `[ a b -- c ]`.
+/// Names are read without regard to case. Parsed from source by the parser
+/// and from a machine's manifest by <see cref="Parse"/>, and written back
+/// by <see cref="Text"/>, which is the form a manifest carries. A manifest
+/// and the builtin table write three things source cannot: `Any&lt; name`, a
+/// variable limited to Number or String; `Any name Of T`, a variable
+/// limited to List or array, applied to its item; and `--!` in a stack
+/// effect that always ends in an error.</summary>
+public sealed class TypeExpr
+{
+    /// <summary>A name, folded. A type variable's is the name after Any,
+    /// and empty for a bare Any.</summary>
+    public string Name = "";
+    public string? Disp;
+    public bool IsVar;
+    /// <summary>A type variable limited to Number or String.</summary>
+    public bool Ord;
+    /// <summary>A stack effect that always ends in an error.</summary>
+    public bool Div;
+    /// <summary>The arguments of `X Of t`, or of `X Of ( t u )`, the form
+    /// a manifest writes for a Type with more than one parameter.</summary>
+    public List<TypeExpr>? Args;
+    /// <summary>The first argument.</summary>
+    public TypeExpr? Arg
+    {
+        get => Args is { Count: > 0 } ? Args[0] : null;
+        set => Args = value == null ? null : new List<TypeExpr> { value };
+    }
+    /// <summary>Non-null for a stack effect: what it takes and what it
+    /// leaves, bottom of the stack first.</summary>
+    public List<TypeExpr>? Ins, Outs;
+    public string? File;
+    public int Line, Col;
+
+    public bool IsEffect => Ins != null;
+
+    public string Text()
+    {
+        if (Ins != null)
+        {
+            var sb = new System.Text.StringBuilder("[ ");
+            foreach (TypeExpr t in Ins) sb.Append(t.Text()).Append(' ');
+            sb.Append(Div ? "--!" : "--");
+            foreach (TypeExpr t in Outs!) sb.Append(' ').Append(t.Text());
+            return sb.Append(" ]").ToString();
+        }
+        string head = !IsVar ? Disp ?? Name
+            : (Ord ? "Any<" : "Any") + (Name.Length == 0 ? "" : " " + (Disp ?? Name));
+        if (Args == null || Args.Count == 0) return head;
+        if (Args.Count == 1) return head + " Of " + Args[0].Text();
+        return head + " Of ( " + string.Join(" ", Args.Select(a => a.Text())) + " )";
+    }
+
+    public override string ToString() => Text();
+
+    /// <summary>Read the form <see cref="Text"/> writes. Words are
+    /// separated by spaces, and so are the brackets.</summary>
+    public static TypeExpr Parse(string text)
+    {
+        string[] toks = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        int pos = 0;
+        TypeExpr t = ParseOne(toks, ref pos);
+        if (pos != toks.Length) throw new FormatException($"malformed type: {text}");
+        return t;
+    }
+
+    static TypeExpr ParseOne(string[] toks, ref int pos)
+    {
+        if (pos >= toks.Length) throw new FormatException("type ends early");
+        string tok = toks[pos++];
+        if (tok == "[")
+        {
+            var t = new TypeExpr { Ins = new List<TypeExpr>(), Outs = new List<TypeExpr>() };
+            List<TypeExpr> into = t.Ins;
+            while (true)
+            {
+                if (pos >= toks.Length) throw new FormatException("missing ]");
+                if (toks[pos] == "]") { pos++; break; }
+                if (toks[pos] == "--" || toks[pos] == "--!")
+                {
+                    t.Div = toks[pos] == "--!";
+                    pos++;
+                    into = t.Outs;
+                    continue;
+                }
+                into.Add(ParseOne(toks, ref pos));
+            }
+            return t;
+        }
+        TypeExpr n;
+        if (IsAny(tok))
+        {
+            n = new TypeExpr { IsVar = true, Ord = tok.EndsWith('<') };
+            if (pos < toks.Length && IsVarName(toks[pos]))
+            {
+                n.Disp = toks[pos];
+                n.Name = toks[pos].ToUpperInvariant();
+                pos++;
+            }
+        }
+        else n = new TypeExpr { Name = tok.ToUpperInvariant(), Disp = tok };
+        if (pos < toks.Length && string.Equals(toks[pos], "Of", StringComparison.OrdinalIgnoreCase))
+        {
+            pos++;
+            if (pos < toks.Length && toks[pos] == "(")
+            {
+                pos++;
+                n.Args = new List<TypeExpr>();
+                while (true)
+                {
+                    if (pos >= toks.Length) throw new FormatException("missing )");
+                    if (toks[pos] == ")") { pos++; break; }
+                    n.Args.Add(ParseOne(toks, ref pos));
+                }
+            }
+            else n.Arg = ParseOne(toks, ref pos);
+        }
+        return n;
+    }
+
+    static bool IsAny(string tok) =>
+        string.Equals(tok, "Any", StringComparison.OrdinalIgnoreCase) || tok == "Any<";
+
+    static bool IsVarName(string tok) =>
+        tok is not ("[" or "]" or "(" or ")" or "--" or "--!") && !IsAny(tok) &&
+        !string.Equals(tok, "Of", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Every type name the annotation mentions, folded.</summary>
+    public IEnumerable<TypeExpr> Names()
+    {
+        if (Ins != null)
+        {
+            foreach (TypeExpr t in Ins) foreach (TypeExpr n in t.Names()) yield return n;
+            foreach (TypeExpr t in Outs!) foreach (TypeExpr n in t.Names()) yield return n;
+            yield break;
+        }
+        if (!IsVar) yield return this;
+        if (Args != null) foreach (TypeExpr a in Args) foreach (TypeExpr n in a.Names()) yield return n;
+    }
+}
+
+/// <summary>A Def's header as written: each parameter with its
+/// annotation, if any, and the return annotation, if any. A postfix Def
+/// has no parameters and no annotations.</summary>
+public sealed class DefSig
+{
+    public readonly List<string> Params = new();
+    public readonly List<TypeExpr?> ParamTypes = new();
+    public TypeExpr? Return;
+    public bool Applicative;
+    /// <summary>The Def's name as written, for a message.</summary>
+    public string? Disp;
+    public string? File;
+    public int Line, Col;
+}
+
+/// <summary>One Select Case, as the checker needs it: where it is
+/// written, whether it has a Case Else, and each Case's pattern — null
+/// for a value Case — with whether a Where guards it.</summary>
+public sealed class SelectInfo
+{
+    public string? File;
+    public int Line, Col;
+    public bool HasElse;
+    public readonly List<(Pat? Pattern, bool Guarded)> Cases = new();
 }
 
 public sealed class Value
@@ -77,8 +293,16 @@ public sealed class Value
     // once, so short strings never carry a tree.
     string? str;
     Rope? rope;
+    // The number of code points, worked out once (Text.Count) and kept.
+    // -1 until first asked. It equals StrLength exactly when the text
+    // holds no character above U+FFFF.
+    int cpLen = -1;
 
     public const int RopeThreshold = 64;
+
+    /// <summary>The longest string the runtime can hold, in UTF-16 units.
+    /// An &amp; past it stops the program.</summary>
+    public const int MaxStrLength = 0x3FFFFFDF;
 
     /// <summary>The text. On a rope the first read flattens it; every
     /// later read is the stored string.</summary>
@@ -91,6 +315,7 @@ public sealed class Value
             Rope? r = rope;
             if (r == null) return str;    // flattened by another thread between the two reads
             s = r.Flatten();
+            cpLen = r.CpLength;
             str = s;                      // the text first, then the operands go, so a
             rope = null;                  // reader that sees no rope sees the text
             return s;
@@ -99,6 +324,19 @@ public sealed class Value
 
     /// <summary>How long the text is, without flattening a rope.</summary>
     public int StrLength => str?.Length ?? rope!.Length;
+
+    /// <summary>How many characters (code points) the text holds, without
+    /// flattening a rope.</summary>
+    public int CpLength
+    {
+        get
+        {
+            if (cpLen >= 0) return cpLen;
+            Rope? r = rope;
+            if (r != null) return r.CpLength;
+            return cpLen = Text.Count(str!);
+        }
+    }
 
     internal string? FlatText => str;
     internal Rope? Pending => rope;
@@ -124,8 +362,9 @@ public sealed class Value
         OfCQuot(id, Cell.FromItems(items), body);
     /// <summary>A list of data. Its head cell is its identity, so a list
     /// and its own Rest are different lists and two Rests of one list are
-    /// the same list.</summary>
-    public static Value OfList(Cell list) => new() { T = VType.Quot, CId = list, List = list };
+    /// the same list. Each cell is made with its own list value, so this
+    /// allocates nothing.</summary>
+    public static Value OfList(Cell list) => list.AsList;
     public static Value OfRec(TypeDef t, Value[] fields) => new() { T = VType.Rec, RType = t, Elems = fields };
     public static Value OfArr(Value[] elems) => new() { T = VType.Arr, Elems = elems };
     public static Value OfScribbler(ScribblerHandle h) => new() { T = VType.Scribbler, Scribbler = h };
@@ -185,6 +424,10 @@ public sealed class Cell
     /// <summary>Does this head, or any after it, hold a code item? `=`
     /// reads it once to decide identity-or-structure in O(1).</summary>
     public readonly bool AnyCode;
+    /// <summary>The list that starts at this cell, as a value. It is made
+    /// with the cell, so Rest, Drop and a pattern's tail hand back a cell
+    /// that already exists and allocate nothing.</summary>
+    public readonly Value AsList;
 
     // The index: one object holding the array and this cell's place in
     // it, so a reader on another thread (a machine constant is shared)
@@ -197,10 +440,11 @@ public sealed class Cell
         public Spine(Cell[] cells, int at) { Cells = cells; At = at; }
     }
 
-    Cell() { }
+    Cell() { AsList = new Value { T = VType.Quot, CId = this, List = this }; }
 
     public Cell(QItem head, Cell tail)
     {
+        AsList = new Value { T = VType.Quot, CId = this, List = this };
         Head = head;
         Tail = tail;
         Length = tail.Length + 1;
@@ -323,12 +567,16 @@ public sealed class Rope
     public readonly Value Left;
     public readonly Value Right;
     public readonly int Length;
+    /// <summary>The code points of both operands. No string holds a lone
+    /// surrogate, so the count of a join is the sum of the counts.</summary>
+    public readonly int CpLength;
 
     public Rope(Value left, Value right)
     {
         Left = left;
         Right = right;
         Length = left.StrLength + right.StrLength;
+        CpLength = left.CpLength + right.CpLength;
     }
 
     /// <summary>One pass, left to right, into a string of the known
@@ -423,7 +671,57 @@ public static class Prelude
     public static readonly TypeDef Ok = Make("Ok", "Value");
     public static readonly TypeDef Err = Make("Err", "Why", "At");
 
-    public static readonly TypeDef[] All = { Some, None, Ok, Err };
+    /// <summary>What InputLine returns: whether the read met the end of
+    /// the stream, and the line read. A blank line is InEnded False with
+    /// an empty InText; the end of the stream is InEnded True with an
+    /// empty InText. Unlike the four above, its fields ARE words: a record
+    /// with one shape has no partial accessor to hide. Being words, the
+    /// names collide with none a program or machine uses.</summary>
+    public static readonly TypeDef InputText = Make("InputText", "InEnded", "InText");
+
+    /// <summary>What ScribblerPoll and ScribblerWait return: one event as
+    /// the window reported it. EvKind 0 means the queue was empty, and
+    /// every other field is then 0 or empty. scribbler.shoddy's
+    /// DecodeEvent turns it into the ScribblerEvent sum type, whose fields
+    /// keep the short names (X, Y, Button, Key, Mods, At); the Ev prefix
+    /// keeps these clear of them and of every other word.</summary>
+    public static readonly TypeDef ScribblerRaw =
+        Make("ScribblerRaw", "EvKind", "EvX", "EvY", "EvButton", "EvKey", "EvChar", "EvMods", "EvAt");
+
+    public static readonly TypeDef[] All = { Some, None, Ok, Err, InputText, ScribblerRaw };
+
+    /// <summary>The two records whose fields are words. The sum types'
+    /// fields are reached only by Select Case.</summary>
+    public static readonly TypeDef[] Records = { InputText, ScribblerRaw };
+
+    /// <summary>The language's sum types, by name, with their
+    /// constructors.</summary>
+    public static readonly (string Name, string Disp, TypeDef[] Variants)[] Unions =
+    {
+        ("OPTION", "Option", new[] { Some, None }),
+        ("RESULT", "Result", new[] { Ok, Err }),
+    };
+
+    /// <summary>Whether <paramref name="name"/>, folded, is one of the
+    /// language's own Types or constructors, its two sum types
+    /// included.</summary>
+    public static bool IsOwnName(string name) =>
+        All.Any(t => t.Name == name) || Unions.Any(u => u.Name == name);
+
+    static Prelude()
+    {
+        static TypeExpr N(string s) => TypeExpr.Parse(s);
+        Some.FieldTypes.Add(N("Any t"));
+        Ok.FieldTypes.Add(N("Any t"));
+        Err.FieldTypes.Add(N("String"));
+        Err.FieldTypes.Add(N("Number"));
+        Some.Union = None.Union = "OPTION";
+        Ok.Union = Err.Union = "RESULT";
+        InputText.FieldTypes.Add(N("Boolean"));
+        InputText.FieldTypes.Add(N("String"));
+        foreach (string f in new[] { "Number", "Number", "Number", "Number", "Number", "String", "Number", "Number" })
+            ScribblerRaw.FieldTypes.Add(N(f));
+    }
 
     /// <summary>The C# expression a weave emits to reach each one — the
     /// same role a machine manifest's FieldRef plays.</summary>
@@ -433,10 +731,16 @@ public static class Prelude
         "NONE" => "Shoddy.Runtime.Prelude.None",
         "OK" => "Shoddy.Runtime.Prelude.Ok",
         "ERR" => "Shoddy.Runtime.Prelude.Err",
+        "INPUTTEXT" => "Shoddy.Runtime.Prelude.InputText",
+        "SCRIBBLERRAW" => "Shoddy.Runtime.Prelude.ScribblerRaw",
         _ => null,
     };
 
     public static bool Declares(string name) => FieldRefFor(name) != null;
+
+    /// <summary>A constructor of the language's sum types, whose fields
+    /// are no words.</summary>
+    public static bool HidesFields(string name) => name is "SOME" or "NONE" or "OK" or "ERR";
 }
 
 /// <summary>Where a top-level name was declared. Kind reads as a noun
@@ -451,6 +755,56 @@ public sealed class ShoddyProgram
     public readonly List<TypeDef> Types = new();
     public readonly Dictionary<string, Quot> Defs = new();   // keys folded
     public Quot? InitQuot;      // top-level Lets, run once before Main
+
+    /// <summary>The file the program was built from, as its nodes name it.
+    /// A stop in any other file names that file. Null when the main file
+    /// holds nothing but Includes.</summary>
+    public string? MainFile;
+
+    /// <summary>Each Def's header as written, keyed as Defs is.</summary>
+    public readonly Dictionary<string, DefSig> DefSigs = new();
+
+    /// <summary>The sum types, keyed by their declared (namespaced) name.</summary>
+    public readonly Dictionary<string, UnionDef> Unions = new();
+
+    /// <summary>Annotations the parser could not read, as file, line,
+    /// column and text. The checker reports them; the parser goes on, and
+    /// the annotation counts as absent.</summary>
+    public readonly List<(string? File, int Line, int Col, string Text)> AnnotationErrors = new();
+
+    /// <summary>The type of each word of each compiled machine the program
+    /// reaches, as its manifest gives it, keyed as ExternalDefs is. A word
+    /// absent here comes from a machine whose manifest carries no types.</summary>
+    public readonly Dictionary<string, string> ExternalDefTypes = new();
+
+    /// <summary>Every Type of every machine the program reaches, by the
+    /// name its machine declared it under, whether or not the program
+    /// included that machine: a machine word may answer a Type from a
+    /// machine behind it, and the checker has to know its shape.</summary>
+    public readonly Dictionary<string, TypeDef> KnownShapes = new();
+    public readonly Dictionary<string, UnionDef> KnownUnions = new();
+
+    /// <summary>The sum types of the machines the program included, by
+    /// the name the program writes them under, as ExternalTypes holds
+    /// their constructors: what an annotation may name.</summary>
+    public readonly Dictionary<string, UnionDef> ExternalUnions = new();
+
+    /// <summary>Machines included whose manifest carries no types, by
+    /// source name. The checker refuses a program that includes one.</summary>
+    public readonly List<string> UntypedMachines = new();
+
+    /// <summary>Set once the type checker has run over this program.</summary>
+    public bool Checked;
+
+    /// <summary>What the checker found: each of the program's own Defs
+    /// with its type, in the form a manifest carries. A Def the checker
+    /// could not type is absent.</summary>
+    public readonly Dictionary<string, string> DefTypes = new();
+
+    /// <summary>Each of the program's own Types with its fields'
+    /// annotations in the form a manifest carries, every Type name in them
+    /// written as the Type was declared; empty for a field with none.</summary>
+    public readonly Dictionary<string, string[]> FieldTypeTexts = new();
 
     public readonly Dictionary<string, string> ExternalDefs = new();      // name -> call target
     public readonly Dictionary<string, ExternalType> ExternalTypes = new();
@@ -561,6 +915,25 @@ public sealed class ShoddyProgram
         return ByBare.TryGetValue(name, out List<string>? c) && c.Count > 1 ? c : null;
     }
 
+    /// <summary>The message for a bare word two or more namespaces declare:
+    /// the word is unknown as written, and the text names each namespace
+    /// and the IN that would choose it, as
+    /// <c>unknown word: THING. It is declared in namespaces A and B. Write
+    /// THING In A or THING In B</c>.</summary>
+    public static string AmbiguityText(string written, List<string> cands)
+    {
+        var ns = new List<string>();
+        foreach (string c in cands)
+            ns.Add(c.Length > written.Length && c.EndsWith(written, StringComparison.Ordinal)
+                ? c[..^written.Length] : c);
+        string names = ns.Count == 1 ? ns[0]
+            : string.Join(", ", ns.GetRange(0, ns.Count - 1)) + " and " + ns[^1];
+        var choices = new List<string>();
+        foreach (string q in ns) choices.Add($"{written} In {q}");
+        return $"unknown word: {written}. It is declared in namespaces {names}. " +
+               $"Write {string.Join(" or ", choices)}";
+    }
+
     public bool Declares(string name) =>
         HasDef(name) || FindType(name) != null || Sites.ContainsKey(name) ||
         Accessors.ContainsKey(name);
@@ -583,6 +956,16 @@ public sealed class ShoddyProgram
             if (FindType(t.Name) != null) continue;
             Types.Add(t);
             RecordSite(t.Name, "Type", null, 0);
+            if (!Prelude.HidesFields(t.Name))
+                foreach (string f in t.Fields) NoteAccessor(null, f);
+        }
+        foreach ((string name, string disp, TypeDef[] variants) in Prelude.Unions)
+        {
+            if (Unions.ContainsKey(name)) continue;
+            var u = new UnionDef { Name = name, Disp = disp };
+            foreach (TypeDef v in variants) u.Variants.Add(v.Name);
+            Unions[name] = u;
+            RecordSite(name, "Type", null, 0);
         }
     }
 
@@ -620,7 +1003,7 @@ public sealed class ShoddyProgram
     public bool AnyTypeHasField(string f)
     {
         foreach (TypeDef t in Types)
-            if (!Prelude.Declares(t.Name) && t.FieldIndex(f) >= 0) return true;
+            if (!Prelude.HidesFields(t.Name) && t.FieldIndex(f) >= 0) return true;
         foreach (ExternalType t in ExternalTypes.Values)
             if (t.Shape.FieldIndex(f) >= 0) return true;
         return false;

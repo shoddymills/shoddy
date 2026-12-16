@@ -17,12 +17,12 @@ namespace Shoddy.Compiler;
 /// value, exactly like the immutable env chain. Self-tail-recursion
 /// compiles to `continue` in a `while (true)` loop: arguments travel on
 /// the value stack, so the tail call is just a jump back to the def's
-/// own TAKE. A tail call to ANY OTHER def in the weave is a jump too:
-/// each def's body is a method answering which def runs next, and a
-/// trampoline runs bodies until one answers "none", so mutual recursion
-/// costs no stack either. A tail call into a separately compiled
-/// machine stays an ordinary call, since its body is not here to jump
-/// to.
+/// own TAKE. Every other call in tail position is a jump too: the body
+/// hands the engine the function to run next (Engine.JumpTo) and
+/// returns, and the nearest caller that is waiting for a result runs it
+/// (Engine.Land). That is one mechanism for a Def of this weave, a word
+/// of a compiled machine, and the function CALL or IFTE chose, and the
+/// body of a quotation has tail positions as the body of a Def has.
 ///
 /// Two output shapes: a program (static class Woven with Run/Main) or a
 /// machine (a public static class under Shoddy.Machines with its manifest
@@ -38,12 +38,12 @@ public sealed class CodeGen
 
     readonly Dictionary<string, string> defIds = new();     // internal defs: the entry methods
     readonly Dictionary<string, string> bodyIds = new();    // internal defs: the body methods
-    readonly Dictionary<string, int> defIndex = new();      // internal def -> its trampoline id
+    readonly Dictionary<string, string> jumpIds = new();    // internal defs: the body as a delegate, to jump to
+    string? tailExit;                   // what a quotation body does before it jumps away
     readonly Dictionary<string, string> typeExpr = new();   // any type -> C# expr
     readonly Dictionary<string, string> typeField = new();  // internal type -> member
     readonly Dictionary<string, string> globalIds = new();
-    readonly HashSet<string> usedIds = new() { "MT", "Run", "Main", "rt", "Trampoline" };
-    readonly List<string> siteDecls = new();
+    readonly HashSet<string> usedIds = new() { "MT", "Run", "Main", "rt" };
 
     // during initQuot emission: which globals are assigned so far, so a
     // forward reference resolves the way the interpreter's env would
@@ -58,6 +58,9 @@ public sealed class CodeGen
     // Bind/Mark/Release for the variables view. Output is unchanged —
     // only the instrumentation calls are added.
     readonly bool debug;
+    // `mill weave --allow-net`: the woven program's own Main grants the
+    // network. Nothing at run time can grant it otherwise.
+    readonly bool allowNet;
     readonly IReadOnlyList<MachineInfo>? deps;
     // A machine's own source file, when weaving one. Only names declared
     // *here* go in the manifest: what a machine includes is its own
@@ -108,11 +111,12 @@ public sealed class CodeGen
 
     public CodeGen(ShoddyProgram prog, string? machineClass, bool debug,
                    IReadOnlyList<MachineInfo>? deps = null, string? ownFile = null,
-                   string? dbgSourceDir = null, bool standalone = true)
+                   string? dbgSourceDir = null, bool standalone = true, bool allowNet = false)
     {
         this.prog = prog;
         this.machineClass = machineClass;
         this.debug = debug;
+        this.allowNet = allowNet;
         this.deps = deps;
         this.ownFile = ownFile == null ? null : Path.GetFullPath(ownFile);
         this.dbgSourceDir = dbgSourceDir;
@@ -228,6 +232,24 @@ public sealed class CodeGen
     /// for an instrumented machine (each word's prologue binds _fb).</summary>
     string Fid(int id) => machineClass != null && debug ? $"_fb + {id}" : id.ToString();
 
+    /// <summary>The name a stop in code from <paramref name="file"/> is
+    /// placed in: the file's own name, never its folder, so a woven program
+    /// is the same wherever it was built. Null in a debug weave, whose
+    /// debugger places every stop itself.</summary>
+    string? Tag(string? file) => debug || file == null ? null : Path.GetFileName(file);
+
+    /// <summary>The catch that places a stop in the file of the code that
+    /// raised it. Every body and every quotation has one, so the innermost
+    /// piece of woven code names its own file, and a stop that already
+    /// names one passes through.</summary>
+    static string TagCatch(string tag) =>
+        $"catch (ShoddyError __e) when (__e.File == null) {{ throw __e.In({StrLit(tag)}); }}";
+
+    /// <summary>The file argument a Def's entry passes to Deepen: the
+    /// file's name, for a Def outside the program's own file.</summary>
+    string DeepFile(string? file) =>
+        file == null || (machineClass == null && file == prog.MainFile) ? "" : $", {StrLit(Path.GetFileName(file))}";
+
     // ---- top level -----------------------------------------------------
 
     public string Generate()
@@ -254,7 +276,10 @@ public sealed class CodeGen
         {
             defIds[name] = machine ? Mangle("", name) : Mangle("D_", name);
             bodyIds[name] = Mangle("B_", name);
-            defIndex[name] = defIndex.Count;
+            // The entry's name and JumpSuffix. A mangled name holds no
+            // lower-case letter but x, so this is no other member's name,
+            // and a weave that links a machine finds it from the entry.
+            jumpIds[name] = defIds[name] + JumpSuffix;
         }
         if (prog.InitQuot != null)
             foreach (Node n in prog.InitQuot.Items)
@@ -292,8 +317,11 @@ public sealed class CodeGen
             // reference); each word with its stack effect when the linter
             // could infer one, so downstream programs get their machine
             // calls depth-checked without reading the source; and each
-            // type it declares.
-            W($"[ShoddyMachine({StrLit(ownFile == null ? "" : Path.GetFileName(ownFile))})]");
+            // type it declares. Each word and field carries its type, as the
+            // type checker found it, so a program that includes the machine
+            // is checked against it without reading the source.
+            if (!prog.Checked) TypeChecker.Check(prog, ownFile);
+            W($"[ShoddyMachine({StrLit(ownFile == null ? "" : Path.GetFileName(ownFile))}, Typed = true)]");
             if (deps != null)
                 foreach (MachineInfo dm in deps)
                     W($"[ShoddyDependsOn({StrLit(dm.ClassName)})]");
@@ -301,23 +329,27 @@ public sealed class CodeGen
             foreach ((string name, string id) in defIds)
             {
                 if (!DeclaredHere(name)) continue;
+                string type = prog.DefTypes.TryGetValue(name, out string? dt) ? $", Type = {StrLit(dt)}" : "";
                 if (fx.TryGetValue(name, out Lint.DefEffect e))
                 {
                     manifestDefs.Add((name, id, e));
-                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)}, Pops = {e.Pops}, Pushes = {e.Pushes})]");
+                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)}, Pops = {e.Pops}, Pushes = {e.Pushes}{type})]");
                 }
                 else
                 {
                     manifestDefs.Add((name, id, null));
-                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)})]");
+                    W($"[ShoddyDef({StrLit(name)}, {StrLit(id)}{type})]");
                 }
             }
             foreach (TypeDef t in prog.Types)
             {
                 if (!DeclaredHere(t.Name)) continue;
                 manifestTypes.Add(t);
+                string union = t.Union == null ? ""
+                    : $", Union = {StrLit(t.Union)}, UnionDisp = {StrLit(UnionDisp(t.Union))}";
                 W($"[ShoddyType({StrLit(t.Name)}, {StrLit(t.Disp ?? t.Name)}, " +
-                  $"{StrLit(typeField[t.Name])}, {StrArr(t.Fields)}, {StrArr(t.FDisp)})]");
+                  $"{StrLit(typeField[t.Name])}, {StrArr(t.Fields)}, {StrArr(t.FDisp)}, " +
+                  $"FieldTypes = {StrArr(FieldTexts(t))}{union})]");
             }
             W($"public static class {machineClass}");
         }
@@ -418,25 +450,34 @@ public sealed class CodeGen
         //
         // Every Def is two methods. The ENTRY keeps the Def's name and
         // signature, so manifests, hosting and the perch see what they
-        // always saw. The BODY answers which Def runs next: -1 when it
-        // has finished, or the trampoline id of the Def it called in
-        // tail position, with that call's arguments left on the value
-        // stack. The entry runs its body and then the trampoline until
-        // nothing is left, so a tail call between Defs is a return and a
-        // jump rather than a frame, and mutual recursion runs in constant
-        // stack exactly as self recursion does. In a debug weave the
-        // frame a tail call leaves is popped before the next is pushed,
-        // which is what a debugger of jumped-to code should show.
+        // always saw. The BODY returns when it has finished, or when it
+        // has handed the engine the function it called in tail position,
+        // with that call's arguments left on the value stack. The entry
+        // runs its body and then whatever was handed over, until nothing
+        // is, so a tail call is a return and a jump and not a frame. In
+        // a debug weave the frame a tail call leaves is popped before
+        // the next is pushed, which is what a debugger of jumped-to code
+        // should show. The entry first counts the call and checks the
+        // stack that is left, so a deep run of ordinary calls is a Shoddy
+        // stop.
         foreach ((string name, Quot body) in prog.Defs)
         {
             W("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
             W($"{(machine || debug ? "public " : "")}static void {defIds[name]}(Engine rt)  // {name}");
             Open();
-            W($"int next = {bodyIds[name]}(rt);");
-            W("if (next >= 0) Trampoline(rt, next);");
+            W($"rt.Deepen({(body.Items.Count > 0 ? body.Items[0].Line : 0)}{DeepFile(body.Items.Count > 0 ? body.Items[0].File : null)});");
+            // A debug weave is also run by the debugger's evaluator, which
+            // goes on after an error, so its count is put back whatever
+            // happens.
+            if (debug) { W("try"); Open(); }
+            W($"{bodyIds[name]}(rt);");
+            W("if (rt.Jumping) rt.Land();");
+            if (debug) { Close(); W("finally { rt.Rise(); }"); }
+            else W("rt.Rise();");
             Close();
             W("");
-            W($"static int {bodyIds[name]}(Engine rt)  // {name}: -1 done, else the Def to jump to");
+            W($"{(machine || debug ? "public " : "")}static readonly Action<Engine> {jumpIds[name]} = {bodyIds[name]};");
+            W($"static void {bodyIds[name]}(Engine rt)  // {name}: returns when done, or when it has named what runs next");
             Open();
             if (debug)
             {
@@ -447,12 +488,15 @@ public sealed class CodeGen
                 W("try");
                 Open();
             }
+            string? tag = Tag(body.Items.Count > 0 ? body.Items[0].File : null);
+            if (tag != null) { W("try"); Open(); }
             W("while (true)");
             Open();
             if (debug) W("rt.Release(0);   // fresh bindings per (tail-call) iteration");
             EmitQuotBody(body, new Scope(), name);
-            W("return -1;");
+            W("return;");
             Close();
+            if (tag != null) { Close(); W(TagCatch(tag)); }
             if (debug)
             {
                 Close();
@@ -465,46 +509,49 @@ public sealed class CodeGen
             W("");
         }
 
-        W("static void Trampoline(Engine rt, int id)");
-        Open();
-        W("while (id >= 0)");
-        Open();
-        W("id = id switch");
-        Open();
-        foreach ((string name, int k) in defIndex)
-            W($"{k} => {bodyIds[name]}(rt),");
-        W("_ => -1,");
-        Close(";");
-        Close();
-        Close();
-        W("");
-
         if (!machine)
         {
-            W("public static int Run(TextWriter o, TextReader i, string[] args)");
+            // The three-argument Run is a host's (Mode T): the engine takes
+            // the process's grants. The four-argument Run takes them given.
+            W("public static int Run(TextWriter o, TextReader i, string[] args) => Run(o, i, args, Shoddy.Runtime.Grants.Process);");
+            W("");
+            W("public static int Run(TextWriter o, TextReader i, string[] args, Shoddy.Runtime.Grants grants)");
             Open();
-            W("var rt = new Engine(o, i, args);");
+            W("var rt = new Engine(o, i, args, grants);");
             if (debug)
             {
                 W("rt.Sink = Engine.PendingSink;");
                 W($"rt.Files({StrArr(fileList)});");
             }
+            // The sound belongs to the run: it starts silent, at the
+            // defaults, whatever a run before it left.
+            W("BuzzerRegistry.RunStarts?.Invoke();");
+            W("bool __returned = false;");
             W("try");
             Open();
             EmitInit();
             W($"{defIds["MAIN"]}(rt);");
+            W("__returned = true;");
             W("return 0;");
             Close();
             // An error in a top-level Let has no Def frame to report it:
             // the program frame's filter does, before anything unwinds.
             if (debug) W("catch (Exception __e) when (rt.DbgError(__e)) { throw; }");
+            // A stop in the program's own file gives its line, and a stop
+            // in a file it includes gives that file and the line.
             W("catch (ShoddyError e)");
             Open();
             W("Console.Error.Write(\"ERROR\");");
-            W("if (e.Line > 0) Console.Error.Write(\" (line \" + e.Line + \")\");");
+            W($"if (e.Line > 0) Console.Error.Write(e.File == null || e.File == {StrLit(Tag(prog.MainFile) ?? "")} " +
+              "? \" (line \" + e.Line + \")\" : \" (\" + e.File + \":\" + e.Line + \")\");");
             W("Console.Error.WriteLine(\": \" + e.Message);");
             W("return 1;");
             Close();
+            // Every handle the program left open is closed when it ends,
+            // however it ends, so what it wrote reaches the file. Held
+            // notes stop, and when Main returned, the rest of the sound
+            // plays to its end before the run is over.
+            W("finally { rt.CloseAll(); BuzzerRegistry.RunEnds?.Invoke(__returned); }");
             Close();
             W("");
             // The program runs on a thread with the program stack
@@ -513,15 +560,20 @@ public sealed class CodeGen
             // twenty thousand deep a process kill.
             W("public static int Main()");
             Open();
+            W("Engine.OwnsProcess = true;");
+            W("Engine.CloseOnExit();");
+            W("Engine.Utf8Console();");
             W("int rc = 0;");
-            W("var t = new System.Threading.Thread(() => rc = Run(Console.Out, Console.In, System.Environment.GetCommandLineArgs()[1..]), Engine.ProgramStackBytes);");
+            // Every argument is the program's, and the grants are fixed at
+            // weave time: no argument and no environment variable widens them.
+            W($"var grants = Shoddy.Runtime.Grants.Mill(net: {(allowNet ? "true" : "false")});");
+            W("var t = new System.Threading.Thread(() => rc = Run(Console.Out, Console.In, System.Environment.GetCommandLineArgs()[1..], grants), Engine.ProgramStackBytes);");
             W("t.Start();");
             W("t.Join();");
             W("return rc;");
             Close();
             W("");
         }
-        foreach (string s in siteDecls) W(s);
         Close();
         if (machine && !standalone) Close();      // the namespace block
         return sb.ToString();
@@ -533,8 +585,18 @@ public sealed class CodeGen
         inInit = true;
         var sc = new Scope();
         (string File, int Line)? last = null;
+        // The Lets of a file the program includes run inside a catch that
+        // places a stop in that file.
+        string? openTag = null;
         foreach (Node n in prog.InitQuot.Items)
         {
+            string? tag = n.File == prog.MainFile ? null : Tag(n.File);
+            if (tag != openTag)
+            {
+                if (openTag != null) { Close(); W(TagCatch(openTag)); }
+                if (tag != null) { W("try"); Open(); }
+                openTag = tag;
+            }
             // Top-level lines are lines like any other: a breakpoint on a
             // top-level Let stops there, and stepping walks through them.
             if (debug && n.File != null && (last == null || last.Value != (n.File, n.Line)))
@@ -543,7 +605,9 @@ public sealed class CodeGen
                 EmitReloads(sc);
                 last = (n.File, n.Line);
             }
-            if (n.T == NType.Take)      // a top-level Let binding
+            // A top-level Let binding. A Take of a hidden name is a value
+            // the Let holds while it is worked out, and is a local.
+            if (n.T == NType.Take && n.Names[0][0] != '\u0001')
             {
                 for (int k = n.Names.Count - 1; k >= 0; k--)
                 {
@@ -558,6 +622,7 @@ public sealed class CodeGen
                 EmitNode(n, sc, null);
             }
         }
+        if (openTag != null) { Close(); W(TagCatch(openTag)); }
         inInit = false;
     }
 
@@ -649,15 +714,26 @@ public sealed class CodeGen
         };
         if (deps != null)
             foreach (MachineInfo dm in deps) info.DependsOn.Add(dm.ClassName);
+        info.Typed = true;
         foreach ((string name, string id, Lint.DefEffect? e) in manifestDefs)
         {
             info.Defs[name] = id;
             if (e != null) info.DefEffects[name] = (e.Value.Pops, e.Value.Pushes);
+            if (prog.DefTypes.TryGetValue(name, out string? dt)) info.DefTypes[name] = dt;
         }
+        // The shapes as a program reading the DLL would build them: the
+        // field types as text, every Type in them by its declared name.
         foreach (TypeDef t in manifestTypes)
-            info.Types[t.Name] = (typeField[t.Name], t);
+            info.AddType(t.Name, t.Disp ?? t.Name, typeField[t.Name], t.Fields, t.FDisp,
+                         FieldTexts(t), t.Union ?? "", t.Union == null ? "" : UnionDisp(t.Union));
         return info;
     }
+
+    string[] FieldTexts(TypeDef t) =>
+        prog.FieldTypeTexts.TryGetValue(t.Name, out string[]? texts) ? texts : t.Fields.Select(_ => "").ToArray();
+
+    string UnionDisp(string union) =>
+        prog.Unions.TryGetValue(union, out UnionDef? u) ? u.Disp ?? u.Name : union;
 
     void EmitNode(Node n, Scope sc, string? tailDef)
     {
@@ -721,10 +797,7 @@ public sealed class CodeGen
     {
         List<string>? amb = prog.Ambiguity(n.Str!, n.File);
         if (amb == null) return;
-        throw new ShoddyError(n.Line, n.File,
-            $"'{n.Str}' is ambiguous. It names " + string.Join(" and ",
-                amb.Select(c => $"{c} ({prog.DescribeSite(c)})")) +
-            $". Write '{n.Str} In <namespace>' to choose one");
+        throw new ShoddyError(n.Line, n.File, ShoddyProgram.AmbiguityText(n.Str!, amb));
     }
 
     void EmitWord(Node n, Scope sc, string? tailDef)
@@ -743,16 +816,31 @@ public sealed class CodeGen
         if (defIds.TryGetValue(name, out string? d))
         {
             // tailDef is non-null exactly when this word is the last thing
-            // a Def body does (If branches included): a call there has
-            // nothing to come back to, so it is a jump.
+            // a Def body or a quotation body does (If branches included):
+            // a call there has nothing to come back to, so it is a jump.
+            // It is the Def's own name in a Def body, and "" in a
+            // quotation body, which has no loop of its own to go round.
             if (tailDef != null && name == tailDef) W("continue;  // self tail call: the loop replaces the call");
-            else if (tailDef != null) W($"return {defIndex[name]};  // tail call to {name}: the trampoline jumps there");
+            else if (tailDef != null) EmitJump($"rt.JumpTo({jumpIds[name]});  // tail call to {name}");
             else W($"{d}(rt);");
             return;
         }
-        if (prog.ExternalDefs.TryGetValue(name, out string? x)) { W($"{x}(rt);"); return; }
+        if (prog.ExternalDefs.TryGetValue(name, out string? x))
+        {
+            if (tailDef != null) EmitJump($"rt.JumpTo({ExtJump(x)});  // tail call into a machine");
+            else W($"{x}(rt);");
+            return;
+        }
         if (typeExpr.TryGetValue(name, out string? t)) { W($"rt.Ctor({t}, {n.Line});"); return; }
-        if (Engine.BuiltinWords.Contains(name)) { W($"rt.Op({StrLit(name)}, {n.Line});"); return; }
+        if (Engine.BuiltinWords.Contains(name))
+        {
+            // CALL and IFTE in tail position hand over the function they
+            // chose, as a call by name does.
+            if (tailDef != null && name == "CALL") EmitJump($"rt.JumpCall({n.Line});");
+            else if (tailDef != null && name == "IFTE") EmitJump($"rt.JumpIfte({n.Line});");
+            else W($"rt.Op({StrLit(name)}, {n.Line});");
+            return;
+        }
         // The accessor word may be namespaced; the field it reads is not.
         if (prog.Accessors.TryGetValue(name, out string? fld) || prog.AnyTypeHasField(name))
             { W($"rt.Field({StrLit(fld ?? name)}, {n.Line});"); return; }
@@ -772,6 +860,24 @@ public sealed class CodeGen
         W($"rt.UnknownWord({StrLit(name)}, {n.Line});");
     }
 
+    /// <summary>A call in tail position: the body names what runs next
+    /// and returns.</summary>
+    void EmitJump(string handOver)
+    {
+        if (tailExit != null) W(tailExit);
+        W(handOver);
+        W("return;");
+    }
+
+    /// <summary>What every weave adds to the name of a Def's entry to
+    /// name its body as a delegate: the thing a tail call jumps to.</summary>
+    public const string JumpSuffix = "_jump";
+
+    /// <summary>The body of a machine's word, to jump to. The entry would
+    /// not do: it waits for its body's result, so a loop of jumps through
+    /// it would add a frame each turn.</summary>
+    static string ExtJump(string target) => target + JumpSuffix;
+
     void EmitList(Node n, Scope sc)
     {
         int t = tmpN++;
@@ -789,23 +895,29 @@ public sealed class CodeGen
         Close();
     }
 
-    /// <summary>A quotation literal: a per-site identity object (mirrors
-    /// the C's parse-time Quot pointer, so `=` works the same), an item
-    /// array for sequence ops and printing, and the whole body as one
-    /// closure — items resolve without locals, exactly as the interpreter
-    /// evaluates extracted items outside their quotation's environment.</summary>
+    /// <summary>A quotation literal: an item array for sequence ops and
+    /// printing, and the whole body as one closure — items resolve without
+    /// locals, exactly as the interpreter evaluates extracted items outside
+    /// their quotation's environment. Each evaluation is a new function
+    /// with an identity of its own (Engine.PushCQuot).</summary>
     void EmitQuotLiteral(Node n, Scope sc)
     {
         int s = siteN++;
-        siteDecls.Add($"static readonly object site{s} = new object();");
         Open();
         W($"var it{s} = new QItem[{n.Q!.Items.Count}];");
         for (int k = 0; k < n.Q.Items.Count; k++)
             EmitQItem(n.Q.Items[k], $"it{s}[{k}]", sc);
-        W($"rt.PushCQuot(site{s}, it{s}, () =>");
+        W($"rt.PushCQuot(it{s}, () =>");
         Open();
         if (debug) W($"int qm{s} = rt.Mark();");
-        EmitQuotBody(n.Q, new Scope(sc), null);
+        string? tag = Tag(n.File);
+        if (tag != null) { W("try"); Open(); }
+        // The last act of the body is in tail position, as a Def's is.
+        string? outer = tailExit;
+        tailExit = debug ? $"rt.Release(qm{s});" : null;
+        EmitQuotBody(n.Q, new Scope(sc), "");
+        tailExit = outer;
+        if (tag != null) { Close(); W(TagCatch(tag)); }
         if (debug) W($"rt.Release(qm{s});");
         Close(");");
         Close();

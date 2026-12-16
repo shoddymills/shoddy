@@ -165,7 +165,7 @@ answer appears, and it is the wrong answer. Read this section closely.
 
 **Trig is in radians unless you say otherwise.**
 
-    90 SIN            x: 0.8939966636      radians, and almost certainly not the question
+    90 SIN            x: 0.8939966636005579    radians, and almost certainly not the question
     DEG   90 SIN      x: 1                 degrees
 
 Set `DEG` before any trigonometry a person asked for in degrees, and say
@@ -173,8 +173,8 @@ in your answer which mode you used. `RAD` switches back.
 
 **Sample and population statistics are different words.**
 
-    { 2 4 4 4 5 5 7 9 } STDDEV     x: 2.138089935    sample, divides by n-1
-    { 2 4 4 4 5 5 7 9 } STDDEVP    x: 2              population, divides by n
+    { 2 4 4 4 5 5 7 9 } STDDEV     x: 2.138089935299395    sample, divides by n-1
+    { 2 4 4 4 5 5 7 9 } STDDEVP    x: 2                    population, divides by n
 
 The same goes for `VAR` and `VARP`. Both are right answers to different
 questions, and nothing will tell you that you chose the wrong one.
@@ -346,7 +346,9 @@ about one of their words and you are told it is not a word here.
 Charts and turtle drawings go into a pixel buffer with no window. A line
 ending in `PLOTBLIT`, `SCRIBBLIT` or `TURTLEBLIT` carries its picture
 back in the same answer. A drawing you forgot to blit is not lost: ask
-the `canvas` tool, which reads the buffer as it stands.
+the `canvas` tool. For a surface never blitted it reads the buffer as it
+stands; for one blitted before, it gives the picture as it was at the
+last blit, so blit again after drawing more.
 
 ## Persistence
 

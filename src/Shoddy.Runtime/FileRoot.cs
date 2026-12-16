@@ -7,27 +7,15 @@ namespace Shoddy.Runtime;
 /// The directory a run's file words may not reach outside of.
 ///
 /// WHY THIS EXISTS. A host that embeds Shoddy hands it a root and
-/// expects the mill's files to live there. Before this, the root was
-/// only VALIDATED — it had to exist — and then disciplined nothing: the
-/// runtime resolved every relative path against the process working
-/// directory, so `"../../elsewhere.png" PLOTSAVE` and
-/// `"../out.tape" WRITELINES` both wrote wherever they liked. Setting
-/// the working directory to the root does not help, because it fixes
-/// where a path STARTS and not where it may END.
+/// expects the mill's files to live there. Setting the working directory
+/// to the root does not do that, because it fixes where a path STARTS
+/// and not where it may END: `"../out.tape" WRITELINES` would write
+/// beside it.
 ///
-/// OFF BY DEFAULT, AND THAT IS DELIBERATE. With no root set, Contain
-/// hands the path back untouched and the runtime behaves exactly as it
-/// always has. `mill run` is a general-purpose tool run by someone who
-/// could open the file with an editor anyway, and confining it to the
-/// current directory would break every program that reads from
-/// somewhere else. The root is a HOST's tool: a host embedding Shoddy
-/// in an application has a boundary to keep, and this is how it keeps
-/// it.
-///
-/// THE SWITCH IS AMBIENT, in the same shape as the network's, and for
-/// the same reason: a woven Mode T program constructs its own engine
-/// inside its preamble, so a switch read from the environment at
-/// construction is the only one that reaches both modes.
+/// OFF BY DEFAULT. With no root the engine hands every path back
+/// untouched. `mill run` is a general-purpose tool run by someone who
+/// could open the file with an editor anyway. The root is a HOST's tool,
+/// passed in its grants (<see cref="Grants"/>).
 ///
 /// WHAT IT DEFENDS AGAINST, precisely. A path that climbs out with
 /// `..`, an absolute path to anywhere else, and a symbolic link
@@ -36,69 +24,128 @@ namespace Shoddy.Runtime;
 /// cannot smuggle the destination out. What it does NOT defend against
 /// is another process replacing a component with a link BETWEEN this
 /// check and the open that follows it. Closing that needs the operating
-/// system (openat2, O_NOFOLLOW) rather than a path comparison, and it
-/// is a different piece of work; the check here is a boundary, not a
-/// defence against a hostile process sharing the root.
+/// system (openat2, O_NOFOLLOW) rather than a path comparison; the check
+/// here is a boundary, not a defence against a hostile process sharing
+/// the root.
+///
+/// NAMES COMPARE AS THE VOLUME COMPARES THEM. On a volume that tells
+/// case apart, a sibling folder whose name differs from the root's only
+/// in case is another folder, and is outside. On one that does not, the
+/// root written in another case is the root. Which kind of volume holds
+/// the root is found once, when the root is made.
 /// </summary>
-public static class FileRoot
+public sealed class FileRoot
 {
-    /// <summary>The environment variable a host sets, read once at
-    /// engine construction. Named like SHODDY_ALLOW_NET because it is
-    /// the same kind of thing: policy fixed for the life of a run.</summary>
-    public const string Variable = "SHODDY_FILE_ROOT";
+    static readonly char[] Separators = { System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar };
 
-    static readonly char[] Separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+    /// <summary>The root as the host gave it.</summary>
+    public string Given { get; }
 
-    static readonly StringComparison Compare =
-        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
+    /// <summary>The root resolved: absolute, with links resolved and any
+    /// trailing separator off.</summary>
+    public string Path { get; }
 
-    /// <summary>A root as the engine will hold it: absolute, with links
-    /// resolved and any trailing separator off, or null when there is
-    /// none. A root that is itself a link is resolved here, once, so
-    /// every later comparison is against the real place.</summary>
-    public static string? Of(string? raw)
+    /// <summary>Whether the root's volume tells names apart by case.</summary>
+    public bool CaseSensitive { get; }
+
+    StringComparison Compare => CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+    FileRoot(string given, string path, bool caseSensitive)
+    {
+        Given = given;
+        Path = path;
+        CaseSensitive = caseSensitive;
+    }
+
+    /// <summary>A root as the engine will hold it, or null when there is
+    /// none. A root that is itself a link is resolved here, once, so every
+    /// later comparison is against the real place.</summary>
+    public static FileRoot? Of(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
         try
         {
-            return Path.TrimEndingDirectorySeparator(Real(Path.GetFullPath(raw)));
+            string real = System.IO.Path.TrimEndingDirectorySeparator(Real(System.IO.Path.GetFullPath(raw)));
+            return new FileRoot(raw, real, SensitiveAt(real));
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
             // An unusable root is not a root. Treating it as absent
-            // would silently drop the boundary, so it is treated as one
-            // nothing can satisfy instead — see Contain.
-            return raw;
+            // would silently drop the boundary, so it is kept as one
+            // nothing can satisfy: no full path equals it or starts
+            // with it and a separator.
+            return new FileRoot(raw, "\0" + raw, caseSensitive: true);
         }
     }
 
-    /// <summary>The path the runtime should actually use, or null when
-    /// it lies outside the root.
-    ///
-    /// With no root, the path is handed straight back and nothing
-    /// changes. With one, a RELATIVE path is resolved against the ROOT
-    /// rather than against the process working directory — so a host no
-    /// longer has to chdir for the mill's own files to land in the
-    /// right place, and one that does chdir gets the same answer.</summary>
-    public static string? Contain(string? root, string path)
+    /// <summary>Whether the volume holding <paramref name="dir"/> tells
+    /// names apart by case. Take the last component that has a letter
+    /// with two cases. When its parent holds two names that differ from
+    /// it only in case, the volume tells case apart. When it holds one,
+    /// the component written in the other case is looked for: found, it
+    /// is the same folder found without regard to case; not found, the
+    /// volume tells case apart. A listing that cannot be read answers
+    /// true, which can only make the boundary stricter.</summary>
+    static bool SensitiveAt(string dir)
     {
-        if (root is null) return path;
+        string root = System.IO.Path.GetPathRoot(dir) ?? "";
+        string[] parts = dir[root.Length..].Split(Separators, StringSplitOptions.RemoveEmptyEntries);
+        for (int k = parts.Length - 1; k >= 0; k--)
+        {
+            string flipped = Flip(parts[k]);
+            if (flipped == parts[k]) continue;
+            string parent = System.IO.Path.Combine(root, System.IO.Path.Combine(parts[..k]));
+            string other = System.IO.Path.Combine(parent, flipped);
+            try
+            {
+                int alike = 0;
+                foreach (string e in Directory.EnumerateFileSystemEntries(parent))
+                    if (string.Equals(System.IO.Path.GetFileName(e), parts[k], StringComparison.OrdinalIgnoreCase))
+                        alike++;
+                if (alike > 1) return true;
+                return !Directory.Exists(other);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+        // No letter anywhere in the path: nothing differs by case, and
+        // the platform's habit decides.
+        return !(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
+    }
+
+    static string Flip(string s)
+    {
+        char[] c = s.ToCharArray();
+        for (int i = 0; i < c.Length; i++)
+            c[i] = char.IsUpper(c[i]) ? char.ToLowerInvariant(c[i])
+                 : char.IsLower(c[i]) ? char.ToUpperInvariant(c[i])
+                 : c[i];
+        return new string(c);
+    }
+
+    /// <summary>The path the runtime should actually use, or null when
+    /// it lies outside the root. A RELATIVE path is resolved against the
+    /// ROOT rather than against the process working directory, so a host
+    /// need not chdir for the mill's own files to land in the right
+    /// place.</summary>
+    public string? Contain(string path)
+    {
         if (string.IsNullOrEmpty(path)) return null;
 
         string full;
-        try { full = Path.GetFullPath(path, root); }
+        try { full = System.IO.Path.GetFullPath(path, Path); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return null;
         }
 
-        string real = Path.TrimEndingDirectorySeparator(Real(full));
-        if (real.Equals(root, Compare)) return full;
-        if (real.StartsWith(root, Compare)
-            && real.Length > root.Length
-            && Separators.Contains(real[root.Length]))
+        string real = System.IO.Path.TrimEndingDirectorySeparator(Real(full));
+        if (real.Equals(Path, Compare)) return full;
+        if (real.StartsWith(Path, Compare)
+            && real.Length > Path.Length
+            && Separators.Contains(real[Path.Length]))
             return full;
         return null;
     }
@@ -114,11 +161,11 @@ public static class FileRoot
     /// it does not.</summary>
     static string Real(string full)
     {
-        string cur = Path.GetPathRoot(full) ?? "";
+        string cur = System.IO.Path.GetPathRoot(full) ?? "";
         string rest = cur.Length == 0 ? full : full[cur.Length..];
         foreach (string part in rest.Split(Separators, StringSplitOptions.RemoveEmptyEntries))
         {
-            cur = cur.Length == 0 ? part : Path.Combine(cur, part);
+            cur = cur.Length == 0 ? part : System.IO.Path.Combine(cur, part);
             try
             {
                 FileSystemInfo? target =

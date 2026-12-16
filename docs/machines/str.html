@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -177,7 +177,8 @@ count from 1; all twenty are pure.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>s1 &amp; s2</td><td>The two strings joined. The one string word with
-no name: it is an operator, and it adds numbers too.</td></tr>
+no name: it is an operator. It takes only strings, and a number on
+either side stops the program, so join a number as <code>Str(n)</code>.</td></tr>
 <tr><td>Len(s)</td><td>How many characters the string holds.
 <code>Length</code> is the <em>list</em> word and refuses a string outright,
 so the two are not a near miss.</td></tr>
@@ -219,27 +220,32 @@ having.</td></tr>
 0.</td></tr>
 <tr><td>InstrFrom(s, sub, from)</td><td>The same search begun at position
 <code>from</code>, without copying the subject to get there.
-<code>Split</code> and <code>Replace</code> are linear in their subject
-because of this word; a <code>from</code> past the end answers 0.</td></tr>
+<code>Replace</code> is linear in its subject because of this word;
+a <code>from</code> past the end answers 0.</td></tr>
 </table>
 
 <h3>Case</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>Upper(s)</td><td>The string case-folded up. The language folds word
+<tr><td>Upper(s)</td><td>The string in upper case, by the Unicode simple
+case mapping, the same on every machine whatever its language setting. The
+language folds word
 names the same way, which is why <a href="reckoner.html">reckoner</a> calls
 this at every lookup.</td></tr>
-<tr><td>Lower(s)</td><td>The string case-folded down.</td></tr>
+<tr><td>Lower(s)</td><td>The string in lower case, by the Unicode simple
+case mapping.</td></tr>
 </table>
 
 <h3>Characters and codes</h3>
+<p>A character is one Unicode code point, so an emoji is one character and
+its code is above 65535. Every position and length counts code points, and
+strings order by code point.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>Chr(n)</td><td>The character with code <code>n</code>.
-<code>Chr(0)</code> is the <strong>empty string</strong> and not a NUL (the
-zero-code character).
-<code>FromCodes</code> is how a NUL is built. A code above 65535 casts to 16
-bits and wraps silently rather than failing.</td></tr>
+<tr><td>Chr(n)</td><td>The character with code point <code>n</code>.
+<code>Chr(0)</code> is the NUL character. It stops the program when
+<code>n</code> is not a Unicode code point: below 0, above 1114111, not
+whole, or a surrogate (55296 to 57343).</td></tr>
 <tr><td>Asc(s)</td><td>The code of the first character. Aborts on the empty
 string, which has none.</td></tr>
 <tr><td>Codes(s)</td><td>The code of every character, in order, as an
@@ -247,8 +253,9 @@ string, which has none.</td></tr>
 O(1) rather than walking a list. An empty string answers an empty array.
 Total.</td></tr>
 <tr><td>FromCodes(codes)</td><td>The string those codes spell.
-<code>Codes</code>' exact inverse, NUL included, which is the one string
-<code>Chr</code> cannot build.</td></tr>
+<code>Codes</code>' exact inverse. It takes a list of codes as well as an
+array. It stops the program on a code that is not a Unicode code point, as
+<code>Chr</code> does.</td></tr>
 <tr><td>CodeAt(s, k)</td><td>The code of the character at position
 <code>k</code>. It <em>refuses</em> past the end where <code>Mid</code> trims,
 and that is the point of it: <code>Asc(Mid(s, k, 1))</code> reads the wrong
@@ -260,11 +267,11 @@ that was wrong.</td></tr>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>Str(x)</td><td>A number written out as text, the way the stack shows
-it: ten significant digits, so an arbitrary double (a full-precision
-machine number) does not survive the trip to text and back
-bit-exactly.</td></tr>
+it: the shortest text that <code>Val</code> reads back as the same number,
+so every number survives the trip to text and back exactly. Negative zero
+is written <code>0</code>.</td></tr>
 <tr><td>Val(s)</td><td>Text read back as a number. The whole string must be
-one number, whitespace aside. <code>Val</code> stops the program on
+one number, spaces and tabs around it aside. <code>Val</code> stops the program on
 anything else, so <code>"twelve"</code>, <code>"3kg"</code> and
 <code>"1.2.3"</code> all abort rather than answering. Ask
 <code>IsNumeric</code> first, or reach for <code>ValOr</code>. (It took a

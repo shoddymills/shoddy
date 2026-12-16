@@ -34,13 +34,6 @@ https://github.com/kcat/openal-soft.
 The Silk.NET windowing native dependency (GLFW) is licensed under the
 **zlib/libpng license**. See https://www.glfw.org/license.html.
 
-### Fettler (now its own repository)
-
-The Fettler executables (`fettle` and `burler`) and the third-party
-software they bundle (PdfPig, ONNX Runtime, Microsoft.ML.Tokenizers) are
-no longer distributed from this repository. Fettler ships from its own
-repository with its own notices: https://shoddymills.github.io/shoddy-fettler/
-
 ## Included and adapted works
 
 ### OREGON (The Oregon Trail)

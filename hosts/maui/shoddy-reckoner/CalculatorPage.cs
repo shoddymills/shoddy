@@ -104,7 +104,7 @@ public sealed class CalculatorPage : ContentPage
                     FileRoot = FileRoot(),
                     // halifax's grant includes `net` (B4.8); the user
                     // names every URL (B4.6), the app ships none.
-                    AllowNet = true,
+                    Capabilities = { "net" },
                     // The engine's own output — seedterminal's PRINT —
                     // streams into the same face, live, mid-turn: the
                     // resource behind the `terminal` capability.

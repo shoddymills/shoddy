@@ -97,8 +97,8 @@ Def ZzWord(seed As Number) As String
     Left(w, 1) & "'" & Mid(w, 3, 3)
 
 Rem ---- small helpers ---------------------------------------------------
-Rem Written against Nth rather than First/Rest: a Shoddy list is an array
-Rem and Rest copies it, so structural recursion over one is quadratic.
+Rem Written against Nth, which is constant time after its first call on
+Rem a list. First/Rest would serve as well: Rest copies nothing.
 
 Def IndexIn(xs As List Of String, i As Number, n As Number, want As String) As Number
     If i > n Then
@@ -133,30 +133,35 @@ Def HasWord(ws As List, w As String) As Boolean
     Else
         Contains(ws, w)
 
-Rem One scan serves objects and vocabulary alike: Words is declared by
-Rem both Obj and Vocab, and the accessor dispatches on the row's own tag.
+Rem Each table's synonym lists, read once. Words is declared by both Obj
+Rem and Vocab, so it is read here, where each table's Type is known, and
+Rem one scan then serves objects and vocabulary alike.
+Let motionWords = Map(motions, Fn(v) => Words(v))
+Let objectWords = Map(objects, Fn(o) => Words(o))
+Let actionWords = Map(actions, Fn(v) => Words(v))
+
 Rem This stays written against Nth rather than First/Rest -- see the note
 Rem above on why structural recursion over a list here is quadratic.
-Def ScanWords(rows As List, i As Number, n As Number, w As String) As Number
+Def ScanWords(wss As List Of List Of String, i As Number, n As Number, w As String) As Number
     If i > n Then
         0 - 1
     Else
-        If HasWord(Words(Nth(rows, i)), w) Then
+        If HasWord(Nth(wss, i), w) Then
             i - 1
         Else
-            ScanWords(rows, i + 1, n, w)
+            ScanWords(wss, i + 1, n, w)
 
-Def WordIndex(rows As List, w As String) As Number
-    ScanWords(rows, 1, Length(rows), w)
+Def WordIndex(wss As List Of List Of String, w As String) As Number
+    ScanWords(wss, 1, Length(wss), w)
 
 Def MotionOf(w As String) As Number
-    WordIndex(motions, w)
+    WordIndex(motionWords, w)
 
 Def ObjectOf(w As String) As Number
-    WordIndex(objects, w)
+    WordIndex(objectWords, w)
 
 Def ActionOf(w As String) As Number
-    WordIndex(actions, w)
+    WordIndex(actionWords, w)
 
 Rem A whole-string digit test; Val aborts on anything else, so nothing
 Rem may reach it unguarded.

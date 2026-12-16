@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; Documentation</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="tutorials/index.html">Tutorials</a><a href="guide.html">Guide</a><a href="quickref.html">Reference</a><a href="machines/index.html">Machines</a><a href="mills/index.html">Mills</a><a href="stack.html">Stack</a><a href="spec.html">Spec</a><a href="setup.html">Setup</a><span class="here">VS Code</span><a href="assistants.html">AI</a><a href="build.html">Toolchain</a><a href="hosting.html">Hosting</a><a href="errors.html">Errors</a></nav>
 </div></div>
@@ -23,7 +23,7 @@
 <header class="mast">
 <p class="eyebrow">Shoddy Documentation</p>
 <h1 id="vscode">VS Code</h1>
-<p class="kicker">Highlighting, snippets, debugging and mill commands, with a Run button</p>
+<p class="kicker">Highlighting, snippets, type errors on save, debugging and mill commands, with a Run button</p>
 </header>
 
 <p>This page covers everything about writing Shoddy in VS Code: installing
@@ -80,7 +80,7 @@ you open, with nothing set.</p>
 <p><strong>Optional</strong>, only if you have <em>edited</em> the extension:
 repackage from the repo root, which stages a fresh mill and freshly built
 machines into the package first:</p>
-<pre><code class="language-sh">./build.sh vsix          # ./build.ps1 vsix on Windows
+<pre><code class="language-powershell">./build.ps1 vsix
 </code></pre>
 <p><strong>Optional</strong>, only if you are <em>developing</em> the
 extension: to iterate without packaging at all, open the
@@ -96,7 +96,8 @@ the file to copy.</p>
 
 <h2 id="millpath">2. Point it at the mill <span class="badge opt">Optional</span></h2>
 <p>The extension looks for a mill in four places, in order: the
-<code>shoddy.millPath</code> setting; the mill your workspace has built, at
+<code>shoddy.millPath</code> setting in your own User settings; the mill
+your workspace has built, at
 <code>artifacts/bin/Shoddy.Mill/release/mill</code> under the folder you have
 open (<code>mill.exe</code> on Windows); its own bundled copy; then
 <code>mill</code> on your PATH, the list of folders your terminal searches
@@ -109,15 +110,25 @@ you just built is the one you want tested, not the one that shipped. Set
 (separate copies of the repository) and want the editor pinned to one
 regardless of which is open, or something else named
 <code>mill</code> hides the real one.</p>
-<p>If you do set it, set it in <strong>User</strong>
-settings, not per-workspace. Then every folder you ever open, inside the
-repo or out, finds it with no per-folder setup:
+<p>If you do set it, set it in <strong>User</strong> settings. The
+extension reads <code>shoddy.millPath</code> from there and nowhere else:
+a value written in a workspace's or a folder's settings is not used,
+because those settings arrive with the folder, and the mill is started
+each time a <code>.shoddy</code> file is opened or saved. Every folder you
+ever open, inside the repo or out, then finds your mill with no
+per-folder setup:
 <code>Ctrl+Shift+P</code> / <code>Cmd+Shift+P</code> &rarr;
 <em>Preferences: Open User Settings (JSON)</em>, then add:</p>
 <pre><code class="language-json">"shoddy.millPath": "C:\\github\\shoddy\\artifacts\\bin\\Shoddy.Mill\\release\\mill.exe"
 </code></pre>
 <p>(macOS/Linux: the full absolute path to the built <code>mill</code>. Do
 not rely on <code>~</code> expanding inside settings.)</p>
+<p id="trust"><strong>A workspace you have not trusted starts no
+mill.</strong> In VS Code's Restricted Mode, highlighting and snippets
+work. The check on open and on save, <em>Run File</em>, <em>Weave
+File</em>, <em>Build Machine from File</em>, <em>Show Generated C#</em>
+and the debugger each start a mill, so they stay off until you trust the
+workspace. Trust it, and the files already open are checked.</p>
 <p>Whichever mill answers, keep the editor at four spaces for
 <code>.shoddy</code> files: Shoddy's blocks are indentation-based (a tab
 counts as 4) and the whole corpus uses 4 spaces.</p>
@@ -132,9 +143,12 @@ inspected for flaws. Open any <code>.shoddy</code> file and press
 instrumentation (the extra bookkeeping that lets the debugger watch each
 line). It is the same program <code>mill run</code> builds, machines and
 all, and it runs until it reaches a breakpoint, as a C# program does under
-the .NET debugger. If it would not compile, the launch fails
-with the error the runner gives, rather than starting and dying part-way
-through.</p>
+the .NET debugger. If it would not compile, the launch fails rather than
+starting and dying part-way through. It shows the first problem as
+<code>mill check</code> prints it, <code>file:line:column: error: text</code>,
+in the file that holds it. When there are more it ends
+<code>(and N more: mill check lists them)</code>: N more problems, which
+the Problems panel and <code>mill check</code> list in full.</p>
 <p><strong>The program runs exactly as it does under <code>mill run</code>.</strong>
 It gets a terminal window of its own, outside VS Code, named
 <code>shoddy debug: FILE</code>. That is the operating system's own
@@ -271,59 +285,79 @@ the file to find them, or open the Command Palette
 button)</td><td>Runs the program with <code>mill run</code> in a terminal
 window of its own. The same as <strong>Run &rarr; Run Without
 Debugging</strong> (<code>Ctrl+F5</code>).</td></tr>
-<tr><td><strong>Weave File (compile)</strong></td><td>Compiles the program
-to <code>FILE.dll</code> beside the source, a program that later runs
+<tr><td><strong>Weave File (compile)</strong></td><td>Compiles the program, in a
+terminal panel of its own, to <code>FILE.dll</code> beside the source, a program that later runs
 anywhere .NET runs (<a href="build.html#commands">the Toolchain page</a>
-says how). Scribbler-window programs run only under <code>mill run</code>,
-so weave console programs.</td></tr>
-<tr><td><strong>Build Machine from File</strong></td><td>Compiles a machine to
+says how). A woven program run with bare <code>dotnet</code> has no window,
+while <code>mill run</code> and the debugger have one, so weave console
+programs.</td></tr>
+<tr><td><strong>Build Machine from File</strong></td><td>Compiles a machine, in a
+terminal panel of its own, to
 <code>Shoddy.Machines.&lt;Name&gt;.dll</code> in the <code>bin/</code>
 folder beside its source. Run and weave link against it from then
 on.</td></tr>
 <tr><td><strong>Show Generated C#</strong></td><td>Opens the C# the weave
 produces, to read.</td></tr>
 </table>
+<p id="check"><strong>Type errors on save.</strong> Each time you open or
+save a <code>.shoddy</code> file, the extension runs <code>mill check</code>
+on it and puts every type error in the Problems panel
+(<code>Cmd+Shift+M</code> / <code>Ctrl+Shift+M</code>), each at its file,
+line and column, with a squiggle under the word. An unknown word is there
+with them, at the word, and so is a line that does not parse, at the word
+or mark at fault (the bracket left open, the quote never closed), or along
+the whole line when no one word is. They are the errors a build of the file would stop on,
+and <code>mill check</code> at the command line prints the same ones. An error in a file the program includes shows in
+that file. Fix it and save, and it leaves the panel. Files already open
+when VS Code starts are checked straight away. If the mill cannot check at
+all, the reason is in the <em>Shoddy</em> output channel. Each message is
+explained, with its fix, on <a href="errors.html#types">the errors
+page</a>.</p>
 <p>Work on the mill itself happens at the command line, with the build
-wrapper: <code>./build.sh build</code> builds the mill under
-<code>artifacts/</code>, and <code>./build.sh test</code> proves it still passes
-(<code>./build.ps1</code> on Windows). <a href="build.html#wrappers">The
+wrapper, from a <code>pwsh</code> prompt: <code>./build.ps1 build</code> builds
+the mill under <code>artifacts/</code>, and <code>./build.ps1 test</code> proves it
+still passes. <a href="build.html#wrappers">The
 Toolchain page</a> lists every command.</p>
 
 <h2 id="environment">5. How the extension sees your environment <span class="badge info">Background &middot; no action</span></h2>
 <p>Nothing to configure here. This section explains what the extension does
 with <code>SHODDYLIB</code> on your behalf, and matters only if you decide to
 set one yourself.</p>
-<p>The extension invokes <code>mill</code> five different ways (Run, Weave,
-Machine, Show Generated C#, and F5 Debug), and they do not all receive
+<p>The extension invokes <code>mill</code> six different ways (Run, Weave,
+Machine, Show Generated C#, the check on save, and F5 Debug), and they do
+not all receive
 environment variables the same way. (An environment variable is a named
 setting the operating system hands to a program when it starts.)
-Weave and Machine go through VS Code's integrated
-terminal, which picks up <code>terminal.integrated.env.*</code> from
-workspace settings. Run and F5 Debug open a terminal window of the
-operating system's own, and Show Generated C# runs the mill directly from
-the extension host (the background process that runs extensions). Those
-three inherit <strong>only</strong> the environment the VS Code process
-itself was launched with, plus what the extension adds. That split is a
-trap: a <code>SHODDYLIB</code> set in workspace settings makes Weave work
-while silently breaking Run and F5 on the first Include-using program.</p>
-<p>The extension now closes that gap itself. It points <code>SHODDYLIB</code>
-at its own bundled machines by both routes at once (a terminal environment
-collection for the terminal commands, and an explicit environment for the two
-processes it spawns), so all five behave identically with no setup.</p>
+Weave and Machine run as VS Code tasks: the mill is started directly, with
+the file's path as its one argument and no shell, so nothing in a file's
+name is ever run as a command, and the output shows in a terminal panel.
+Run and F5 Debug open a terminal window of the operating system's own, and
+Show Generated C# and the check on save run the mill directly from the
+extension host (the background process that runs extensions). All six
+inherit <strong>only</strong> the environment the VS Code process itself
+was launched with, plus what the extension adds. A <code>SHODDYLIB</code>
+set in a workspace's <code>terminal.integrated.env</code> reaches none of
+them.</p>
+<p>The extension sets <code>SHODDYLIB</code> itself, in the environment of
+every mill it starts, to the machines that go with that mill, so all six
+behave identically with no setup. It sets it in VS Code's terminal
+environment too, so a <code>mill</code> you type at the integrated terminal
+links the same library.</p>
 <p>If you set <code>SHODDYLIB</code> yourself, the extension uses yours
 everywhere. Set it where the VS Code <em>process</em>
 will see it: a User environment variable on Windows, a shell-profile
 <code>export</code> on macOS (VS Code resolves your login-shell environment at
 launch, Dock launches included). Then <strong>restart VS Code fully</strong>
 (macOS: <code>Cmd+Q</code>, relaunch), because a program copies its
-environment variables once, at launch. Setting it in a workspace's
-<code>terminal.integrated.env</code> reopens exactly the split described
-above, so do not.</p>
+environment variables once, at launch. Setting it only in a workspace's
+<code>terminal.integrated.env</code> changes none of the six: each still
+links the machines that go with its mill.</p>
 <p>One other environment variable the mill reads: <code>SHODDY_LINT</code>,
-set to anything, turns on the weave-time accessor-shadowing warning. The same
-launch rules apply: set it where the VS Code process will see it if you want
-F5 and &#9654; Run to lint alike. What it warns about, and why it is off by default,
-is on <a href="build.html#testing">the Toolchain page</a>.</p>
+set to <code>0</code>, silences the linter's warnings, as
+<code>--no-lint</code> does. The same launch rules apply: set it where the
+VS Code process will see it if you want F5 and &#9654; Run to agree. It never
+silences an error, and type errors are errors. What the linter warns about
+is on <a href="build.html#linter">the Toolchain page</a>.</p>
 
 <h2 id="interactive">6. Interactive programs <span class="badge info">Usage &middot; nothing to configure</span></h2>
 <p>Run File and <code>F5</code> both give the program a terminal window of
@@ -332,7 +366,8 @@ its own (<a href="#perch">section 3</a>), so programs that use
 <code>tst/gradebook.shoddy</code> with <code>ctrl+r</code> and type at the
 prompts. To replay its scripted session
 instead (a command-line matter, the only one on this page):</p>
-<pre><code class="language-sh">./build.sh run tst/gradebook.shoddy &lt; tst/golden/gradebook.in
+<pre><code class="language-powershell">./build.ps1 build
+Get-Content tst/golden/gradebook.in | ./artifacts/bin/Shoddy.Mill/release/mill run tst/gradebook.shoddy
 </code></pre>
 
 <h2 id="smoke">7. Smoke-test the whole chain <span class="badge req">Recommended &middot; once</span></h2>
@@ -363,11 +398,6 @@ surprises you mid-program.</li>
 before the editor.</p>
 <table>
 <tr><th>Symptom</th><th>Likely cause</th></tr>
-<tr><td>Works on Weave File but fails on &#9654; (Run), F5 or
-&ldquo;Show Generated C#&rdquo;</td>
-<td>A <code>SHODDYLIB</code> of your own was set only in a workspace's
-<code>terminal.integrated.env</code>, which only the integrated terminal
-sees. See <a href="#environment">section 5</a></td></tr>
 <tr><td><code>unknown word: Sum</code> (or any library word) on Run
 <em>and</em> F5 alike</td>
 <td>A <code>SHODDYLIB</code> left over from an older install points somewhere

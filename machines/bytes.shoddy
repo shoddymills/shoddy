@@ -19,9 +19,10 @@ Rem
 Rem NOTHING CHANGES ONCE MADE. BytesSet, BytesFill and BytesPut each
 Rem give a new value and leave the old one as it was, as SetNth does for
 Rem an array. The difference is the cost. The runtime holds the bytes in
-Rem blocks of 4,096, so a change copies one block and shares the rest. A
-Rem poke into a memory image of 65,536 bytes copies about four thousand
-Rem bytes, not all of them.
+Rem blocks of 4,096, so a change copies one block and the list of
+Rem blocks, one reference for each 4,096 bytes, and shares the rest. A
+Rem poke into a memory image of 65,536 bytes copies one block and
+Rem sixteen references, not all of the bytes.
 Rem
 Rem POSITIONS COUNT FROM 1, as in every list, array and string in
 Rem Shoddy. A data sheet and a memory address count from 0. Add 1 to an
@@ -38,11 +39,10 @@ Rem THE LIMIT. No word makes a Bytes value longer than 268,435,456
 Rem bytes. A word that would stops the program before it asks for the
 Rem memory. TryReadBytes answers an Err instead.
 Rem
-Rem TWO WAYS TO CARRY BYTES. ReadFile and the socket words give a
-Rem String that carries one byte in each character, and they still do.
-Rem BytesOfText and BytesText pass between that String and a Bytes value.
-Rem Use a Bytes value when you read or change single bytes, or when a
-Rem byte may be 0. Use the String when the bytes are text you will print.
+Rem TEXT AND BYTES. Text in a Bytes value is UTF-8. BytesOfText gives
+Rem the UTF-8 bytes of a String, and BytesText reads UTF-8 bytes back as
+Rem a String. Use a Bytes value for bytes that are not text, and for
+Rem reading or changing single bytes. Use the String for text.
 Rem
 Rem WHAT THE OTHER WORDS DO WITH A BYTES VALUE. Only =, <> and Print
 Rem know the kind. Two Bytes values are equal when their bytes are, and
@@ -124,16 +124,16 @@ Rem     The bytes of a and then the bytes of b. Either may be empty. To
 Rem     build a value from many pieces, join them one at a time: a join
 Rem     copies at most one block of its left side.
 
-Rem ---- text, one character for each byte ----
+Rem ---- text as UTF-8 ----
 
 Rem BytesOfText(s As String) As Bytes                    ( s -- b )
-Rem     Each character of s as the byte of its code. A character whose
-Rem     code is above 255 stops the program. This is the way in from
-Rem     ReadFile and the socket words.
+Rem     The UTF-8 bytes of s. A character below 128 is one byte, and
+Rem     any other character is two to four.
 
 Rem BytesText(b As Bytes) As String                      ( b -- s )
-Rem     Each byte as the character of that code: the inverse of
-Rem     BytesOfText. A byte of 0 becomes a real character of code 0.
+Rem     The bytes read as UTF-8: the inverse of BytesOfText. Bytes that
+Rem     are not valid UTF-8 stop the program with BYTESTEXT: not valid
+Rem     UTF-8.
 
 Rem ---- a Number as eight bytes ----
 
@@ -210,8 +210,8 @@ Rem     program, as ReadFile does. So does a file longer than the limit.
 Rem TryReadBytes(path As String) As Result               ( path -- r )
 Rem     ReadBytes with the failure reported: Ok(bytes), or Err(why, 0)
 Rem     where why is CANNOT READ 'path' (...) ending NO SUCH FILE,
-Rem     IS A DIRECTORY, ACCESS DENIED, UNREADABLE, TOO LONG or
-Rem     OUTSIDE THE FILE ROOT.
+Rem     IS A DIRECTORY, ACCESS DENIED, UNREADABLE, TOO LONG,
+Rem     OUTSIDE THE FILE ROOT or FILE IS NOT GRANTED.
 
 Rem WriteBytes(path As String, b As Bytes)               ( path b -- )
 Rem     Write the bytes as the whole file, replacing what was there. An

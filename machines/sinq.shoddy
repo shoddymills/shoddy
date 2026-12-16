@@ -80,7 +80,7 @@ Include "seq.shoddy"
 
 Rem ---- ordering: comparers ----------------------------------------------
 Rem
-Rem A COMPARER is [ t t -- Number ]: negative if the first sorts first,
+Rem A COMPARER is [ Any t Any t -- Number ]: negative if the first sorts first,
 Rem zero if neither does, positive otherwise. Ordering is built on
 Rem comparers rather than on key selectors alone because that is what
 Rem lets ThenBy exist at all. C# hangs tie-breaks off an
@@ -91,31 +91,31 @@ Rem needed.
 Rem The ordering under every comparer. Works on what < works on —
 Rem Numbers and Strings — which is exactly the set of things that can be
 Rem a sort key.
-Def Compare(a As t, b As t) As Number
+Def Compare(a As Any t, b As Any t) As Number
     If a < b Then
         0 - 1
     Else
         SnqOver(a, b)
 
-Def SnqOver(a As t, b As t) As Number
+Def SnqOver(a As Any t, b As Any t) As Number
     If b < a Then
         1
     Else
         0
 
 Rem A selector becomes a comparer: ByKey(Age) orders by age.
-Def ByKey(keyOf As [ t -- u ]) As [ t t -- Number ]
+Def ByKey(keyOf As [ Any t -- Any u ]) As [ Any t Any t -- Number ]
     Fn(a, b) => Compare(Call(keyOf, a), Call(keyOf, b))
 
-Def Descending(cmp As [ t t -- Number ]) As [ t t -- Number ]
+Def Descending(cmp As [ Any t Any t -- Number ]) As [ Any t Any t -- Number ]
     Fn(a, b) => 0 - Call(cmp, a, b)
 
 Rem The tie-break. ThenBy(ByKey(Dept), ByKey(Name)) is one comparer that
 Rem consults the second only where the first sees no difference.
-Def ThenBy(lead As [ t t -- Number ], tie As [ t t -- Number ]) As [ t t -- Number ]
+Def ThenBy(lead As [ Any t Any t -- Number ], tie As [ Any t Any t -- Number ]) As [ Any t Any t -- Number ]
     Fn(a, b) => SnqTie(Call(lead, a, b), tie, a, b)
 
-Def SnqTie(r As Number, tie As [ t t -- Number ], a As t, b As t) As Number
+Def SnqTie(r As Number, tie As [ Any t Any t -- Number ], a As Any t, b As Any t) As Number
     If r <> 0 Then
         r
     Else
@@ -136,25 +136,25 @@ Rem output positions, threading Pair(i, acc) where i is how far into the
 Rem left run we are. The right-hand index is not carried because it can
 Rem be recovered — after k-1 elements have been emitted, j is k - i + 1.
 
-Def SnqTakeLeft(st As Pair, a As Array Of t) As Pair
+Def SnqTakeLeft(st As Pair, a As Array Of Any t) As Pair
     Pair(Fst(st) + 1, Prepend(Nth(a, Fst(st)), Snd(st)))
 
-Def SnqTakeRight(st As Pair, b As Array Of t, k As Number) As Pair
+Def SnqTakeRight(st As Pair, b As Array Of Any t, k As Number) As Pair
     Pair(Fst(st), Prepend(Nth(b, k - Fst(st) + 1), Snd(st)))
 
-Def SnqMergeStep(st As Pair, k As Number, a As Array Of t, b As Array Of t, cmp As [ t t -- Number ]) As Pair
+Def SnqMergeStep(st As Pair, k As Number, a As Array Of Any t, b As Array Of Any t, cmp As [ Any t Any t -- Number ]) As Pair
     If Fst(st) > Length(a) Then
         SnqTakeRight(st, b, k)
     Else
         SnqMergeRight(st, k, a, b, cmp)
 
-Def SnqMergeRight(st As Pair, k As Number, a As Array Of t, b As Array Of t, cmp As [ t t -- Number ]) As Pair
+Def SnqMergeRight(st As Pair, k As Number, a As Array Of Any t, b As Array Of Any t, cmp As [ Any t Any t -- Number ]) As Pair
     If k - Fst(st) + 1 > Length(b) Then
         SnqTakeLeft(st, a)
     Else
         SnqMergePick(st, k, a, b, cmp)
 
-Def SnqMergePick(st As Pair, k As Number, a As Array Of t, b As Array Of t, cmp As [ t t -- Number ]) As Pair
+Def SnqMergePick(st As Pair, k As Number, a As Array Of Any t, b As Array Of Any t, cmp As [ Any t Any t -- Number ]) As Pair
     If Call(cmp, Nth(b, k - Fst(st) + 1), Nth(a, Fst(st))) < 0 Then
         SnqTakeRight(st, b, k)
     Else
@@ -163,36 +163,36 @@ Def SnqMergePick(st As Pair, k As Number, a As Array Of t, b As Array Of t, cmp 
 Rem Every rung of the sort passes ARRAYS, so there is one conversion at
 Rem the door and one at the end rather than two per level of the
 Rem recursion.
-Def SnqMergeRuns(a As Array Of t, b As Array Of t, cmp As [ t t -- Number ]) As Array Of t
+Def SnqMergeRuns(a As Array Of Any t, b As Array Of Any t, cmp As [ Any t Any t -- Number ]) As Array Of Any t
     ToArray(Reverse(Snd(Fold(Range(1, Length(a) + Length(b)), Pair(1, { }), Fn(st, k) => SnqMergeStep(st, k, a, b, cmp)))))
 
 Rem The divide half. Mutually recursive with SnqSortHalves, and safe only
 Rem because the depth is log2(n): see the header.
-Def SnqSortSpan(arr As Array Of t, lo As Number, hi As Number, cmp As [ t t -- Number ]) As Array Of t
+Def SnqSortSpan(arr As Array Of Any t, lo As Number, hi As Number, cmp As [ Any t Any t -- Number ]) As Array Of Any t
     If hi <= lo Then
         SnqSpanEnd(arr, lo, hi)
     Else
         SnqSortHalves(arr, lo, hi, Floor((lo + hi) / 2), cmp)
 
-Def SnqSpanEnd(arr As Array Of t, lo As Number, hi As Number) As Array Of t
+Def SnqSpanEnd(arr As Array Of Any t, lo As Number, hi As Number) As Array Of Any t
     If hi < lo Then
         ToArray({ })
     Else
         ToArray({ Nth(arr, lo) })
 
-Def SnqSortHalves(arr As Array Of t, lo As Number, hi As Number, mid As Number, cmp As [ t t -- Number ]) As Array Of t
+Def SnqSortHalves(arr As Array Of Any t, lo As Number, hi As Number, mid As Number, cmp As [ Any t Any t -- Number ]) As Array Of Any t
     SnqMergeRuns(SnqSortSpan(arr, lo, mid, cmp), SnqSortSpan(arr, mid + 1, hi, cmp), cmp)
 
 Rem Answers a LIST whatever it was handed, unlike Sort, which keeps the
 Rem input's kind. Ordering has to buffer the whole sequence anyway, and
 Rem one answer shape is easier to reason about than two.
-Def OrderWith(xs As List Of t, cmp As [ t t -- Number ]) As List Of t
+Def OrderWith(xs As List Of Any t, cmp As [ Any t Any t -- Number ]) As List Of Any t
     ToList(SnqSortSpan(ToArray(xs), 1, Length(xs), cmp))
 
-Def OrderBy(xs As List Of t, keyOf As [ t -- u ]) As List Of t
+Def OrderBy(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As List Of Any t
     OrderWith(xs, ByKey(keyOf))
 
-Def OrderByDesc(xs As List Of t, keyOf As [ t -- u ]) As List Of t
+Def OrderByDesc(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As List Of Any t
     OrderWith(xs, Descending(ByKey(keyOf)))
 
 Rem ---- the extremes by a key ---------------------------------------------
@@ -202,46 +202,46 @@ Rem question and the one a query usually asks. Ties go to the earliest,
 Rem matching the sort. The Opt twin is the real word and the aborting
 Rem one is written over it, so there is one set of rules and not two.
 
-Def SnqLowerOf(b As t, x As t, keyOf As [ t -- u ]) As Option
+Def SnqLowerOf(b As Any t, x As Any t, keyOf As [ Any t -- Any u ]) As Option
     If Call(keyOf, x) < Call(keyOf, b) Then
         Some(x)
     Else
         Some(b)
 
-Def SnqLower(o As Option, x As t, keyOf As [ t -- u ]) As Option
+Def SnqLower(o As Option, x As Any t, keyOf As [ Any t -- Any u ]) As Option
     Select Case o
         Case Some(b)
             SnqLowerOf(b, x, keyOf)
         Case None
             Some(x)
 
-Def MinByOpt(xs As List Of t, keyOf As [ t -- u ]) As Option
+Def MinByOpt(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As Option
     Fold(xs, None(), Fn(o, x) => SnqLower(o, x, keyOf))
 
-Def MinBy(xs As List Of t, keyOf As [ t -- u ]) As t
+Def MinBy(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As Any t
     Select Case MinByOpt(xs, keyOf)
         Case Some(v)
             v
         Case None
             Error("MINBY: EMPTY SEQUENCE")
 
-Def SnqHigherOf(b As t, x As t, keyOf As [ t -- u ]) As Option
+Def SnqHigherOf(b As Any t, x As Any t, keyOf As [ Any t -- Any u ]) As Option
     If Call(keyOf, b) < Call(keyOf, x) Then
         Some(x)
     Else
         Some(b)
 
-Def SnqHigher(o As Option, x As t, keyOf As [ t -- u ]) As Option
+Def SnqHigher(o As Option, x As Any t, keyOf As [ Any t -- Any u ]) As Option
     Select Case o
         Case Some(b)
             SnqHigherOf(b, x, keyOf)
         Case None
             Some(x)
 
-Def MaxByOpt(xs As List Of t, keyOf As [ t -- u ]) As Option
+Def MaxByOpt(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As Option
     Fold(xs, None(), Fn(o, x) => SnqHigher(o, x, keyOf))
 
-Def MaxBy(xs As List Of t, keyOf As [ t -- u ]) As t
+Def MaxBy(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As Any t
     Select Case MaxByOpt(xs, keyOf)
         Case Some(v)
             v
@@ -254,16 +254,16 @@ Rem order, which is what C# guarantees and what makes a grouped report
 Rem reproducible run to run.
 
 Type Group
-    GKey   As u
-    GItems As List Of t
+    GKey   As Any u
+    GItems As List Of Any t
 
-Def SnqGroupAdd(g As Group, k As u, x As t) As Group
+Def SnqGroupAdd(g As Group, k As Any u, x As Any t) As Group
     If GKey(g) = k Then
         With(g, GItems = Prepend(x, GItems(g)))
     Else
         g
 
-Def SnqGroupBump(gs As List Of Group, k As u, x As t) As List Of Group
+Def SnqGroupBump(gs As List Of Group, k As Any u, x As Any t) As List Of Group
     If Any(gs, Fn(g) => GKey(g) = k) Then
         Map(gs, Fn(g) => SnqGroupAdd(g, k, x))
     Else
@@ -273,28 +273,28 @@ Rem Items were pushed on the front for speed; put them back in order.
 Def SnqGroupTidy(g As Group) As Group
     With(g, GItems = Reverse(GItems(g)))
 
-Def GroupBy(xs As List Of t, keyOf As [ t -- u ]) As List Of Group
+Def GroupBy(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As List Of Group
     Map(Fold(xs, { }, Fn(gs, x) => SnqGroupBump(gs, Call(keyOf, x), x)), SnqGroupTidy)
 
 Rem ---- joining -------------------------------------------------------------
 Rem The name Join belongs to str.shoddy, which joins strings with a
 Rem separator. These read better beside their two key selectors anyway.
 
-Def SnqMatching(ys As List Of u, xk As k, yKeyOf As [ u -- k ]) As List Of u
+Def SnqMatching(ys As List Of Any u, xk As Any k, yKeyOf As [ Any u -- Any k ]) As List Of Any u
     Filter(ys, Fn(y) => Call(yKeyOf, y) = xk)
 
-Def SnqMatched(x As t, ys As List Of u, xk As k, yKeyOf As [ u -- k ], pick As [ t u -- v ]) As List Of v
+Def SnqMatched(x As Any t, ys As List Of Any u, xk As Any k, yKeyOf As [ Any u -- Any k ], pick As [ Any t Any u -- Any v ]) As List Of Any v
     Map(SnqMatching(ys, xk, yKeyOf), Fn(y) => Call(pick, x, y))
 
 Rem Inner join: one result per matching pair, in left order, dropping
 Rem unmatched elements from both sides.
-Def JoinOn(xs As List Of t, ys As List Of u, xKeyOf As [ t -- k ], yKeyOf As [ u -- k ], pick As [ t u -- v ]) As List Of v
+Def JoinOn(xs As List Of Any t, ys As List Of Any u, xKeyOf As [ Any t -- Any k ], yKeyOf As [ Any u -- Any k ], pick As [ Any t Any u -- Any v ]) As List Of Any v
     SelectMany(xs, Fn(x) => SnqMatched(x, ys, Call(xKeyOf, x), yKeyOf, pick))
 
 Rem Group join: one result per LEFT element, handed the whole list of
 Rem its matches — empty where there are none. This is the left outer
 Rem join, and the reason JoinOn needs no OrDefault twin.
-Def GroupJoinOn(xs As List Of t, ys As List Of u, xKeyOf As [ t -- k ], yKeyOf As [ u -- k ], pick As [ t List Of u -- v ]) As List Of v
+Def GroupJoinOn(xs As List Of Any t, ys As List Of Any u, xKeyOf As [ Any t -- Any k ], yKeyOf As [ Any u -- Any k ], pick As [ Any t List Of Any u -- Any v ]) As List Of Any v
     Map(xs, Fn(x) => Call(pick, x, SnqMatching(ys, Call(xKeyOf, x), yKeyOf)))
 
 Rem ---- distinct and sets ---------------------------------------------------
@@ -304,16 +304,16 @@ Rem FUNCTIONS is the one shape these words cannot speak about, since a
 Rem function compares by identity; use DistinctBy with a Number or String
 Rem key when that comes up.
 
-Def SnqPushNew(acc As List Of t, x As t) As List Of t
+Def SnqPushNew(acc As List Of Any t, x As Any t) As List Of Any t
     If Contains(acc, x) Then
         acc
     Else
         Prepend(x, acc)
 
-Def Distinct(xs As List Of t) As List Of t
+Def Distinct(xs As List Of Any t) As List Of Any t
     Reverse(Fold(xs, { }, SnqPushNew))
 
-Def SnqPushNewBy(acc As Pair, x As t, k As u) As Pair
+Def SnqPushNewBy(acc As Pair, x As Any t, k As Any u) As Pair
     If Contains(Fst(acc), k) Then
         acc
     Else
@@ -321,16 +321,16 @@ Def SnqPushNewBy(acc As Pair, x As t, k As u) As Pair
 
 Rem First one wins, so the survivor of a clash is the earliest. The Pair
 Rem carries the keys seen and the items kept, side by side.
-Def DistinctBy(xs As List Of t, keyOf As [ t -- u ]) As List Of t
+Def DistinctBy(xs As List Of Any t, keyOf As [ Any t -- Any u ]) As List Of Any t
     Reverse(Snd(Fold(xs, Pair({ }, { }), Fn(acc, x) => SnqPushNewBy(acc, x, Call(keyOf, x)))))
 
-Def Union(xs As List Of t, ys As List Of t) As List Of t
+Def Union(xs As List Of Any t, ys As List Of Any t) As List Of Any t
     Distinct(Concat(xs, ys))
 
-Def Intersect(xs As List Of t, ys As List Of t) As List Of t
+Def Intersect(xs As List Of Any t, ys As List Of Any t) As List Of Any t
     Distinct(Filter(xs, Fn(x) => Contains(ys, x)))
 
-Def Except(xs As List Of t, ys As List Of t) As List Of t
+Def Except(xs As List Of Any t, ys As List Of Any t) As List Of Any t
     Distinct(Filter(xs, Fn(x) => Not Contains(ys, x)))
 
 Rem ---- walking a graph ------------------------------------------------------
@@ -347,21 +347,21 @@ Rem by an accumulator, so it costs a frame per level of DEPTH. Depth, not
 Rem size: a million-node tree twelve deep costs twelve frames, and the
 Rem program stack takes millions.
 
-Def SelectMany(xs As List Of t, f As [ t -- List Of u ]) As List Of u
+Def SelectMany(xs As List Of Any t, f As [ Any t -- List Of Any u ]) As List Of Any u
     Flatten(Map(xs, f))
 
 Rem Compose two selectors into one deep read: Thru(Home, City) reads the
 Rem city of a person's address.
-Def Thru(f As [ t -- u ], g As [ u -- v ]) As [ t -- v ]
+Def Thru(f As [ Any t -- Any u ], g As [ Any u -- Any v ]) As [ Any t -- Any v ]
     Fn(x) => Call(g, Call(f, x))
 
 Rem Root first, then each child's whole subtree, depth first.
-Def Descendants(root As t, kidsOf As [ t -- List Of t ]) As List Of t
+Def Descendants(root As Any t, kidsOf As [ Any t -- List Of Any t ]) As List Of Any t
     Prepend(root, SelectMany(Call(kidsOf, root), Fn(k) => Descendants(k, kidsOf)))
 
 Rem Every descendant EXCEPT the root, for the common "the parts under
 Rem this one" question.
-Def Offspring(root As t, kidsOf As [ t -- List Of t ]) As List Of t
+Def Offspring(root As Any t, kidsOf As [ Any t -- List Of Any t ]) As List Of Any t
     SelectMany(Call(kidsOf, root), Fn(k) => Descendants(k, kidsOf))
 
 Rem ---- navigating where a step can fail --------------------------------------
@@ -370,21 +370,21 @@ Rem lookup that may miss — is walked with these. Option has no accessor
 Rem word by design, so Select Case is the only way in, and these are
 Rem where that is written once instead of at every hop.
 
-Def OptMap(o As Option, f As [ t -- u ]) As Option
+Def OptMap(o As Option, f As [ Any t -- Any u ]) As Option
     Select Case o
         Case Some(v)
             Some(Call(f, v))
         Case None
             None()
 
-Def OptBind(o As Option, f As [ t -- Option ]) As Option
+Def OptBind(o As Option, f As [ Any t -- Option ]) As Option
     Select Case o
         Case Some(v)
             Call(f, v)
         Case None
             None()
 
-Def OptOr(o As Option, dflt As t) As t
+Def OptOr(o As Option, dflt As Any t) As Any t
     Select Case o
         Case Some(v)
             v
@@ -393,10 +393,10 @@ Def OptOr(o As Option, dflt As t) As t
 
 Rem Thru for steps that can fail: stops at the first None instead of
 Rem aborting.
-Def ThruOpt(f As [ t -- Option ], g As [ u -- Option ]) As [ t -- Option ]
+Def ThruOpt(f As [ Any t -- Option ], g As [ Any u -- Option ]) As [ Any t -- Option ]
     Fn(x) => OptBind(Call(f, x), g)
 
-Def SnqKeepSome(acc As List Of u, o As Option) As List Of u
+Def SnqKeepSome(acc As List Of Any u, o As Option) As List Of Any u
     Select Case o
         Case Some(v)
             Prepend(v, acc)
@@ -406,7 +406,7 @@ Def SnqKeepSome(acc As List Of u, o As Option) As List Of u
 Rem Map and Filter in one pass: keep only the elements f had an answer
 Rem for, unwrapped. The word for "parse each of these, discard what did
 Rem not parse".
-Def Choose(xs As List Of t, f As [ t -- Option ]) As List Of u
+Def Choose(xs As List Of Any t, f As [ Any t -- Option ]) As List Of Any u
     Reverse(Fold(xs, { }, Fn(acc, x) => SnqKeepSome(acc, Call(f, x))))
 
 Rem ---- slicing ----------------------------------------------------------------
@@ -414,10 +414,10 @@ Rem seq.shoddy has Taken and DropN for a COUNT. These stop on a
 Rem CONDITION, which nothing had. All three index the list with Nth and
 Rem recurse into themselves, so each is a loop.
 
-Def SnqSpanOf(xs As List Of t, lo As Number, hi As Number) As List Of t
+Def SnqSpanOf(xs As List Of Any t, lo As Number, hi As Number) As List Of Any t
     Map(Range(lo, hi), Fn(i) => Nth(xs, i))
 
-Def SnqTakeWhileAt(xs As List Of t, k As Number, p As [ t -- Boolean ], acc As List Of t) As List Of t
+Def SnqTakeWhileAt(xs As List Of Any t, k As Number, p As [ Any t -- Boolean ], acc As List Of Any t) As List Of Any t
     If k > Length(xs) Then
         Reverse(acc)
     Else
@@ -426,10 +426,10 @@ Def SnqTakeWhileAt(xs As List Of t, k As Number, p As [ t -- Boolean ], acc As L
         Else
             Reverse(acc)
 
-Def TakeWhile(xs As List Of t, p As [ t -- Boolean ]) As List Of t
+Def TakeWhile(xs As List Of Any t, p As [ Any t -- Boolean ]) As List Of Any t
     SnqTakeWhileAt(xs, 1, p, { })
 
-Def SnqSkipWhileAt(xs As List Of t, k As Number, p As [ t -- Boolean ]) As List Of t
+Def SnqSkipWhileAt(xs As List Of Any t, k As Number, p As [ Any t -- Boolean ]) As List Of Any t
     If k > Length(xs) Then
         { }
     Else
@@ -438,10 +438,10 @@ Def SnqSkipWhileAt(xs As List Of t, k As Number, p As [ t -- Boolean ]) As List 
         Else
             DropN(xs, k - 1)
 
-Def SkipWhile(xs As List Of t, p As [ t -- Boolean ]) As List Of t
+Def SkipWhile(xs As List Of Any t, p As [ Any t -- Boolean ]) As List Of Any t
     SnqSkipWhileAt(xs, 1, p)
 
-Def SnqChunkAt(xs As List Of t, k As Number, n As Number, acc As List Of List Of t) As List Of List Of t
+Def SnqChunkAt(xs As List Of Any t, k As Number, n As Number, acc As List Of List Of Any t) As List Of List Of Any t
     If k > Length(xs) Then
         Reverse(acc)
     Else
@@ -449,7 +449,7 @@ Def SnqChunkAt(xs As List Of t, k As Number, n As Number, acc As List Of List Of
 
 Rem Fixed-size batches, the last one short. A size below one would never
 Rem consume the sequence, so it is refused rather than hung.
-Def Chunk(xs As List Of t, n As Number) As List Of List Of t
+Def Chunk(xs As List Of Any t, n As Number) As List Of List Of Any t
     If n < 1 Then
         Error("CHUNK: SIZE MUST BE AT LEAST 1")
     Else
@@ -460,13 +460,13 @@ Rem First is a builtin and aborts on an empty sequence; seq's Last does
 Rem the same. These say "not there" in the language's own words instead,
 Rem which is what a query over a filtered list usually needs.
 
-Def FirstOpt(xs As List Of t) As Option
+Def FirstOpt(xs As List Of Any t) As Option
     If IsEmpty(xs) Then
         None()
     Else
         Some(First(xs))
 
-Def LastOpt(xs As List Of t) As Option
+Def LastOpt(xs As List Of Any t) As Option
     If IsEmpty(xs) Then
         None()
     Else
@@ -474,13 +474,13 @@ Def LastOpt(xs As List Of t) As Option
 
 Rem Some only when there is EXACTLY one — the query that expects a
 Rem unique answer and wants to be told when it did not get one.
-Def SingleOpt(xs As List Of t) As Option
+Def SingleOpt(xs As List Of Any t) As Option
     If Length(xs) = 1 Then
         Some(First(xs))
     Else
         None()
 
-Def SnqFindAt(xs As List Of t, k As Number, p As [ t -- Boolean ]) As Option
+Def SnqFindAt(xs As List Of Any t, k As Number, p As [ Any t -- Boolean ]) As Option
     If k > Length(xs) Then
         None()
     Else
@@ -491,5 +491,5 @@ Def SnqFindAt(xs As List Of t, k As Number, p As [ t -- Boolean ]) As Option
 
 Rem The first element passing p, without visiting the rest. This is the
 Rem short-circuit a lazy pipeline would have bought, written out.
-Def FindOpt(xs As List Of t, p As [ t -- Boolean ]) As Option
+Def FindOpt(xs As List Of Any t, p As [ Any t -- Boolean ]) As Option
     SnqFindAt(xs, 1, p)

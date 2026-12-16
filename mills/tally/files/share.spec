@@ -1,6 +1,6 @@
 # tally spec - each student's share of the class total, as a bar chart
 #
-#     ./build.sh capture mills/tally/files/share.spec
+#     ./build.ps1 capture mills/tally/files/share.spec
 
 data.file      = files/grades.csv
 

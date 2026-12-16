@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -133,7 +133,9 @@ directly on.</li>
 <code>PutRec</code> seeks to bay <em>k</em> and drops the record there,
 replacing whatever was in it. <code>AppendRec</code> asks how many records
 there are with <code>RecCount</code> and writes the new one just past the end,
-the equivalent of parking in the next empty bay.</li>
+the equivalent of parking in the next empty bay. A file whose length is not a
+whole number of records stops <code>AppendRec</code>, and the file is left as
+it was.</li>
 <li><strong>Counting is division.</strong> <code>RecCount</code> is the
 file&#39;s byte length divided by the record size (rounded down), so it is
 instant: it never reads a single record. It relies on the file being
@@ -149,45 +151,55 @@ number, do not build the index by hand. Reach for <a href="isam.html">isam</a>,
 which does exactly that on the same binary builtins.</p>
 
 <h2 id="builtins">Builtins</h2>
-<p class="tag">The twelve binary-file words the runtime dispatches: not
+<p class="tag">The ten binary-file words the runtime dispatches: not
 defined here, documented here</p>
 <p>These are not <code>recio</code>&#39;s <code>Def</code>s. The engine
 dispatches them, and a <code>Def</code> whose name is a builtin is refused.
 They are listed on this page because <code>recio</code> is the machine whose
 domain they belong to; this whole machine is a layer over exactly
-these twelve. And a reader who opens the record-I/O machine looking for
+these ten. And a reader who opens the record-I/O machine looking for
 <code>GetStr</code> should find it here, rather than be expected to know that
 <a href="../spec.html#word-reference">the flat reference</a> exists. They need
-no <code>Include</code>. The same twelve are documented word for word in
+no <code>Include</code>. The same ten are documented word for word in
 <code>machines/recio.shoddy</code>&#39;s own header block.</p>
-<p><strong>Classic BASIC record files.</strong> A handle is a Number, drawn
-from the same table of sixteen that sockets use. Byte positions are
+<p><strong>Classic BASIC record files.</strong> A handle is a Number, and a
+run never gives the same number twice, to a file or to a socket. A handle used
+after <code>BClose</code> stops with <code>handle N is closed</code>, and a
+socket handle given to a file word stops too. Every handle a program leaves
+open is closed when the run ends, however it ends, and what was written
+reaches the file. Byte positions are
 <strong>1-based</strong>, counted from 1, not from 0. Every transfer
 word advances the position by exactly the width it moved, and that is what
 makes record layouts computable. A Name(12) + Score(8) record is 20 bytes, so
 record <em>k</em> starts at <code>1 + (k-1)*20</code>. That sum is
 <code>RecPos</code> below, and it is the whole of what this machine adds.
 <strong>Reading past end of file aborts</strong>, and so does over-running a
-<code>PutStr</code> field. All twelve are effectful.</p>
+<code>PutStr</code> field. All ten are effectful.</p>
 
 <h3>Opening and closing</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>BOpen(path)</td><td>Open <code>path</code> read/write and answer its
-handle, <strong>creating the file if it is absent</strong>; up to 16 handles
-at once. Aborts if it cannot open. The open-or-create is a trap worth naming:
-asking whether a binary file is there by opening it leaves an empty file
-behind when it was not.</td></tr>
+handle, <strong>creating the file if it is absent</strong>; up to 16 files
+at once. Aborts if it cannot open, and with
+<code>BOPEN: 'path' is already open</code> when the program has the path open
+already. A file the program may read and not write opens for reading, and a
+write to it stops with <code>the file is read-only</code>. The open-or-create
+is a trap worth naming: asking whether a binary file is there by opening it
+leaves an empty file behind when it was not.</td></tr>
 <tr><td>TryBOpen(path)</td><td><code>Ok(handle)</code>, or
 <code>Err(why, 0)</code> with <code>why</code> =
-<code>CANNOT OPEN 'path' (&hellip;)</code> from the same closed set
-<code>TryReadFile</code> uses, plus <code>TOO MANY OPEN FILES</code>. It
-differs from <code>BOpen</code> twice over, and both differences are the
+<code>CANNOT OPEN 'path' (&hellip;)</code> ending in one of
+<code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>,
+<code>ACCESS DENIED</code>, <code>UNREADABLE</code>,
+<code>TOO MANY OPEN FILES</code>, <code>ALREADY OPEN</code>,
+<code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>. It differs from <code>BOpen</code> twice over, and both differences are the
 point. The failure is <em>reported</em> rather than fatal. And it opens an
 <strong>existing file only</strong>. Nothing can learn a file&#39;s size or
 its leading bytes without opening it, so this is the only way to pre-flight a
 binary read at all.</td></tr>
-<tr><td>BClose(h)</td><td>Close the handle and free its slot.</td></tr>
+<tr><td>BClose(h)</td><td>Close the handle, writing out what was written to
+it. Its number is never given again in the run.</td></tr>
 </table>
 
 <h3>Position</h3>
@@ -212,13 +224,15 @@ bytes before the end of the file aborts.</td></tr>
 <code>BytesLen(b)</code>. A Number field is <code>BWrite(h,
 BytesOfNum(x))</code>: the 8-byte IEEE double, the standard binary spelling
 of a number. A Boolean field is <code>BWrite(h, BytesOf({ 1 }))</code> or
-<code>BytesOf({ 0 })</code>.</td></tr>
+<code>BytesOf({ 0 })</code>. The bytes reach the file before it returns, and
+a write the system refuses stops the program.</td></tr>
 <tr><td>PutStr(h, s, width)</td><td>Write <strong>exactly
-<code>width</code></strong> bytes: <code>s</code>, zero-padded out to the
-field. An over-length string <em>aborts</em> rather than being silently
+<code>width</code></strong> bytes: <code>s</code> in UTF-8, zero-padded out
+to the field. An over-length string <em>aborts</em> rather than being silently
 truncated, which is what keeps a fixed layout exact.</td></tr>
 <tr><td>GetStr(h, width)</td><td>Read exactly <code>width</code> bytes and
-strip the zero padding back off.</td></tr>
+strip the zero padding at the end back off. A NUL before other characters is
+kept. Bytes that are not UTF-8 stop the program.</td></tr>
 </table>
 
 <h2 id="words">Word Reference</h2>
@@ -250,7 +264,8 @@ and writes value <code>v</code> there with your <code>writer</code> function,
 overwriting whatever was in that slot.</td></tr>
 <tr><td>AppendRec(f, size, writer, v)</td><td>Writes value <code>v</code> as a
 brand-new record just past the current end of the file, at position
-<code>RecCount(f, size) + 1</code>.</td></tr>
+<code>RecCount(f, size) + 1</code>. A file whose length is not a whole number
+of records stops the program, and the file is left as it was.</td></tr>
 </table>
 
 <h3>Reading them all</h3>

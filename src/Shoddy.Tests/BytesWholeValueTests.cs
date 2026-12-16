@@ -39,7 +39,6 @@ public class BytesWholeValueTests
     [InlineData("BytesSpread(b, BytesNew(256, 0), 257)", "BYTESSPREAD: count 257 is outside 1 to 256")]
     [InlineData("BytesSpread(b, BytesNew(256, 0), 0 - 1)", "BYTESSPREAD: count -1 is outside 1 to 256")]
     [InlineData("BytesSpread(b, BytesNew(256, 0), 1.5)", "BYTESSPREAD: count 1.5 is not a whole number")]
-    [InlineData("BytesSpread(b, BytesNew(256, 0), Exp(1000))", "BYTESSPREAD: count inf is not a whole number")]
     [InlineData("BytesSpread(b, BytesNew(256, 0), 2)", "BYTESSPREAD: the table is 256 bytes, and it must be 512")]
     [InlineData("BytesSpread(b, BytesNew(2048, 0), 1)", "BYTESSPREAD: the table is 2048 bytes, and it must be 256")]
     [InlineData("BytesSpread(b, BytesNew(65535, 0), 256)", "BYTESSPREAD: the table is 65535 bytes, and it must be 65536")]
@@ -67,8 +66,6 @@ public class BytesWholeValueTests
 
     [Theory]
     [InlineData("BytesTurn(b, 1.5)", "BYTESTURN: distance 1.5 is not a whole number")]
-    [InlineData("BytesTurn(b, Exp(1000))", "BYTESTURN: distance inf is not a whole number")]
-    [InlineData("BytesTurn(b, Exp(1000) - Exp(1000))", "BYTESTURN: distance nan is not a whole number")]
     [InlineData("BytesTurn(BytesNew(0, 0), 0.5)", "BYTESTURN: distance 0.5 is not a whole number")]
     [InlineData("BytesTurn(\"ABC\", 1)", "BYTESTURN expects BYTES, got STRING")]
     public void S2_3_ADistanceThatIsNotAWholeNumberStopsBytesTurn(string call, string message)

@@ -12,7 +12,7 @@ namespace Shoddy.Compiler;
 /// mill wraps `run` and `dap` in the window and audio stack it alone
 /// references; the headless build carries no such reference and refuses
 /// those two verbs by name. Everything else — flag stripping, command
-/// parsing, the pure verbs (lex, gen, weave, machine, library,
+/// parsing, the pure verbs (lex, check, gen, weave, machine, library,
 /// manifest), the error report — lives here, written once. That single
 /// implementation is what makes the two builds one mill: byte-identical
 /// artifacts for every verb they share is an acceptance criterion, and
@@ -29,6 +29,10 @@ public static class MillVerbs
     /// positional command/file parse.</summary>
     public sealed class Options
     {
+        /// <summary>--allow-net: `run` grants the program the network,
+        /// and `weave` fixes the grant into the woven program's own
+        /// Main. The mill's only grant flag.</summary>
+        public bool AllowNet;
         public bool LintOff;
         public bool LintVerbose;
         /// <summary>--no-window: the full mill opens every scribbler
@@ -63,28 +67,25 @@ public static class MillVerbs
         return 0;
     }
 
-    /// <summary>Strip the flags common to every verb, recording them in
+    /// <summary>Strip the mill's own flags, recording them in
     /// <paramref name="opt"/> so they never disturb the positional
-    /// command/file parsing, nor a program's own arguments.</summary>
+    /// command/file parsing.
+    ///
+    /// For `run`, named or implied, the mill's flags come before the
+    /// program file, and the file and everything after it belong to the
+    /// program: a flag written there reaches the program's Args unchanged
+    /// and does nothing to the mill. So `mill run prog.shoddy --allow-net`
+    /// runs with the network off and hands the program `--allow-net`.
+    /// Every other verb takes its flags anywhere, like a .NET tool.</summary>
     public static string[] StripFlags(string[] args, Options opt)
     {
-        // --allow-net arms the gated TCP/IP builtins for this run (and any
-        // woven program it spawns in-process) by setting the ambient switch
-        // the Engine reads at construction.
-        if (args.Contains("--allow-net"))
-        {
-            Environment.SetEnvironmentVariable("SHODDY_ALLOW_NET", "1");
-            args = args.Where(a => a != "--allow-net").ToArray();
-        }
-
-        opt.NoWindow = args.Contains("--no-window");
-
         // The linter is on by default; --no-lint (or SHODDY_LINT=0) silences
         // the warnings. The unknown-word error is a correctness error — the
         // program would die at runtime anyway — and no flag silences it.
-        opt.LintOff = args.Contains("--no-lint") ||
-            Environment.GetEnvironmentVariable("SHODDY_LINT") == "0";
-        opt.LintVerbose = args.Contains("--lint-verbose");
+        opt.LintOff = Environment.GetEnvironmentVariable("SHODDY_LINT") == "0";
+
+        bool running = args.Length == 0 ||
+            args[0] is not ("lex" or "check" or "weave" or "machine" or "gen" or "manifest" or "library" or "dap");
 
         // --lib PATH and --libsrc DIR, repeatable; a value may carry
         // several joined with ';' as MSBuild joins an item list. --lib
@@ -92,10 +93,18 @@ public static class MillVerbs
         // folder, so a file reached there by relative path counts as a
         // machine. A build passes both for every library it references.
         var kept = new List<string>();
-        for (int i = 0; i < args.Length; i++)
+        int i = 0;
+        if (running && args.Length > 0 && args[0] == "run") { kept.Add("run"); i = 1; }
+        for (; i < args.Length; i++)
         {
             string a = args[i];
-            if (a is "--no-window" or "--no-lint" or "--lint-verbose") continue;
+            switch (a)
+            {
+                case "--allow-net": opt.AllowNet = true; continue;
+                case "--no-window": opt.NoWindow = true; continue;
+                case "--no-lint": opt.LintOff = true; continue;
+                case "--lint-verbose": opt.LintVerbose = true; continue;
+            }
             string? listed = null;
             List<string>? into = null;
             if (a is "--lib" or "--libsrc")
@@ -119,6 +128,14 @@ public static class MillVerbs
                 foreach (string p in listed.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     into!.Add(Path.GetFullPath(p));
                 continue;
+            }
+            if (running)
+            {
+                // --perch PORT stays for Parse. Anything else is the
+                // program file: it and all after it are the program's.
+                if (a == "--perch" && i + 1 < args.Length) { kept.Add(a); kept.Add(args[++i]); continue; }
+                kept.AddRange(args[i..]);
+                break;
             }
             kept.Add(a);
         }
@@ -170,7 +187,7 @@ public static class MillVerbs
         if (args.Length == 0) return null;
         string cmd;
         string[] rest;
-        if (args[0] is "run" or "lex" or "weave" or "machine" or "gen" or "manifest" or "library")
+        if (args[0] is "run" or "lex" or "check" or "weave" or "machine" or "gen" or "manifest" or "library")
         {
             cmd = args[0];
             rest = args[1..];
@@ -221,13 +238,14 @@ public static class MillVerbs
     public static int Usage()
     {
         Console.Error.WriteLine(
-            "usage: mill [run] FILE.shoddy [program args...]\n" +
+            "usage: mill [run] [--allow-net] [--no-window] FILE.shoddy [program args...]\n" +
             "       mill dap                 the debug adapter, for an editor (full mill)\n" +
-            "       mill weave FILE.shoddy [-o DIR]\n" +
+            "       mill weave [--allow-net] FILE.shoddy [-o DIR]\n" +
             "       mill machine [--debug] LIB.shoddy [-o DIR|FILE.dll]\n" +
             "       mill library [--debug] FOLDER... -o FILE.dll [--sources REL]\n" +
             "       mill gen FILE.shoddy\n" +
             "       mill gen --library [--debug] FOLDER... [-o FILE.cs] [--sources REL]\n" +
+            "       mill check FILE.shoddy   every type error, as file:line:column: error: text\n" +
             "       mill lex FILE.shoddy\n" +
             "       mill manifest [--write | --inputs [-o DIR] | --gate MODE] [--mode MODE] TARGET\n" +
             "       any verb: --lib FILE.dll names a compiled library Includes resolve against;\n" +
@@ -239,6 +257,9 @@ public static class MillVerbs
     /// are the callers' own because only the full mill can serve them.</summary>
     public static int RunPure(Command cmd, Options opt)
     {
+        // check writes nothing, so it waits on no writer: the editor runs
+        // it on every save, while a build of the same file may be going.
+        if (cmd.Verb == "check") return Check(cmd.File, opt);
         // Two projects in one solution both drive the mill at the same
         // target under parallel MSBuild; serialize per target so the
         // second writer waits instead of crashing on a file in use.
@@ -289,7 +310,7 @@ public static class MillVerbs
                 string outDir = cmd.Flag("-o", "--out")
                     ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(cmd.File))!, DefaultOutDir);
                 string outDll = Path.Combine(outDir, Path.GetFileNameWithoutExtension(cmd.File) + ".dll");
-                Weaver.Weave(prog, outDll, machines.Machines);
+                Weaver.Weave(prog, outDll, machines.Machines, allowNet: opt.AllowNet);
                 int n = Weaver.LibrariesOf(machines.Machines).Count();
                 string via = n > 0 ? $" (against {n} librar{(n == 1 ? "y" : "ies")})" : "";
                 Console.Error.WriteLine(
@@ -350,20 +371,79 @@ public static class MillVerbs
         return Path.Combine(debug ? Path.Combine(bin, "debug") : bin, file);
     }
 
-    /// <summary>The mill's own pipeline: read with machine resolution,
-    /// seed, parse, lint. Warnings go to stderr — they never stop a
-    /// build, and stdout belongs to the program. Unknown words are
-    /// errors: nothing legitimate survives resolution, and runtime would
-    /// die at the same spot with less context. With <paramref name="debug"/>,
-    /// every Include resolves to its instrumented weave.</summary>
-    public static (ShoddyProgram, MachineSet) ParseWithMachines(string file, Options opt, bool debug = false)
+    /// <summary>Read with machine resolution, seed, parse, lint.</summary>
+    static (ShoddyProgram, MachineSet, Lint.Result) Read(string file, Options opt, bool debug)
     {
         var machines = new MachineSet(debug, opt.LibrariesFor(debug));
         List<Line> lines = Lexer.ReadProgram(file, (p, q) => MachineResolve.Resolve(machines, p, q));
         var prog = new ShoddyProgram();
         machines.SeedInto(prog);
         ShoddyProgram parsed = Parser.Parse(lines, prog);
-        Lint.Result lint = Lint.Run(parsed, lines);
+        return (parsed, machines, Lint.Run(parsed, lines));
+    }
+
+    /// <summary>`mill check`: every problem that would refuse a build,
+    /// each on stderr as <c>file:line:column: error: text</c>, where every
+    /// verb prints its messages, and nothing else. Writes no file; exits 1 on any problem, else 0. The
+    /// editor runs it on save.</summary>
+    public static int Check(string file, Options opt)
+    {
+        string main = Path.GetFullPath(file);
+        List<TypeMessage> ms;
+        try
+        {
+            (ShoddyProgram parsed, _, Lint.Result lint) = Read(file, opt, debug: false);
+            // Every unknown word, each at its own column, and every type
+            // message of the Defs the checker can still check: what a
+            // build of the file would print before it refused.
+            ms = TypeChecker.Problems(parsed, lint, main);
+        }
+        catch (ShoddyError e)
+        {
+            ms = new() { Placed(e, main) };
+        }
+        foreach (TypeMessage m in ms) Console.Error.WriteLine(m);
+        return ms.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>A refusal before the checker, placed as <c>mill check</c>
+    /// prints it and a debug launch shows it: at the token at fault, or at
+    /// the first token of the line when no one token is, in the file that
+    /// holds it, or in <paramref name="main"/> when it names none.</summary>
+    public static TypeMessage Placed(ShoddyError e, string main)
+    {
+        string at = e.File ?? main;
+        int line = Math.Max(e.Line, 1);
+        return new TypeMessage(at, line, e.Col > 0 ? e.Col : FirstColumn(at, line), e.Message);
+    }
+
+    /// <summary>The column of the first token on a line of a file, counted
+    /// from 1, or 1 when the line cannot be read.</summary>
+    static int FirstColumn(string file, int line)
+    {
+        try
+        {
+            string? text = File.ReadLines(file).Skip(line - 1).FirstOrDefault();
+            if (text == null) return 1;
+            int k = 0;
+            while (k < text.Length && char.IsWhiteSpace(text[k])) k++;
+            return k < text.Length ? k + 1 : 1;
+        }
+        catch (IOException) { return 1; }
+        catch (UnauthorizedAccessException) { return 1; }
+    }
+
+    /// <summary>The mill's own pipeline: read with machine resolution,
+    /// seed, parse, lint, check. Warnings go to stderr — they never stop a
+    /// build, and stdout belongs to the program. Unknown words are
+    /// errors: nothing legitimate survives resolution, and runtime would
+    /// die at the same spot with less context. A checker message refuses
+    /// the build too, and every one of either kind is printed, as
+    /// <c>mill check</c> prints them. With <paramref name="debug"/>, every
+    /// Include resolves to its instrumented weave.</summary>
+    public static (ShoddyProgram, MachineSet) ParseWithMachines(string file, Options opt, bool debug = false)
+    {
+        (ShoddyProgram parsed, MachineSet machines, Lint.Result lint) = Read(file, opt, debug);
         if (!opt.LintOff)
         {
             foreach (string w in lint.Warnings)
@@ -383,14 +463,7 @@ public static class MillVerbs
                 $"lint: checked {lint.DefsChecked} of {lint.DefsTotal} Defs " +
                 "(the rest touch dynamic constructs and are skipped, not guessed)");
         }
-        if (lint.UnknownWords.Count > 0)
-        {
-            foreach ((string msg, string? f, int ln) in lint.UnknownWords)
-                Console.Error.WriteLine(
-                    $"{(f == null ? "?" : Path.GetFileName(f))}:{ln}: error: {msg}");
-            (string m0, string? f0, int l0) = lint.UnknownWords[0];
-            throw new ShoddyError(l0, f0, m0);
-        }
+        TypeChecker.Gate(parsed, lint, Path.GetFullPath(file));
         return (parsed, machines);
     }
 

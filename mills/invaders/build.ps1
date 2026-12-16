@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Run Shoddy Invaders (Windows).
-# Unix users: use build.sh (same commands).
+# Run Shoddy Invaders.
 #
 #   ./build.ps1          run the game
 #   ./build.ps1 run      same as above

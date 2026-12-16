@@ -28,8 +28,9 @@ namespace Shoddy.Tests;
 ///   guarded alike, and by the shape of its own refusal rather than a
 ///   uniform one.
 ///
-/// The switch is process-global, so this joins the golden collection and
-/// restores it on the way out.
+/// The root is in the grants each run is given. The working directory is
+/// process-global, so this joins the golden collection and restores it
+/// on the way out.
 /// </summary>
 [Collection("golden")]
 public class FileRootTests
@@ -272,8 +273,8 @@ public class FileRootTests
     static (int Exit, string Out, string Err) ExecuteDrawing(string? root, string cwd, string src) =>
         Execute(root, cwd, src, drawing: true);
 
-    /// <summary>Weave and run, with the ambient switch set the way a host
-    /// sets it and the working directory pointed somewhere of the
+    /// <summary>Weave and run, with the root in the grants the way a host
+    /// gives it and the working directory pointed somewhere of the
     /// caller's choosing — the two things that used to be conflated.</summary>
     static (int Exit, string Out, string Err) Execute(string? root, string cwd, string src, bool drawing)
     {
@@ -282,7 +283,6 @@ public class FileRootTests
         string file = Path.Combine(dir, "prog.shoddy");
         File.WriteAllText(file, src);
 
-        string? wasRoot = Environment.GetEnvironmentVariable(FileRoot.Variable);
         string wasCwd = Directory.GetCurrentDirectory();
         var err = new StringWriter();
         TextWriter oldErr = Console.Error;
@@ -292,7 +292,6 @@ public class FileRootTests
                 new ScribblerHandle { Width = w, Height = h, Pixels = new byte[w * h * 4] };
         try
         {
-            Environment.SetEnvironmentVariable(FileRoot.Variable, root);
             Directory.SetCurrentDirectory(cwd);
             var machines = new MachineSet();
             List<Line> lines = Lexer.ReadProgram(file, machines.TryResolve);
@@ -301,12 +300,12 @@ public class FileRootTests
             Parser.Parse(lines, prog);
             var output = new StringWriter();
             int exit = Weaver.Execute(prog, machines.Machines, output,
-                                      TextReader.Null, Array.Empty<string>());
+                                      TextReader.Null, Array.Empty<string>(),
+                                      new Grants(Grants.Names, root));
             return (exit, output.ToString(), err.ToString());
         }
         finally
         {
-            Environment.SetEnvironmentVariable(FileRoot.Variable, wasRoot);
             Directory.SetCurrentDirectory(wasCwd);
             Console.SetError(oldErr);
             if (drawing) ScribblerRegistry.CreateScribbler = null;

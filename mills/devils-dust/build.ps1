@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Run Devil's Dust (Windows).
-# Unix users: use build.sh (same commands).
+# Run Devil's Dust.
 #
 #   ./build.ps1          run the demo
 #   ./build.ps1 run      same as above

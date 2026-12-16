@@ -16,12 +16,9 @@ How a version gets cut, in full, and why the procedure is as short as it is.
 ./scripts/shoddy-ship.ps1 2.6.0  # tag and push - CI publishes
 ```
 
-Every script has a `.sh` twin taking the same arguments, for Linux and macOS.
-**On Windows run the `.ps1`**; it is the path that ships there, and
-the twin that goes unexercised is the twin that breaks unnoticed. `verify-twins.js`
-exists because that has happened: a release once had to fix "native stderr
-fatal in every PowerShell script", a fault that sat through several releases
-because nobody ran the PowerShell half.
+Every script is PowerShell 7 (`pwsh`), on Windows, macOS and Linux alike,
+and every CI and release step runs under `pwsh`, so the scripts a
+maintainer runs are the scripts CI and the release run.
 
 ## The tag is the version
 
@@ -31,8 +28,8 @@ follows from it.
 **Nothing in this repository records a release number.**
 `Directory.Build.props` and `vscode-shoddy/package.json` carry development
 defaults; a release takes its number from the git tag, and `release.yml`
-passes it to the build verbs as an argument: `build.sh all X.Y.Z` stages
-and packages at it, `hosts/mcp/build.sh publish X.Y.Z` publishes at it.
+passes it to the build verbs as an argument: `build.ps1 all X.Y.Z` stages
+and packages at it, `hosts/mcp/build.ps1 publish X.Y.Z` publishes at it.
 Those are the verbs CI and `build prove` run on every push at a throwaway
 version, so the release's versioning is exercised before a tag exists.
 
@@ -49,9 +46,9 @@ development default whatever branch it came from. That is accurate (a local
 build is not a release) and the version a user sees on a downloaded
 archive is stamped from the tag that built it.
 
-**To test a release number locally,** run `./build.sh vsix X.Y.Z`. It
+**To test a release number locally,** run `./build.ps1 vsix X.Y.Z`. It
 stamps the packaged mill and the extension for that one build and changes
-no file, so it does not break the rule above. `./build.sh install X.Y.Z`
+no file, so it does not break the rule above. `./build.ps1 install X.Y.Z`
 installs that package.
 
 ## There is no gate harness
@@ -103,10 +100,7 @@ release is a door somebody uses at 2am.
 
 **Pushing the tag is the moment it ships.** `scripts/shoddy-ship.ps1` prints what
 is about to happen and asks before doing it. Add `-Yes` from a
-non-interactive shell, spelled the same way in both twins, deliberately,
-because a pair that took `-Yes` in PowerShell and `-y` in the shell while
-the docs called them identical is one of the two drifts `verify-twins.js`
-was written for.
+non-interactive shell.
 
 ## No path filters on CI
 
@@ -132,7 +126,7 @@ somewhere:
 `ship` refuses to tag one CI has not passed, but a release is the one
 thing that cannot be un-shipped, and this costs minutes.
 
-**The package was produced at the tag's version.** `build.sh vsix X.Y.Z`
+**The package was produced at the tag's version.** `build.ps1 vsix X.Y.Z`
 packages with `package.json` stamped for that one run and asserts
 `vscode-shoddy-X.Y.Z.vsix` exists, so the `.vsix` name and the tag cannot
 disagree. CI runs the same verb at a throwaway version on every push.
@@ -141,7 +135,7 @@ disagree. CI runs the same verb at a throwaway version on every push.
 reports the tag's version.** The bit only survives a tar made on a
 filesystem that has one; an archive cut on Windows cannot record it at
 all, and a binary that arrives without it does not run. This is why the
-release job is a Linux runner. `hosts/mcp/build.sh publish X.Y.Z` checks
+release job is a Linux runner. `hosts/mcp/build.ps1 publish X.Y.Z` checks
 the bit on every unix archive, then unpacks the Linux one outside the repo,
 drives it over stdio, and checks `serverInfo` says X.Y.Z
 (`scripts/verify-shipped.js`).
@@ -200,7 +194,7 @@ file, run it. Unpack the sparky archive for your platform and point an MCP
 client at it.
 
 **Docs deploy themselves.** A merge touching `docs/**` triggers the Pages
-workflow, which regenerates the sitemap (`scripts/shoddy-make-sitemap.sh`) and
+workflow, which regenerates the sitemap (`scripts/shoddy-make-sitemap.ps1`) and
 publishes `docs/`. Verify in the Actions tab.
 
 ## If a release fails

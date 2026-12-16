@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the sparky mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the sparky mill.
 #
 #   ./build.ps1 run              the dictionary, at a prompt
 #   ./build.ps1 test             the headless suite: no terminal needed
@@ -12,7 +11,7 @@
 # is here so the fold can be looked at, and `test` is the gate that says
 # the fold is still what it was.
 #
-# run is LIVE: it launches from wherever you actually typed .\build.ps1,
+# run is LIVE: it launches from wherever you actually typed ./build.ps1,
 # so sparkyrc on the way in resolves against your own shell, exactly as
 # it would running the mill directly. test stays pinned to this
 # directory: it reads the mill's own suite, not anything you typed.
@@ -60,7 +59,7 @@ try {
 
     # Branches that run no native command leave $LASTEXITCODE at whatever
     # the last one set, so a target like build could report a failure it
-    # had nothing to do with. The .sh twin's case arm returns 0 here.
+    # had nothing to do with, so a branch that reaches here exits 0.
     exit 0
 }
 finally { Pop-Location }

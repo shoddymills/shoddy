@@ -35,17 +35,14 @@ Rem carries the reason and the 1-based offset where the parse gave up.
 Rem
 Rem ---- known limits ------------------------------------------------
 Rem
-Rem NUL cannot be carried. Chr(0) is the empty string in Shoddy — "NUL
-Rem ends a C string" — so a \u0000 escape is rejected as JErr rather
-Rem than silently dropped, which would hand back a string shorter than
-Rem the document said it was.
+Rem A character is a code point. \u0000 is the NUL character, and a
+Rem \u escape of a high surrogate followed by one of a low surrogate is
+Rem the one character the pair stands for. A surrogate escape on its own
+Rem is not a character, and is answered with JErr.
 Rem
-Rem Ten significant digits. Str prints an integral double under 1e15
-Rem whole and everything else as C's %.10g, so writing 1 / 3 yields
-Rem 0.3333333333 and a parse-write-parse round trip is not bit-exact
-Rem for arbitrary doubles. That is the language's number formatting,
-Rem not this machine's; values that survive ten digits round-trip
-Rem exactly.
+Rem Numbers are written as Str writes them, the shortest text that reads
+Rem back to the same Number, so a parse-write-parse round trip is exact
+Rem for every Number.
 Rem
 Rem Member order is document order — objects are lists, not sets. JPut
 Rem has DictPut semantics (delete, then prepend), so putting a key that
@@ -95,11 +92,11 @@ Def JBs() As String
 Def JNl() As String
     Chr(10)
 
-Rem Deeper than any real document, and it fails long before the CLR
-Rem stack does. Value recursion is genuinely mutual and so is NOT
-Rem compiled to a loop; [[[[[... is a two-byte-per-level stack bomb, and
-Rem a .NET stack overflow cannot be caught. JsonReadDepth is the
-Rem explicit escape hatch.
+Rem Deeper than any real document, and it fails long before the program
+Rem stack does. Each nested value is called for its result, so the call
+Rem costs a frame per level, and [[[[[... costs a frame per two bytes.
+Rem Unchecked, that ends in the stop "the calls went too deep".
+Rem JsonReadDepth is the explicit escape hatch.
 Def JsonMaxDepth() As Number
     200
 
@@ -159,45 +156,63 @@ Def JEscTwo() As String
     JQt() & JBs() & "/bfnrt"
 
 Rem How many characters the escape at i occupies, or 0 if it is not a
-Rem legal escape. i points AT the backslash.
+Rem legal escape. i points AT the backslash. A high surrogate takes the
+Rem low one written after it, so the pair is twelve characters.
 Def JEscLen(s As String, i As Number) As Number
     Let c = Mid(s, i + 1, 1)
     If c = "u" Then
-        If JHexQuad(s, i + 2) <= 0 Then
+        Let q = JHexQuad(s, i + 2)
+        If q < 0 Or JIsLow(q) Then
             0
         Else
-            6
+            If JIsHigh(q) Then
+                If JLowAfter(s, i + 6) Then
+                    12
+                Else
+                    0
+            Else
+                6
     Else
         If Len(c) = 1 And Instr(JEscTwo(), c) > 0 Then
             2
         Else
             0
 
+Def JIsHigh(q As Number) As Boolean
+    q >= 55296 And q <= 56319
+
+Def JIsLow(q As Number) As Boolean
+    q >= 56320 And q <= 57343
+
+Rem Is there a \u escape of a low surrogate at j.
+Def JLowAfter(s As String, j As Number) As Boolean
+    Mid(s, j, 2) = JBs() & "u" And JIsLow(JHexQuad(s, j + 2))
+
 Rem Why the escape at i is not legal. Only ever called when JEscLen said
 Rem it was not.
 Def JEscWhy(s As String, i As Number) As String
     Let c = Mid(s, i + 1, 1)
     If c = "u" Then
-        If JHexQuad(s, i + 2) = 0 Then
-            JBs() & "u0000 IS NOT REPRESENTABLE. A SHODDY STRING CANNOT HOLD THE NUL CHARACTER"
-        Else
+        If JHexQuad(s, i + 2) < 0 Then
             "EXPECTED FOUR HEX DIGITS AFTER " & JBs() & "u"
+        Else
+            JBs() & "u" & Mid(s, i + 2, 4) & " IS A LONE SURROGATE"
     Else
         If Len(c) = 0 Then
             "UNTERMINATED STRING"
         Else
             "UNKNOWN ESCAPE " & JBs() & c
 
-Rem The text an escape stands for. A \uXXXX becomes one UTF-16 code
-Rem unit — Shoddy strings ARE .NET strings, so a surrogate pair arrives
-Rem as its two units, is emitted as its two units, and concatenation
-Rem gives back the astral character with no arithmetic. Combining the
-Rem pair into a code point and calling Chr would silently truncate,
-Rem since Chr casts to char. A lone surrogate is preserved as-is.
+Rem The text an escape stands for. A \uXXXX is the character of that
+Rem code point, and a surrogate pair is the one character it stands for.
 Def JEscText(s As String, i As Number) As String
     Let c = Mid(s, i + 1, 1)
     If c = "u" Then
-        Chr(JHexQuad(s, i + 2))
+        Let q = JHexQuad(s, i + 2)
+        If JIsHigh(q) Then
+            Chr(65536 + (q - 55296) * 1024 + (JHexQuad(s, i + 8) - 56320))
+        Else
+            Chr(q)
     Else
         Select Case c
             Case "b"
@@ -247,9 +262,8 @@ Def JRun(s As String, run As Number, i As Number, acc As List Of String) As List
         acc
 
 Rem ---- numbers ---------------------------------------------------------
-Rem Val is strtod, which is markedly laxer than JSON — it takes a
-Rem leading +, a bare .5, a trailing 5., and hex and infinity spellings.
-Rem So the grammar
+Rem Val reads Shoddy's own number form, which is laxer than JSON — it
+Rem takes a leading +, a bare .5 and a trailing 5. So the grammar
 Rem
 Rem     -? ( 0 | [1-9][0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?
 Rem
@@ -281,7 +295,7 @@ Def JNumFrac(s As String, i As Number, b As Number) As JTake
 Def JNumExp(s As String, i As Number, c As Number) As JTake
     Let e = Mid(s, c, 1)
     If e <> "e" And e <> "E" Then
-        JTook(JNum(Val(Mid(s, i, c - i))), c)
+        JNumTook(Mid(s, i, c - i), i, c)
     Else
         Let sign = Mid(s, c + 1, 1)
         Let f = Ifte(sign = "+" Or sign = "-", c + 2, c + 1)
@@ -289,14 +303,23 @@ Def JNumExp(s As String, i As Number, c As Number) As JTake
         If g = f Then
             JTBad("EXPECTED DIGITS IN THE EXPONENT", f)
         Else
-            JTook(JNum(Val(Mid(s, i, g - i))), g)
+            JNumTook(Mid(s, i, g - i), i, g)
+
+Rem A slice in the grammar can still be past the largest Number, as
+Rem 1e999 is. Val would stop on it, so it is a bad document instead.
+Def JNumTook(t As String, i As Number, past As Number) As JTake
+    If IsNumeric(t) Then
+        JTook(JNum(Val(t)), past)
+    Else
+        JTBad("THE NUMBER IS TOO LARGE", i)
 
 Rem ---- values, arrays, objects -----------------------------------------
-Rem These three are genuinely mutually recursive and so consume stack in
+Rem These three call one another for a result and so consume stack in
 Rem proportion to NESTING DEPTH, which is small for real documents and
 Rem unbounded on adversarial input — hence the depth budget d, spent one
-Rem level at a time. The item and member loops, by contrast, call only
-Rem themselves in tail position, so a long array costs no stack at all.
+Rem level at a time. The item and member loops, by contrast, call
+Rem themselves in tail position, and every call in tail position is a
+Rem jump, so a long array costs no stack at all.
 
 Def JValue(s As String, i As Number, d As Number) As JTake
     Let k = JSkipWs(s, i)
@@ -363,7 +386,7 @@ Def JObjectAt(s As String, i As Number, d As Number) As JTake
         Else
             JObjMembers(s, k, d, { })
 
-Rem One Def, not two, so the member loop is a SELF tail call and a wide
+Rem The member loop ends in a tail call to itself, so a wide
 Rem object costs no stack. The nested pattern Case JTook(JStr(key), n)
 Rem destructures the parsed key and the position it ended in one clause.
 Def JObjMembers(s As String, i As Number, d As Number, acc As List Of Pair) As JTake
@@ -462,10 +485,6 @@ Def JFrags(j As Json, acc As List Of String) As List Of String
             Prepend("null", acc)
         Case JBool(b)
             Prepend(Ifte(b, "true", "false"), acc)
-        Case JNum(n) Where n <> n
-            Error("JSONTEXT: NAN (NOT A NUMBER) HAS NO JSON FORM")
-        Case JNum(n) Where Not IsFinite(n)
-            Error("JSONTEXT: " & Str(n) & " IS NOT JSON")
         Case JNum(n)
             Prepend(Str(n), acc)
         Case JStr(t)
@@ -507,13 +526,6 @@ Def JFragMembers(ms As List Of Pair, acc As List Of String, lead As Boolean) As 
 Rem A key, its quotes, and the separator that follows it.
 Def JFragKey(k As String, acc As List Of String, gap As String) As List Of String
     Prepend(":" & gap, Prepend(JQt(), Prepend(JsonEscape(k), Prepend(JQt(), acc))))
-
-Rem There is no IsFinite or IsNaN builtin, and Abs(x) > 1e308 does not
-Rem work — the largest finite double is about 1.797e308, so that test
-Rem rejects perfectly good numbers. Subtraction is exact: a finite value
-Rem gives 0, either infinity gives inf - inf = nan, and nan gives nan.
-Def IsFinite(x As Number) As Boolean
-    x - x = 0
 
 Rem ---- escaping --------------------------------------------------------
 Rem " and \ always; the short forms for the five that have them; every

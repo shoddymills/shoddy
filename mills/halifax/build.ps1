@@ -1,13 +1,12 @@
 #!/usr/bin/env pwsh
-# Build / run the halifax mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the halifax mill.
 #
 #   ./build.ps1 run              the calculator, at a prompt
 #   ./build.ps1 test             the headless suite: no terminal needed
 #   ./build.ps1 demo             the golden session, fed from files/demo.halifax
 #   ./build.ps1 build            weave the program into bin/
 #
-# run is LIVE: it launches from wherever you actually typed .\build.ps1,
+# run is LIVE: it launches from wherever you actually typed ./build.ps1,
 # not from this directory - so a path you give SAVE, LOAD or TAPESAVE at
 # the prompt, and halifaxrc on the way in, resolve against your own
 # shell, exactly as they would running the calculator directly. test and
@@ -71,7 +70,7 @@ try {
 
     # Branches that run no native command leave $LASTEXITCODE at whatever
     # the last one set, so a target like build could report a failure it
-    # had nothing to do with. The .sh twin's case arm returns 0 here.
+    # had nothing to do with, so a branch that reaches here exits 0.
     exit 0
 }
 finally { Pop-Location }

@@ -50,40 +50,56 @@ Rem ends in a comparison — [ 5 > ] answers True or False, not 1 or 0.
 Rem Refusing a flag here would have made three of the thirteen words
 Rem unusable with the very programs they are for. False sorts before
 Rem True, which is the order 0 before 1 would have given anyway.
-Def SnqbSortable(word As String, c As Cell) As Result
-    Select Case c
-        Case CutNum(x)
-            Ok(x)
-        Case CutStr(s)
-            Ok(s)
-        Case CutBool(b)
-            Ok(Ifte(b, 1, 0))
-        Case Else
-            Err(RckKindWhy(word, "a NUMBER, a STRING or a TRUE/FALSE key", c), 0)
-
-Rem The decorated element. Three fields and not two, because the key is
-Rem needed in BOTH forms: SnqbKey is the bare Number or String, which is
-Rem what Compare can order, and SnqbCell is that same key still wrapped
-Rem as a cell, which is what GROUPBY has to hand back to the stack.
-Rem Shoddy has no runtime type test, so a bare key cannot be re-wrapped
-Rem later — it has to be kept.
+Rem The decorated element. The key is kept in two typed parts: SnqbNum
+Rem holds a number or a flag, SnqbStr holds a string, and the part a key
+Rem does not use is 0 or "". Ordering by the number and then the string
+Rem orders keys of one kind exactly as the bare keys would. SnqbCell is
+Rem the same key still wrapped as a cell, which is what GROUPBY has to
+Rem hand back to the stack.
 Rem
 Rem Decorating like this also means the program runs ONCE PER ELEMENT
 Rem rather than once per comparison, which for a sort is the difference
 Rem between n and n log n evaluations of whatever was typed.
 Type SnqbHit
-    SnqbKey  As t
+    SnqbNum  As Number
+    SnqbStr  As String
     SnqbCell As Cell
     SnqbVal  As Cell
 
 Def SnqbKeyPair(word As String, ks As List Of SnqbHit, kc As Cell, x As Cell) As Result
-    Select Case SnqbSortable(word, kc)
-        Case Ok(k)
-            Ok(Prepend(SnqbHit(k, kc, x), ks))
-        Case Err(w, at)
-            Err(w, at)
+    Select Case kc
+        Case CutNum(n)
+            Ok(Prepend(SnqbHit(n, "", kc, x), ks))
+        Case CutStr(s)
+            Ok(Prepend(SnqbHit(0, s, kc, x), ks))
+        Case CutBool(b)
+            Ok(Prepend(SnqbHit(Ifte(b, 1, 0), "", kc, x), ks))
         Case Else
-            Err(word & " did not answer", 0)
+            Err(RckKindWhy(word, "a NUMBER, a STRING or a TRUE/FALSE key", kc), 0)
+
+Def SnqbIsText(h As SnqbHit) As Boolean
+    Select Case SnqbCell(h)
+        Case CutStr(s)
+            True
+        Case Else
+            False
+
+Rem The words that ORDER keys need them all of one kind: a number and a
+Rem string have no order between them. Grouping and the predicate words
+Rem compare keys only for equality or truth, so they take any mix.
+Def SnqbMixed(ks As List Of SnqbHit) As Boolean
+    Any(ks, SnqbIsText) And Any(ks, Fn(h) => Not SnqbIsText(h))
+
+Def SnqbOrder() As [ SnqbHit SnqbHit -- Number ]
+    ThenBy(ByKey(SnqbNum), ByKey(SnqbStr))
+
+Def SnqbMixedBad(word As String) As RckWork
+    RckWorkBad(word & " needs keys that are all numbers or all strings")
+
+Rem A string key always counts as a hit; a number or a flag counts when
+Rem it is not 0, matching how the rest of the dictionary reads a flag.
+Def SnqbTruthy(h As SnqbHit) As Boolean
+    SnqbIsText(h) Or SnqbNum(h) <> 0
 
 Def SnqbKeyNext(word As String, st As RckState, ts As List Of String, ks As List Of SnqbHit, x As Cell) As Result
     Select Case RckProgOn(word, st, ts, x)
@@ -150,10 +166,16 @@ Def SnqbOverKeys(word As String, st As RckState, ts As List Of String, xs As Lis
 Rem ---- SORTBY and SORTBYDESC ------------------------------------------------
 
 Def SnqbSorted(ks As List Of SnqbHit) As RckWork
-    RckVals({ CutList(Map(OrderBy(ks, SnqbKey), SnqbVal)) })
+    If SnqbMixed(ks) Then
+        SnqbMixedBad("SORTBY")
+    Else
+        RckVals({ CutList(Map(OrderWith(ks, SnqbOrder()), SnqbVal)) })
 
 Def SnqbSortedDesc(ks As List Of SnqbHit) As RckWork
-    RckVals({ CutList(Map(OrderByDesc(ks, SnqbKey), SnqbVal)) })
+    If SnqbMixed(ks) Then
+        SnqbMixedBad("SORTBYDESC")
+    Else
+        RckVals({ CutList(Map(OrderWith(ks, Descending(SnqbOrder())), SnqbVal)) })
 
 Def SnqbSeedSort(st As RckState) As RckState
     Let s1 = RckReg(st, "SORTBY", 2, RckPureOver(Fn(sst, vs) => SnqbOver("SORTBY", sst, vs, SnqbSorted)), "( list prog -- list )", "The list ordered by what the program answers for each element. Equal keys keep the order they were in, so ordering twice orders by both.")
@@ -170,31 +192,32 @@ Def SnqbGroupCell(g As Group) As Cell
     CutPair(Pair(SnqbCell(First(GItems(g))), CutList(Map(GItems(g), SnqbVal))))
 
 Def SnqbGrouped(ks As List Of SnqbHit) As RckWork
-    RckVals({ CutList(Map(GroupBy(ks, SnqbKey), SnqbGroupCell)) })
+    RckVals({ CutList(Map(GroupBy(ks, Fn(h) => Pair(SnqbNum(h), SnqbStr(h))), SnqbGroupCell)) })
 
 Def SnqbSeedGroup(st As RckState) As RckState
     RckReg(st, "GROUPBY", 2, RckPureOver(Fn(sst, vs) => SnqbOver("GROUPBY", sst, vs, SnqbGrouped)), "( list prog -- list )", "The list gathered into groups by what the program answers, each group a PAIR of the key and its members. Groups come out in the order their keys were first seen, members in the order they were in.")
 
 Rem ---- MINBY, MAXBY, FINDFIRST --------------------------------------------------
 
+Rem The first of a stable ordering is the earliest of any tie, which is
+Rem the tie rule both words promise.
+Def SnqbPicked(word As String, ks As List Of SnqbHit, cmp As [ SnqbHit SnqbHit -- Number ]) As RckWork
+    If IsEmpty(ks) Then
+        RckWorkBad(word & " needs a list with something in it")
+    Else
+        If SnqbMixed(ks) Then
+            SnqbMixedBad(word)
+        Else
+            RckVals({ SnqbVal(First(OrderWith(ks, cmp))) })
+
 Def SnqbLeast(ks As List Of SnqbHit) As RckWork
-    Select Case MinByOpt(ks, SnqbKey)
-        Case Some(h)
-            RckVals({ SnqbVal(h) })
-        Case None
-            RckWorkBad("MINBY needs a list with something in it")
+    SnqbPicked("MINBY", ks, SnqbOrder())
 
 Def SnqbMost(ks As List Of SnqbHit) As RckWork
-    Select Case MaxByOpt(ks, SnqbKey)
-        Case Some(h)
-            RckVals({ SnqbVal(h) })
-        Case None
-            RckWorkBad("MAXBY needs a list with something in it")
+    SnqbPicked("MAXBY", ks, Descending(SnqbOrder()))
 
-Rem A key of 0 is the reckoner's false, matching HOW the rest of the
-Rem dictionary reads a flag; anything else counts as a hit.
 Def SnqbFound(ks As List Of SnqbHit) As RckWork
-    Select Case FindOpt(ks, Fn(h) => SnqbKey(h) <> 0)
+    Select Case FindOpt(ks, SnqbTruthy)
         Case Some(h)
             RckVals({ SnqbVal(h) })
         Case None
@@ -208,10 +231,10 @@ Def SnqbSeedPick(st As RckState) As RckState
 Rem ---- TAKEWHILE and SKIPWHILE -------------------------------------------------
 
 Def SnqbTaken(ks As List Of SnqbHit) As RckWork
-    RckVals({ CutList(Map(TakeWhile(ks, Fn(h) => SnqbKey(h) <> 0), SnqbVal)) })
+    RckVals({ CutList(Map(TakeWhile(ks, SnqbTruthy), SnqbVal)) })
 
 Def SnqbSkipped(ks As List Of SnqbHit) As RckWork
-    RckVals({ CutList(Map(SkipWhile(ks, Fn(h) => SnqbKey(h) <> 0), SnqbVal)) })
+    RckVals({ CutList(Map(SkipWhile(ks, SnqbTruthy), SnqbVal)) })
 
 Def SnqbSeedSlice(st As RckState) As RckState
     Let s1 = RckReg(st, "TAKEWHILE", 2, RckPureOver(Fn(sst, vs) => SnqbOver("TAKEWHILE", sst, vs, SnqbTaken)), "( list prog -- list )", "The run at the front the program answers nonzero for, stopping at the first it does not.")

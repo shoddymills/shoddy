@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -183,21 +183,23 @@ the whole descent, and an error can say exactly which character defeated
 it.</p>
 <p>The split that matters is between the two kinds of recursion. The
 character scanners (skipping whitespace, running through digits, reading a
-string body) call only themselves, in tail position: the call is the last
-thing the word does. The mill compiles such calls to a loop, so they cost
+string body) call themselves in tail position: the call is the last
+thing the word does. Every call in tail position is a jump, so they cost
 no stack (the memory that tracks calls in progress) however long the
-input. Values, arrays and objects call one another. That does
-cost stack, but only in proportion to how deeply the document nests. The
+input. Values, arrays and objects call one another, and each uses the
+result of the call afterwards. Such a call is not in tail position, so it
+does cost stack, but only in proportion to how deeply the document nests. The
 depth is small for real data and unbounded for hostile data:
-<code>[[[[[</code> repeated is two bytes per stack frame. A .NET stack
-overflow cannot be caught, so the program would die with no message at all.
+<code>[[[[[</code> repeated is two bytes per stack frame. With no limit, a
+deep enough document would stop the whole program with
+<code>the calls went too deep</code>.
 Hence a depth limit of 200 by default, spent one level at a time and
 reported as an ordinary error, with <code>JsonReadDepth</code> to raise it
 when a document needs it.</p>
 <p><strong>Numbers</strong> are scanned by hand before <code>Val</code> ever
-sees them. <code>Val</code> is C's <code>strtod</code>, and it is far more
-permissive than JSON: it will take <code>+1</code>, <code>.5</code>,
-<code>5.</code> and hexadecimal. So the grammar
+sees them. <code>Val</code> reads Shoddy's own number form, which allows what
+JSON does not: it will take <code>+1</code>, <code>.5</code>,
+<code>5.</code> and spaces around the number. So the grammar
 <code>-?&nbsp;(&nbsp;0&nbsp;|&nbsp;[1-9][0-9]*&nbsp;)&nbsp;(&nbsp;"."&nbsp;[0-9]+&nbsp;)?&nbsp;(&nbsp;[eE]&nbsp;[+-]?&nbsp;[0-9]+&nbsp;)?</code>
 is validated first, and <code>Val</code> is called only on a slice already
 known to match it.</p>
@@ -216,14 +218,12 @@ of members real documents have, and it is the same trade dict makes.
 Collapsing duplicate keys at parse time costs a scan per member, for the
 same reason and with the same caveat.</p>
 <p><strong>Where it stops.</strong> Numbers are written with
-<code>Str</code>, which gives ten significant digits. A document full of
-arbitrary doubles therefore does not survive a round trip bit-for-bit. That
-is the language's number formatting rather than anything this machine
-chooses, and values that fit in ten digits come back exactly. And a string
-cannot carry NUL (the character whose code is zero) because
-<code>Chr(0)</code> is the empty string in Shoddy. A <code>@BS@u0000</code>
-escape is therefore refused by name rather than dropped silently. Dropping
-it would hand you a string shorter than the document said it was.</p>
+<code>Str</code>, which gives the shortest text that reads back as the same
+number. So every number survives a round trip exactly. A character is a
+code point, so <code>@BS@u0000</code> reads as the NUL character, and a
+high surrogate escape followed by a low one reads as the one character the
+pair stands for. A surrogate escape on its own is refused by name, because
+it is not a character.</p>
 
 <h2 id="words">Word Reference</h2>
 <p class="tag">Reading, writing, walking and building</p>
@@ -249,8 +249,8 @@ default of 200.</td></tr>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>JsonText(j)</td><td>Compact text: no whitespace anywhere outside
-strings. Stops the program if the document holds a number that is not
-finite, since neither <code>nan</code> nor <code>inf</code> is JSON.</td></tr>
+strings. Each number is written as <code>Str</code> writes it, the shortest
+text that reads back to the same Number.</td></tr>
 <tr><td>JsonPretty(j, indent)</td><td>Laid out over lines, <code>indent</code>
 spaces per level, following the same convention as
 <code>python -m json.tool</code> so the output diffs against other tools.
@@ -310,9 +310,6 @@ the front, as <code>DictPut</code> does.</td></tr>
 was not there.</td></tr>
 <tr><td>JNumList(xs)</td><td>A list of numbers as a JSON array.</td></tr>
 <tr><td>JStrList(xs)</td><td>A list of strings as a JSON array.</td></tr>
-<tr><td>IsFinite(x)</td><td>True unless <code>x</code> is an infinity or not
-a number. The guard the writer uses, since there is no such builtin and
-<code>Abs(x) &gt; 1e308</code> would reject perfectly good numbers.</td></tr>
 </table>
 
 

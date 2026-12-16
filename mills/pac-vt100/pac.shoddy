@@ -18,8 +18,8 @@ Rem terminal half: painting, the menu, and the loop. Print appends a
 Rem newline, so each frame is assembled into ONE string that ends by
 Rem parking the cursor at row 1 (the newline then lands harmlessly on
 Rem row 2 and can never scroll the maze away). Every recursive branch of
-Rem GameLoop / MenuWait / WaitKey calls itself directly — genuine SELF
-Rem tail calls, which CodeGen turns into loops.
+Rem GameLoop / MenuWait / WaitKey calls itself directly — tail calls,
+Rem which CodeGen turns into jumps, as it does every call in tail position.
 Rem ==================================================================
 
 Include "pac-core.shoddy"
@@ -119,13 +119,17 @@ Rem ---- input ---------------------------------------------------------
 
 Rem Drain the keyboard, keeping only the newest keystroke — at 10 ticks
 Rem a second, key auto-repeat would otherwise queue up faster than the
-Rem loop consumes it and steering would lag.
+Rem loop consumes it and steering would lag. The end of the input,
+Rem Chr(4), comes back every time it is asked for, so it ends the drain.
 Def LastKey(k As String) As String
     Let n = InKey()
     If n = "" Then
         k
     Else
-        LastKey(n)
+        If n = Chr(4) Then
+            n
+        Else
+            LastKey(n)
 
 Def WaitKey() As String
     Sleep(30)
@@ -203,7 +207,7 @@ Def MenuWait(last As Number, colour As Boolean) As Number
         If k = "C" Then
             Menu(last, Not colour)
         Else
-            If k = "Q" Then
+            If k = "Q" Or k = Chr(4) Then
                 last
             Else
                 MenuWait(last, colour)

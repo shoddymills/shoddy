@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Run Shoddy Pac (Windows).
-# Unix users: use build.sh (same commands).
+# Run Shoddy Pac.
 #
 #   ./build.ps1          run the game
 #   ./build.ps1 run      same as above

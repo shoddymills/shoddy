@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; Documentation</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="tutorials/index.html">Tutorials</a><a href="guide.html">Guide</a><a href="quickref.html">Reference</a><a href="machines/index.html">Machines</a><a href="mills/index.html">Mills</a><a href="stack.html">Stack</a><a href="spec.html">Spec</a><a href="setup.html">Setup</a><a href="vscode.html">VS Code</a><a href="assistants.html">AI</a><a href="build.html">Toolchain</a><span class="here">Hosting</span><a href="errors.html">Errors</a></nav>
 </div></div>
@@ -133,8 +133,15 @@ permission:</p>
 <ul>
 <li><code>Output</code>/<code>Input</code>/<code>Args</code> for the
 engine's I/O, its text in and out;</li>
-<li><code>AllowNet</code> to arm the gated TCP builtins for this
-engine and no other;</li>
+<li><code>Capabilities</code>: the capabilities this engine is granted
+and no other. It starts with every one but <code>net</code>; add
+<code>net</code> with <code>Capabilities = { "net" }</code> in an
+initializer, and take one away with <code>Remove</code>. A name that is
+not a capability is refused at load;</li>
+<li><code>TrustedRoots</code>: root certificates a server's certificate
+may chain to, beside those the system trusts, for a host that runs its
+own certificate authority. A certificate whose name does not match is
+refused all the same, and nothing turns certificate checking off;</li>
 <li><code>FileRoot</code>: the directory a
 <code>file</code>-granted mill's relative paths live under, validated to
 exist at load. The grant said the mill <em>may</em>; the option says
@@ -194,6 +201,14 @@ no display at all. That is how the whole surface is tested without a window
 on CI, and how your host
 can adopt one seam at a time. A sink or backend installed before the run is
 what the mill finds when it asks.</p>
+<p>What a window is differs by host, and so do two of its words. The desktop
+mill (<code>mill run</code> and <code>mill dap</code>) opens a real window,
+titled <code>Scribbler</code> until <code>ScribblerTitle</code> changes it,
+and <code>ScribblerPlace</code> moves it if the window manager allows. The
+MAUI host shows each window as a page that it places itself, and does nothing
+with either word. Sparky's MCP server opens a surface with no screen, does
+nothing with either word, and keeps a copy of each surface's last blit for
+its <code>canvas</code> tool.</p>
 
 <h2 id="grants">5. Capabilities and grants</h2>
 <p>The <code>Grant</code> attribute is your project's capability statement.
@@ -203,7 +218,15 @@ default-deny: anything not granted is refused. A capability the manifest
 declares and the project has not granted fails the <em>build</em>, and the
 refusal prints the exact line to add. Granting is deliberate, so refusal is
 self-documenting.</p>
-<p>Two capabilities have run-time teeth beyond the gate:</p>
+<p>Every capability is also enforced as the program runs. An engine takes
+exactly the capabilities its <code>ShoddyHostOptions.Capabilities</code>
+names. A plain word whose capability is not granted stops with
+<code>{WORD} needs the {cap} capability, which this host did not grant</code>, and a guarded word
+answers <code>Err</code> with the reason <code>{CAP} IS NOT GRANTED</code>
+or answers <code>False</code>. The spec's
+<a href="spec.html#capabilities">capability table</a> lists every word under
+its capability. No environment variable and no program argument changes a
+grant. Two capabilities need more from the host than the grant:</p>
 <ul>
 <li><p><strong><code>file</code></strong>: the grant is permission; the
 <em>root</em> is a run-time argument. A project that granted
@@ -217,8 +240,12 @@ absolute path elsewhere, and a symbolic link (a file that is a
 pointer to another place) anywhere along the way are all
 turned away before anything is touched. The aborting words stop with
 <code>{WORD}: '{path}' is outside the file root</code>. The guarded twins
-report it in their own shape, and <code>FileExists</code> answers
-<code>False</code> so nothing outside can be probed for. Your host does not
+answer <code>Err</code> with <code>OUTSIDE THE FILE ROOT</code>, or
+<code>False</code>, and <code>FileExists</code> answers <code>False</code>
+so nothing outside can be probed for. Every message shows the path as the
+program gave it, never the host's path to the root. Names compare as the
+root's volume compares them: where the volume tells case apart, a folder
+whose name differs from the root's only in case is outside. Your host does not
 need to change its working directory to get this, and one that does gets
 the same answer.</p>
 <p>It is a boundary against the <em>mill</em>, not against a hostile process
@@ -227,13 +254,15 @@ open that follows it would need the operating system to prevent, not a path
 comparison. <code>mill run</code> sets no root and is unaffected: it is a
 general-purpose tool run by someone who could open the file in an editor
 anyway.</p></li>
-<li><p><strong><code>net</code></strong>: Mode N engines are armed
-per-engine through <code>ShoddyHostOptions.AllowNet</code>. A Mode T mill
-constructs its own engine inside the woven program, so granting it
-<code>net</code> arms <em>the whole process for its lifetime</em>. That is
-all-or-nothing, exactly as <code>mill run --allow-net</code> behaves at the
-desktop. Two concurrent Mode T mills in one process share the switch; a host
-that needs them isolated runs them in separate processes.</p></li>
+<li><p><strong><code>net</code></strong>: a Mode N engine is granted it
+by adding <code>net</code> to <code>ShoddyHostOptions.Capabilities</code>.
+A Mode T mill makes its own engine inside the woven program, and takes the
+process's grants (<code>Grants.Process</code>). Granting <code>net</code> to a
+Mode T mill in the project adds it to them for the process's lifetime.
+Two concurrent Mode T mills in one process share those grants. A host that
+needs them apart passes each its own <code>ShoddyHostOptions</code> to
+<code>RunWovenAsync</code>, which runs the program with exactly the
+capabilities, file root and trusted roots those options name.</p></li>
 </ul>
 <p>What each capability needs from each platform the host targets
 (permissions, entitlements, manifest lines) is tabulated in the repo at
@@ -246,10 +275,10 @@ holds the reusable pieces (the session loop, the terminal control, the
 canvas view, the audio sinks), <code>shoddy-reckoner</code> is the app, and
 <code>Shoddy.Maui.Tests</code> proves both without opening a window. Build
 the mill first, then run it:</p>
-<pre><code class="language-sh">./build.ps1 build          # repo root: builds the mill under artifacts/  (build.sh on Linux and macOS)
+<pre><code class="language-powershell">./build.ps1 build          # repo root: builds the mill under artifacts/
 dotnet run -c Release --project hosts/maui/shoddy-reckoner</code></pre>
 <p>The app is a calculator with a games shelf, and the shelf is the point:
-five mills from <a href="mills/index.html">the catalog</a>, each running
+six mills from <a href="mills/index.html">the catalog</a>, each running
 unmodified, each exercising a different part of the seam:</p>
 <table>
 <tr><th>Page</th><th>Mill</th><th>What it demonstrates</th></tr>

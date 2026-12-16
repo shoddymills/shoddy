@@ -78,8 +78,5 @@ for (const proj of projectsUnder("hosts")) {
     }
 }
 
-// The lanes' twin scripts are verify-twins.js's job: it compares the verbs
-// each header documents, which a text search for the verb's name cannot.
-
 console.log(bad === 0 ? "ALL LANE BOUNDARIES HOLD" : bad + " problem(s)");
 process.exit(bad === 0 ? 0 : 1);

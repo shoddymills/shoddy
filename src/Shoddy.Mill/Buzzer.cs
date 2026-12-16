@@ -79,7 +79,7 @@ sealed class OpenAlSink : IAudioSink
         al.SourcePlay(src);
     }
 
-    public void Queue(int voice, short[] pcm, int sampleRate, double gain)
+    public void Queue(int voice, short[] pcm, int sampleRate)
     {
         uint src = sources[voice];
         // A voice moving from a static attach to streaming sheds the
@@ -89,7 +89,8 @@ sealed class OpenAlSink : IAudioSink
         DrainProcessed(src);                         // where finished queue buffers die
         uint buf = MakeBuffer(pcm, sampleRate);
         unsafe { al.SourceQueueBuffers(src, 1, &buf); }
-        al.SetSourceProperty(src, SourceFloat.Gain, (float)gain);
+        // The gain is the source's, set by SetGain, and so it reaches
+        // every buffer the source has queued.
         // The classic streaming bug: a source that ran its queue dry went
         // to Stopped; without this the rest of the melody never sounds.
         if (State(src) != SourceState.Playing) al.SourcePlay(src);

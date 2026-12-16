@@ -22,10 +22,13 @@ Rem 10 of docs/spec.html, and the stack effects below are the ones the
 Rem compiler's own Effects.cs table declares.
 Rem
 Rem Positions and lengths count from 1, and every one of these is pure.
+Rem A character is one Unicode code point, so an emoji is one character
+Rem and its code is above 65535. Strings order by code point.
 
 Rem s1 & s2 As String                                 ( s1 s2 -- s )
 Rem     The two strings joined. The one string word with no name — it is
-Rem     an operator, and it adds numbers too.
+Rem     an operator. It takes only strings, and a number on either side
+Rem     stops the program, so join a number as Str(n).
 
 Rem Len(s As String) As Number                        ( s -- n )
 Rem     How many characters the string holds. Length is the LIST word and
@@ -33,7 +36,7 @@ Rem     refuses a string outright, so the two are not a near miss.
 
 Rem Left(s As String, n As Number) As String          ( s n -- s2 )
 Rem     The first n characters, or the whole string if it is shorter.
-Rem     A fractional n truncates rather than refusing.
+Rem     A fractional or negative n stops the program.
 
 Rem Right(s As String, n As Number) As String         ( s n -- s2 )
 Rem     The last n characters, or the whole string if it is shorter.
@@ -55,16 +58,18 @@ Rem     subject to get there. Replace below is linear in its subject
 Rem     because of this word; a from past the end answers 0.
 
 Rem Upper(s As String) As String                      ( s -- s2 )
-Rem     The string case-folded up. The language folds word names the same
-Rem     way, which is why reckoner.shoddy calls this at every lookup.
+Rem     The string in upper case, by the Unicode simple case mapping, the
+Rem     same on every machine whatever its language setting. The language
+Rem     folds word names the same way, which is why reckoner.shoddy calls
+Rem     this at every lookup.
 
 Rem Lower(s As String) As String                      ( s -- s2 )
-Rem     The string case-folded down.
+Rem     The string in lower case, by the Unicode simple case mapping.
 
 Rem Chr(n As Number) As String                        ( n -- s )
-Rem     The character with code n. Chr(0) is the EMPTY STRING and not a
-Rem     NUL — FromCodes is how a NUL is built. A code above 65535 casts
-Rem     to 16 bits and wraps silently rather than failing.
+Rem     The character with code point n. Chr(0) is the NUL character.
+Rem     It stops the program when n is not a Unicode code point: below 0,
+Rem     above 1114111, not whole, or a surrogate (55296 to 57343).
 
 Rem Asc(s As String) As Number                        ( s -- n )
 Rem     The code of the first character. Aborts on the empty string,
@@ -76,8 +81,9 @@ Rem     indexes with Nth in O(1) rather than walking a list. An empty
 Rem     string answers an empty array. Total.
 
 Rem FromCodes(codes As Array Of Number) As String     ( codes -- s )
-Rem     The string those codes spell. Codes' exact inverse, NUL included,
-Rem     which is the one string Chr cannot build.
+Rem     The string those codes spell. Codes' exact inverse. It takes a
+Rem     List Of Number as well as an array. It stops the
+Rem     program on a code that is not a Unicode code point, as Chr does.
 
 Rem CodeAt(s As String, k As Number) As Number        ( s k -- n )
 Rem     The code of the character at position k. It REFUSES past the end
@@ -86,17 +92,17 @@ Rem     reads the wrong character and then aborts naming Asc, a word away
 Rem     from the index that was actually wrong.
 
 Rem Str(x As Number) As String                        ( x -- s )
-Rem     A number written out as text, the way the stack shows it — ten
-Rem     significant digits, so an arbitrary double does not round-trip
-Rem     bit-exactly.
+Rem     A number written out as text, the way the stack shows it: the
+Rem     shortest text that Val reads back as the same number, so every
+Rem     Number round-trips exactly. Negative zero is written 0.
 
 Rem Val(s As String) As Number                        ( s -- x )
 Rem     Text read back as a number. The whole string must be one number,
-Rem     whitespace aside — Val stops the program on anything else, so
+Rem     spaces and tabs aside — Val stops the program on anything else, so
 Rem     "twelve", "3kg" and "1.2.3" all abort rather than answering.
-Rem     Ask IsNumeric first, or reach for ValOr. (It took a leading
-Rem     number off a longer token once, strtod-style, until a mistyped
-Rem     coordinate parsed to a real place hundreds of miles away.)
+Rem     Val reads exactly the form of a number literal, with spaces and
+Rem     tabs allowed around it, so "Infinity" and "1e999" stop it too.
+Rem     Ask IsNumeric first, or reach for ValOr.
 
 Rem ValOr(s As String, fallback As Number) As Number  ( s fallback -- x )
 Rem     The same read, answering fallback for text that is not a number.

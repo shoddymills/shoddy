@@ -134,13 +134,8 @@ public class BytesEdgesTests
         => Assert.Equal("True\n", Runs($"Print(NumOfBytes(BytesOfNum({expr})) = {expr})"));
 
     [Fact]
-    public void E4_InfinityAndNegativeZeroKeepTheirBits()
-        => Assert.Equal("True\nTrue\n128\n", Runs(
-            "Let inf = BytesOf({ 0, 0, 0, 0, 0, 0, 240, 127 })",
-            "Let ninf = BytesOf({ 0, 0, 0, 0, 0, 0, 240, 255 })",
-            "Print(BytesOfNum(NumOfBytes(inf)) = inf)",
-            "Print(BytesOfNum(NumOfBytes(ninf)) = ninf)",
-            "Print(ByteAt(BytesOfNum(Negate(0)), 8))"));
+    public void E4_NegativeZeroKeepsItsBits()
+        => Assert.Equal("128\n", Runs("Print(ByteAt(BytesOfNum(Negate(0)), 8))"));
 
     [Theory]
     [InlineData("NumOfBytes(BytesNew(5, 0))", "NUMOFBYTES: a Number is 8 bytes, got 5")]

@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -44,8 +44,9 @@ a memory image, a file format or a network message.</p>
 <ul>
 <li><strong>A change is cheap.</strong> Nothing in Shoddy changes once it is
 made, so <code>SetNth</code> on an array copies the whole array.
-<code>BytesSet</code> copies about four thousand bytes, however long the
-value is, and shares the rest with the old value.</li>
+<code>BytesSet</code> copies one block of 4,096 bytes and the list of
+blocks, which holds one reference for each 4,096 bytes, and shares the rest
+with the old value. So its cost grows with the length, but slowly.</li>
 <li><strong>Every byte is exact.</strong> A byte of 0 or 255 is held as that
 number. A file written with <code>WriteBytes</code> holds exactly the bytes
 you gave it.</li>
@@ -97,13 +98,12 @@ many bytes there are. If the run goes past the end of the value, the
 program stops. A run of length 0 is allowed at any start from 1 to the
 length plus 1. It reads nothing and changes nothing.</p>
 
-<h3>Bytes and the strings that carry bytes</h3>
-<p><code>ReadFile</code> and the socket words give a string that carries one
-byte in each character. They still do, so programs written before Bytes keep
-working. <code>BytesOfText</code> turns that string into a Bytes value, and
-<code>BytesText</code> turns a Bytes value back into the string.</p>
-<p>Use a Bytes value when you read or change single bytes, or when a byte
-may be 0. Use the string when the bytes are text that you will print or
+<h3>Text and bytes</h3>
+<p>Text in a Bytes value is UTF-8. <code>BytesOfText</code> gives the UTF-8
+bytes of a string, and <code>BytesText</code> reads UTF-8 bytes back as a
+string. Bytes that are not valid UTF-8 stop <code>BytesText</code>.</p>
+<p>Use a Bytes value for bytes that are not text, and when you read or
+change single bytes. Use a string for text that you will print or
 search.</p>
 
 <h2 id="builtins">Builtins</h2>
@@ -153,14 +153,15 @@ bytes of <code>b</code>. Either may be empty. To build a value from many
 pieces, join them one at a time.</td></tr>
 </table>
 
-<h3>Text, one character for each byte</h3>
+<h3>Text as UTF-8</h3>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>BytesOfText(s)</td><td>Each character of <code>s</code> as the byte
-of its code. A character whose code is above 255 stops the
-program.</td></tr>
-<tr><td>BytesText(b)</td><td>Each byte as the character of that code. A
-byte of 0 becomes a real character of code 0.</td></tr>
+<tr><td>BytesOfText(s)</td><td>The UTF-8 bytes of <code>s</code>. A
+character below 128 is one byte, and any other character is two to
+four.</td></tr>
+<tr><td>BytesText(b)</td><td>The bytes read as UTF-8, the inverse of
+<code>BytesOfText</code>. Bytes that are not valid UTF-8 stop the program
+with <code>BYTESTEXT: not valid UTF-8</code>.</td></tr>
 </table>
 
 <h3>A Number as eight bytes</h3>
@@ -250,8 +251,8 @@ be opened stops the program.</td></tr>
 failure in place of stopping. It gives a <code>Result</code>:
 <code>Ok(bytes)</code>, or <code>Err(why, 0)</code> where <code>why</code>
 is <code>CANNOT READ 'path' (&hellip;)</code> ending NO SUCH FILE,
-IS A DIRECTORY, ACCESS DENIED, UNREADABLE, TOO LONG or OUTSIDE THE FILE
-ROOT.</td></tr>
+IS A DIRECTORY, ACCESS DENIED, UNREADABLE, TOO LONG, OUTSIDE THE FILE
+ROOT or FILE IS NOT GRANTED.</td></tr>
 <tr><td>WriteBytes(path, b)</td><td>Write the bytes as the whole file,
 replacing what was there. An empty value writes a file of no
 bytes.</td></tr>
@@ -308,8 +309,10 @@ call, which suits a lookup table. No other Bytes word may be used
 there.</p>
 <p><strong>How the bytes are held.</strong> You can skip this paragraph and
 still use every word. The runtime keeps a value in blocks of 4,096 bytes. A
-change copies the one block it touches and shares the others. That is why
-<code>BytesSet</code> costs the same on a short value and a long one.</p>
+change copies the one block it touches and the list of blocks, one
+reference for each 4,096 bytes, and shares the other blocks. That is why
+<code>BytesSet</code> on a long value costs far less than a copy of it,
+though its cost still grows slowly with the length.</p>
 <p>Every message these words can stop with is on the
 <a href="../errors.html#rt-bytes">errors page</a>.</p>
 

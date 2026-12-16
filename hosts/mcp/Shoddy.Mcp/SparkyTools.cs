@@ -141,7 +141,8 @@ public sealed class SparkyTools : IDisposable
           + "\"by\":{\"type\":\"string\",\"enum\":[\"seed\",\"effect\"]}," + SessionArg + "}}"),
 
         new ToolSpec("canvas",
-            "The current drawing as a PNG, whether it was blitted (shown) or not. Use this "
+            "A surface as a PNG: the picture as it was at its last blit (when it was shown), or "
+          + "the buffer as it stands if it was never blitted. Use this "
           + "when a chart or turtle drawing was made and you did not see it.",
             "{\"type\":\"object\",\"properties\":{"
           + "\"surface\":{\"type\":\"integer\",\"description\":\"1-based, in the order surfaces were opened. Omit for the most recently drawn.\"},"

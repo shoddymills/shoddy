@@ -152,7 +152,7 @@ public class EverySeedTests : IClassFixture<EverySeedTests.SeedHarness>
             Session = HalifaxSession.Open(new ShoddyHostOptions
             {
                 FileRoot = root,
-                AllowNet = true,
+                Capabilities = { "net" },
                 Output = Printed,
             });
             _ = Session.Opening();

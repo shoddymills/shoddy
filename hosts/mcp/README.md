@@ -15,8 +15,8 @@ This folder has its own solution and depends one-way on `src/` (B2.2).
 Nothing here may reference `Shoddy.Mill` or `Shoddy.Compiler` (B2.4);
 `scripts/verify-lanes.js` checks that. The weave arrives through
 `ShoddyWeave` (`src/Shoddy.Build`), driven by the headless mill, which
-the lane's projects build themselves. The lane's `build.ps1` (and
-`build.sh`) runs the repo root's `build` first:
+the lane's projects build themselves. The lane's `build.ps1` runs the
+repo root's `build` first:
 
 ```
 cd hosts/mcp
@@ -35,7 +35,7 @@ elsewhere), and registers that path with Claude Code as `sparky`,
 replacing any earlier registration. The path never changes, so
 re-running it is the upgrade; start a new Claude Code session to pick it
 up. It registers at project scope, in the `.mcp.json` of the folder you
-ran install from, with `--root .`, so sparky and fettle both root in
+ran install from, with `--root .`, so sparky roots in
 that repo. An absolute `SPARKY_ROOT` registers at user scope with that
 root instead. Without the `claude` CLI it installs and prints the
 command to give your client.

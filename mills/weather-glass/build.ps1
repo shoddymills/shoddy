@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the weather-glass mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the weather-glass mill.
 #
 #   ./build.ps1 run 63011   fetch and draw the report for a US ZIP
 #   ./build.ps1 test        the offline suite - no network, no --allow-net
@@ -46,8 +45,10 @@ try {
             exit $LASTEXITCODE
         }
         'build' {
-            Invoke-Weave weather-glass.shoddy
-            Write-Host 'woven into bin/ - run with: dotnet bin/weather-glass.dll 63011 (needs SHODDY_ALLOW_NET=1)'
+            Assert-Mill
+            Invoke-Native { & $Mill weave --allow-net weather-glass.shoddy }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Write-Host 'woven into bin/ - run with: dotnet bin/weather-glass.dll 63011'
         }
         'clean' {
             if (Test-Path bin) { Remove-Item -Recurse -Force bin }

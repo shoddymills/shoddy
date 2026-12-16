@@ -49,16 +49,14 @@ public class ImageColorTests
             "Print(ColorA(0, 0, 0, 0))",
             "Print(ColorA(255, 255, 255, 255) = 4294967295)"));
 
-    [Fact]
-    public void I1_APartIsCutTowardZeroHeldTo0And255AndNaNIs0()
-        => Assert.Equal("1\n254\n0\n255\n0\n255\n0\n", Runs(
-            "Print(RedOf(Color(1.9, 0, 0)))",
-            "Print(GreenOf(Color(0, 254.99, 0)))",
-            "Print(BlueOf(Color(0, 0, 0 - 7)))",
-            "Print(RedOf(Color(300, 0, 0)))",
-            "Print(GreenOf(Color(0, Exp(1000) - Exp(1000), 0)))",
-            "Print(BlueOf(Color(0, 0, Exp(1000))))",
-            "Print(AlphaOf(ColorA(0, 0, 0, 0 - Exp(1000))))"));
+    [Theory]
+    [InlineData("RedOf(Color(1.9, 0, 0))", "COLOR needs a whole number, got 1.9")]
+    [InlineData("GreenOf(Color(0, 254.99, 0))", "COLOR needs a whole number, got 254.99")]
+    [InlineData("BlueOf(Color(0, 0, 0 - 7))", "COLOR: -7 is outside 0 to 255")]
+    [InlineData("RedOf(Color(300, 0, 0))", "COLOR: 300 is outside 0 to 255")]
+    [InlineData("AlphaOf(ColorA(0, 0, 0, 256))", "COLORA: 256 is outside 0 to 255")]
+    public void I1_APartThatIsNotAWholeNumberFrom0To255Stops(string expr, string message)
+        => Assert.Contains(message, Fails($"Print({expr})"));
 
     [Fact]
     public void I1_ColorsFromTheSamePartsAreEqualAndAPaletteIsAnArrayOfNumbers()
@@ -75,7 +73,6 @@ public class ImageColorTests
     [InlineData("ImageNew(2, 2, \"red\")", "IMAGENEW expects a NUMBER, got STRING")]
     [InlineData("RedOf(0.5)", "REDOF: colour 0.5 is not a whole number")]
     [InlineData("GreenOf(0 - 1)", "GREENOF: colour -1 is outside 0 to 4294967295")]
-    [InlineData("BlueOf(Exp(1000))", "BLUEOF: colour inf is not a whole number")]
     [InlineData("AlphaOf(\"A\")", "ALPHAOF expects a NUMBER, got STRING")]
     [InlineData("ImageColored(ImageOfBytes(BytesNew(4, 0), 2, 2, \"index\"), { 2.5 })", "IMAGECOLORED: colour 2.5 is not a whole number")]
     [InlineData("ImageColored(ImageOfBytes(BytesNew(4, 0), 2, 2, \"index\"), ToArray({ 0 - 2 }))", "IMAGECOLORED: colour -2 is outside 0 to 4294967295")]

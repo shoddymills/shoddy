@@ -121,16 +121,11 @@ Rem Ragged rows are not an error. Files in the wild are ragged, and a
 Rem reader that aborted on them would be useless for the job you have.
 Rem CsvIsRect asks, CsvWidth measures, CsvRect pads to the widest row.
 Rem
-Rem A byte-order mark is stripped, both the UTF-8 spelling (three chars,
-Rem since file i/o is one byte per char) and a bare U+FEFF.
+Rem A byte-order mark is stripped. ReadFile passes over one at the start
+Rem of a file, and CsvRead takes a U+FEFF off a string from anywhere else.
 Rem
-Rem NUL cannot be carried. Chr(0) is the empty string in Shoddy, so a
-Rem NUL in the file would silently shorten a cell — but nothing here can
-Rem produce one, and a CSV file containing one is not text.
-Rem
-Rem Numbers are Str and Val, so a cell written from a Number carries ten
-Rem significant digits (see json.shoddy on the same point). Values that
-Rem survive ten digits round-trip exactly.
+Rem Numbers are Str and Val. Str gives the shortest text that Val reads
+Rem back as the same number, so every Number round-trips exactly.
 Rem ==================================================================
 
 Include "seq.shoddy"
@@ -327,8 +322,8 @@ Def CCell(s As String, i As Number, d As CsvDialect) As CTake
         CBare(s, i, i, d)
 
 Rem ---- records ---------------------------------------------------------
-Rem One Def, not two, so the cell loop is a SELF tail call and a wide
-Rem record costs no stack.
+Rem The cell loop ends in a tail call to itself, so a wide record costs
+Rem no stack.
 
 Def CRecord(s As String, i As Number, acc As List Of String, d As CsvDialect) As CRTake
     Select Case CCell(s, i, d)
@@ -370,14 +365,13 @@ Def CRecords(s As String, i As Number, acc As List Of List Of String, d As CsvDi
 Rem ---- the public reader -----------------------------------------------
 
 Rem Excel writes one; nothing downstream wants it in the first header.
+Rem ReadFile passes over a byte order mark at the start of a file, and
+Rem this takes one off a string that came from anywhere else.
 Def CsvNoBom(s As String) As String
-    If StartsWith(s, Chr(239) & Chr(187) & Chr(191)) Then
-        Mid(s, 4, Len(s))
+    If StartsWith(s, Chr(65279)) Then
+        Mid(s, 2, Len(s))
     Else
-        If StartsWith(s, Chr(65279)) Then
-            Mid(s, 2, Len(s))
-        Else
-            s
+        s
 
 Def CsvReadAs(s As String, d As CsvDialect) As CsvDoc
     CRecords(CsvNoBom(s), 1, { }, d)
@@ -648,16 +642,16 @@ Rem with forty go through the same four words.
 Rem
 Rem The parameter is rowOf, not of: Of is a keyword.
 
-Def CsvRecsAs(s As String, d As CsvDialect, rowOf As [ List Of String -- t ]) As List Of t
+Def CsvRecsAs(s As String, d As CsvDialect, rowOf As [ List Of String -- Any t ]) As List Of Any t
     Map(CsvParseAs(s, d), rowOf)
 
-Def CsvRecs(s As String, rowOf As [ List Of String -- t ]) As List Of t
+Def CsvRecs(s As String, rowOf As [ List Of String -- Any t ]) As List Of Any t
     Map(CsvParse(s), rowOf)
 
-Def CsvLoadRecsAs(path As String, d As CsvDialect, rowOf As [ List Of String -- t ]) As List Of t
+Def CsvLoadRecsAs(path As String, d As CsvDialect, rowOf As [ List Of String -- Any t ]) As List Of Any t
     Map(CsvLoadAs(path, d), rowOf)
 
-Def CsvLoadRecs(path As String, rowOf As [ List Of String -- t ]) As List Of t
+Def CsvLoadRecs(path As String, rowOf As [ List Of String -- Any t ]) As List Of Any t
     Map(CsvLoad(path), rowOf)
 
 Rem The header is dropped and each remaining row becomes a record. Pass
@@ -665,27 +659,27 @@ Rem a closure over the sheet to name columns instead of counting them:
 Rem
 Rem     CsvSheetRecs(sh, Fn(r) => Student(CsvGet(sh, r, "NAME"),
 Rem                                       CsvNum(sh, r, "SCORE")))
-Def CsvSheetRecs(sh As CsvSheet, rowOf As [ List Of String -- t ]) As List Of t
+Def CsvSheetRecs(sh As CsvSheet, rowOf As [ List Of String -- Any t ]) As List Of Any t
     Map(CsvBody(sh), rowOf)
 
-Def CsvFromRecsAs(xs As List Of t, d As CsvDialect, cellsOf As [ t -- List Of String ]) As String
+Def CsvFromRecsAs(xs As List Of Any t, d As CsvDialect, cellsOf As [ Any t -- List Of String ]) As String
     CsvTextAs(Map(xs, cellsOf), d)
 
-Def CsvFromRecs(xs As List Of t, cellsOf As [ t -- List Of String ]) As String
+Def CsvFromRecs(xs As List Of Any t, cellsOf As [ Any t -- List Of String ]) As String
     CsvText(Map(xs, cellsOf))
 
-Def CsvSaveRecsAs(path As String, xs As List Of t, d As CsvDialect, cellsOf As [ t -- List Of String ])
+Def CsvSaveRecsAs(path As String, xs As List Of Any t, d As CsvDialect, cellsOf As [ Any t -- List Of String ])
     WriteFile(path, CsvFromRecsAs(xs, d, cellsOf))
 
-Def CsvSaveRecs(path As String, xs As List Of t, cellsOf As [ t -- List Of String ])
+Def CsvSaveRecs(path As String, xs As List Of Any t, cellsOf As [ Any t -- List Of String ])
     WriteFile(path, CsvFromRecs(xs, cellsOf))
 
 Rem With a header line in front — the spelling you want for a file
 Rem anything else is going to read.
-Def CsvSheetOfRecs(heads As List Of String, xs As List Of t, cellsOf As [ t -- List Of String ]) As CsvSheet
+Def CsvSheetOfRecs(heads As List Of String, xs As List Of Any t, cellsOf As [ Any t -- List Of String ]) As CsvSheet
     CsvSheet(heads, Map(xs, cellsOf))
 
-Def CsvSaveSheetRecs(path As String, heads As List Of String, xs As List Of t, cellsOf As [ t -- List Of String ])
+Def CsvSaveSheetRecs(path As String, heads As List Of String, xs As List Of Any t, cellsOf As [ Any t -- List Of String ])
     CsvSheetSave(path, CsvSheetOfRecs(heads, xs, cellsOf))
 
 Rem ======================================================================

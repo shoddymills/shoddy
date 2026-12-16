@@ -25,6 +25,15 @@ files never leave the app container, and five of the nine capabilities
 are pure or acknowledgement-only (B4.9). No API key ships because
 there is no built-in service to authenticate to (B4.6).
 
+The nine names are the ones a mill's manifest and the build's gate
+(`Grant="..."`) use. The engine itself grants seven of them at run
+time: `terminal`, `clock`, `random`, `file`, `net`, `scribbler` and
+`buzzer`. `keys` and `vt100` are pure machines with no run-time grant,
+so `ShoddyHostOptions.Capabilities` takes only the seven and refuses
+any other name. The calculator page's engine has every one of the
+seven: the six a host is given to begin with, and `net`, which it
+adds.
+
 **Machines with no capability at all are not in the table, and `sinq` is
 the newest of them.** Its thirteen words sort, group, join and slice a
 list that is already on the stack: no file, no socket, no device, no
@@ -36,9 +45,9 @@ rather than an oversight, and the only way to tell those apart is to say
 so.
 
 The exclusion (B4.11) needs no platform entry at all: `seednet`
-registers `NETGET` and `NETREQUEST` only, so no listen, accept or
-blocking-wait word is reachable from the app's dictionary on any
-platform — asserted by the every-seed test, not policed by this table.
+registers `NETGET` and `NETREQUEST` only, so no listen or accept word
+is reachable from the app's dictionary on any platform, and the two
+that are wait at most 30 seconds for a reply — asserted by the every-seed test, not policed by this table.
 
 Per-lane to-dos as the Mac workstation adds heads:
 

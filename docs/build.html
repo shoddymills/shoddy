@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; Documentation</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="tutorials/index.html">Tutorials</a><a href="guide.html">Guide</a><a href="quickref.html">Reference</a><a href="machines/index.html">Machines</a><a href="mills/index.html">Mills</a><a href="stack.html">Stack</a><a href="spec.html">Spec</a><a href="setup.html">Setup</a><a href="vscode.html">VS Code</a><a href="assistants.html">AI</a><span class="here">Toolchain</span><a href="hosting.html">Hosting</a><a href="errors.html">Errors</a></nav>
 </div></div>
@@ -45,6 +45,7 @@ mill weave x.shoddy      # compile -&gt; bin/x.dll beside the source (+ runtimec
 dotnet bin/x.dll         # run the woven program
 mill machine lib.shoddy  # compile one machine of your own to bin/Shoddy.Machines.Lib.dll
 mill gen x.shoddy        # print the generated C#
+mill check x.shoddy      # every type error, as file:line:column: error: message; builds nothing
 mill lex x.shoddy        # dump token lines (debug)
 mill dap                 # the debug adapter, over stdin/stdout (the editor launches this)
 mill run --perch PORT x.shoddy   # the debugged program's process, as the adapter starts it
@@ -74,53 +75,54 @@ under this flag there is no window anyone could dismiss. Note that hidden is
 not headless; headless means a machine with no display at all. GLFW, the
 window library, still has to initialize, so a machine with no display
 cannot open a scribbler either way.</p>
-<p>Networking is a gated capability, a feature that stays switched off until
-you arm it. The nine <code>TCP*</code> builtins (and
-the <a href="machines/net.html">net machine</a> built on them) abort unless the
-mill is run with <code>--allow-net</code>. The flag may appear anywhere on the
-command line. It sets <code>SHODDY_ALLOW_NET=1</code> in the environment (the
-named settings a program inherits when it starts) so a
-woven standalone program (<code>dotnet x.dll</code>) honours the same switch.
-Set that variable yourself when running one.</p>
+<p>Networking is a capability, a thing a program may do only when it is
+granted. The <code>TCP*</code> builtins (and
+the <a href="machines/net.html">net machine</a> built on them) stop unless the
+mill is run with <code>--allow-net</code>. The flag must come before the
+program file: the file and everything after it are the program's own
+arguments, so a flag written after it reaches <code>Args</code> and grants
+nothing. A woven standalone program (<code>dotnet x.dll</code>) has the
+network only when it was woven with <code>mill weave --allow-net</code>. No
+environment variable turns it on. The spec's
+<a href="spec.html#capabilities">capability table</a> lists every word each
+capability covers.</p>
 
 <h2 id="wrappers">2. The build wrappers</h2>
 <p>Thin convenience wrappers (small scripts that bundle the common commands)
-sit at the repo root:
-<code>build.ps1</code> on Windows, <code>build.sh</code> on
-Linux/macOS/WSL, same subcommands:</p>
-<pre><code class="language-sh">./build.sh build                 # build the mill and the machine library, under artifacts/
-./build.sh test                  # the whole suite: conformance, machines, mills
-./build.sh check                 # the seven fast verify gates (read-only)
-./build.sh prove                 # the release proof: every CI verb this machine can run, in CI mode
-./build.sh reproducible          # two clean builds must agree byte for byte
-./build.sh run tst/examples.shoddy
-./build.sh weave tst/simplex.shoddy
-./build.sh machines              # the same as build: the library is built with the mill
-./build.sh stage                 # publish the mill, library and sources into the extension
-./build.sh vsix                  # package the VS Code extension (.vsix)
-./build.sh vsix patch            # bump version, then package
-./build.sh vsix 2.10.0           # package as 2.10.0; no file changes
-./build.sh install               # install the packaged .vsix into VS Code
-./build.sh install 2.10.0        # install vscode-shoddy-2.10.0.vsix
-./build.sh all                   # clean, test, then vsix -- the ship path
-./build.sh clean
+sit at the repo root. The wrapper is <code>build.ps1</code>, a PowerShell&nbsp;7
+script, run from a <code>pwsh</code> prompt on Windows, macOS and Linux
+alike (<a href="setup.html#track-b">setup</a> installs it):</p>
+<pre><code class="language-powershell">./build.ps1 build                # build the mill and the machine library, under artifacts/
+./build.ps1 test                 # the whole suite: the C# tests, machines, mills
+./build.ps1 check                # the six fast verify gates (read-only)
+./build.ps1 prove                # the release proof: every CI verb this machine can run, in CI mode
+./build.ps1 reproducible         # two clean builds must agree byte for byte
+./build.ps1 run tst/examples.shoddy
+./build.ps1 weave tst/simplex.shoddy
+./build.ps1 machines             # the same as build: the library is built with the mill
+./build.ps1 stage                # publish the mill, library and sources into the extension
+./build.ps1 vsix                 # package the VS Code extension (.vsix)
+./build.ps1 vsix patch           # bump version, then package
+./build.ps1 vsix 3.0.0           # package as 3.0.0; no file changes
+./build.ps1 install              # install the packaged .vsix into VS Code
+./build.ps1 install 3.0.0        # install vscode-shoddy-3.0.0.vsix
+./build.ps1 all                  # clean, test, then vsix -- the ship path
+./build.ps1 clean
 </code></pre>
-<p>On Windows, run <code>./build.ps1</code> in place of
-<code>./build.sh</code> (e.g. <code>./build.ps1 build</code>). If PowerShell
-refuses the unsigned script, bypass the policy for that one invocation:
-<code>powershell -ExecutionPolicy Bypass -File .\build.ps1 build</code>.</p>
+<p>If PowerShell refuses the unsigned script, bypass the policy for that one
+invocation: <code>pwsh -ExecutionPolicy Bypass -File ./build.ps1 build</code>.</p>
 <p>A local build reports the version in <code>Directory.Build.props</code>,
 which is a development default. A release takes its number from its git
 tag. To give a local package a release number, pass it to
-<code>vsix</code>: <code>./build.sh vsix 2.10.0</code>. The mill inside
-the package then reports 2.10.0, and the package is
-<code>vscode-shoddy-2.10.0.vsix</code>. No file in the repo changes.
-Install it with <code>./build.sh install 2.10.0</code>.</p>
-<p><code>test</code> is the whole suite: the C# conformance suite, every
+<code>vsix</code>: <code>./build.ps1 vsix 3.0.0</code>. The mill inside
+the package then reports 3.0.0, and the package is
+<code>vscode-shoddy-3.0.0.vsix</code>. No file in the repo changes.
+Install it with <code>./build.ps1 install 3.0.0</code>.</p>
+<p><code>test</code> is the whole suite: the C# tests, every
 core and machine suite, every mill&#39;s own suite, the manifests and the
 headless mill&#39;s refusal, in one run (about twenty minutes).
-<code>check</code> is its cheap companion: seven read-only verify gates
-(docs, errors, permissions, host-blind, suites, twins, lanes) that finish
+<code>check</code> is its cheap companion: six read-only verify gates
+(docs, errors, permissions, host-blind, suites, lanes) that finish
 in seconds. <code>prove</code> is the release proof: <code>check</code>,
 <code>test</code>, <code>reproducible</code>, each host lane&#39;s build,
 test, release and versioned publish, the extension&#39;s packaging, and the
@@ -128,21 +130,20 @@ display suites, all in CI mode (locked restore, CI build settings), and it
 names whatever this machine cannot run. CI runs the same verbs on every
 push. Three suites that need a real display are excluded from
 <code>test</code>; <code>prove</code> runs them, and on their own they are
-<code>./scripts/shoddy-display.ps1</code> (<code>./scripts/shoddy-display.sh</code>);
+<code>./scripts/shoddy-display.ps1</code>;
 <code>-List</code> names them. The maintainer flow around all of this
 (branch, notes, prove, pull request, land, ship) lives in the repo itself:
 <a href="https://github.com/shoddymills/shoddy/blob/main/WORKFLOW.md">WORKFLOW.md</a>
 is the sequence and
 <a href="https://github.com/shoddymills/shoddy/blob/main/RELEASING.md">RELEASING.md</a>
 the reasoning behind it.</p>
-<p>Each mill under <code>mills/</code> carries the same pair in the same
-form: <code>build.sh</code> and <code>build.ps1</code>, the same
-subcommands in each. So a mill can be built and tested from whichever
-shell you already have. See <a href="mills/index.html">the mills
+<p>Each mill under <code>mills/</code> carries its own <code>build.ps1</code>
+in the same form, so a mill is built and tested from its own folder with
+the same <code>pwsh</code> prompt. See <a href="mills/index.html">the mills
 catalog</a>.</p>
 
 <h2 id="rebuild">3. Rebuilding the mill</h2>
-<p><code>./build.sh build</code> is <code>dotnet build src/Shoddy.Mill -c
+<p><code>./build.ps1 build</code> is <code>dotnet build src/Shoddy.Mill -c
 Release</code>. That builds the toolchain, builds the machine library in
 Debug and Release (<code>machines/Shoddy.Machines.csproj</code> and the
 seeds beside it: the toolchain generates the C#, the ordinary compiler
@@ -197,13 +198,14 @@ beside its source (<code>--debug</code> for the instrumented build), and
 <code>--lib</code> names that file to a run or a weave.</p>
 </li>
 <li><p>Curious what your program compiles to? <code>mill gen file.shoddy</code>
-prints the generated C#. Self-tail-recursive defs show
-<code>continue;  // self tail call &mdash; the loop is the TCO</code>. (TCO is
-tail-call optimization: the compiler turns that recursion into a loop.)</p>
+prints the generated C#. A Def that calls itself in tail position shows
+<code>continue;  // self tail call: the loop replaces the call</code>. Any
+other call in tail position shows <code>rt.JumpTo</code> and a
+<code>return</code>: the engine jumps to that function.</p>
 </li>
 </ul>
 
-<h2 id="linter">5. The linter</h2>
+<h2 id="linter">5. The linter and the type checker</h2>
 <p>Every <code>mill run</code>, <code>weave</code>, and <code>machine</code> lints the parsed
 program before anything executes. Linting is an automatic check that warns
 about likely mistakes. The doctrine: <strong>warnings, never
@@ -239,11 +241,56 @@ into a numeric or boolean slot;</li>
 <li>and that a literal is not matched against sum-type constructors it can never
 equal.</li>
 </ul>
-<p>The one <strong>error</strong>: an unknown word. Nothing legitimate survives
-resolution without a meaning, and the same program would fail at runtime with
-less context, so the weave stops, and no flag overrides it.</p>
-<p>Every message the linter can print (alongside every weave and runtime
-error) is cataloged with its cause and fix on
+<p>The linter's one <strong>error</strong>: an unknown word. Nothing
+legitimate survives resolution without a meaning, and the same program would
+fail at runtime with less context, so the weave stops, and no flag overrides
+it. The type checker reports an unknown word too, at the word's own line
+and column, so one is found even in a <code>Def</code> the linter cannot
+follow, and a bare name passed as a function that nothing defines is
+refused with it.</p>
+
+<h3 id="check">The type checker</h3>
+<p>After the linter, every build checks types: <code>mill run</code>,
+<code>weave</code>, <code>machine</code>, <code>gen</code>, a library build, and
+a debug launch. The checker works out the type of every <code>Def</code>,
+value and field from the annotations written and the words called, and
+finds a value of the wrong type, a field it cannot place, and a
+<code>Select Case</code> that misses a case. Each message is an
+<strong>error</strong>, printed as
+<code>file:line:column: error: message</code>. A build prints every one,
+with every unknown word in the same form, in order of file, line and
+column. Then it stops with a line that counts each kind, such as
+<code>ERROR: 1 unknown word and 2 type errors: nothing was built</code>,
+and nothing is built. No flag overrides it. A library build checks every
+source it is given, a source that includes a refused one included, and
+prints the messages of all of them before it stops.</p>
+<p>A debug launch is refused on the same messages, and shows the first of
+them in the same form. When there are others it ends
+<code>(and N more: mill check lists them)</code>: N is how many more a
+build would print, and <code>mill check</code> on the file, or the Problems
+panel, lists every one.</p>
+<p>Annotations are read without regard to case. A bare name in one is a
+Type, and a type variable is written <code>Any</code> and a name
+(<code>List Of Any t</code>). Inside its <code>Def</code> a type variable
+is held: the body may do with the value only what works for every type.
+<a href="spec.html#types">The spec</a> has the rule.</p>
+<p><code>mill check FILE</code> runs the same checks, prints the same
+messages on stderr and writes no file. Every unknown word in the file is
+printed with them, at the word's own line and column. A file that does not
+parse is printed at the word or mark at fault, such as the bracket left
+open or the quote never closed, and at its line alone when no one word is
+at fault.
+It exits 1 when there is a message
+and 0, printing nothing, when there is none. The
+<a href="vscode.html#check">VS Code extension</a> runs it each time a
+<code>.shoddy</code> file is saved and shows the messages in the Problems
+panel.</p>
+<p>A machine's manifest carries the type of each of its words, so a program
+that includes a compiled machine is checked against it without its source.
+A machine built before the checker carries none, and a program that
+includes it is refused until it is rebuilt with <code>mill machine</code>.</p>
+<p>Every message the linter and the checker can print (alongside every weave
+and runtime error) is cataloged with its cause and fix on
 <a href="errors.html">the errors page</a>.</p>
 
 <h2 id="testing">6. Errors and testing</h2>
@@ -259,13 +306,20 @@ file that defines the failing code. An error with no source line at all, such
 as a duplicate export across machine DLLs, prints bare
 <code>ERROR: message</code>. <code>Assert(cond, &quot;MSG&quot;)</code> is built
 in.</p>
-<p>The conformance rule of the whole project: <code>tst/golden/</code> is the
+<p>The rule of the whole project: <code>tst/golden/</code> is the
 constitution. The goldens are saved known-good outputs that every test run
 must reproduce exactly. After touching anything under <code>src/</code>, run
-<code>dotnet test src/Shoddy.Tests</code> for the quick conformance check (the five goldens compiled and run in-process, the machines path, and the
-TCO check, all byte-identical) or <code>./build.sh test</code> for the
+<code>dotnet test src/Shoddy.Tests</code> for the quick check (the five goldens compiled and run in-process, the machines path, and the
+TCO check, all byte-identical) or <code>./build.ps1 test</code> for the
 whole suite, which begins with exactly that and carries on through every
 machine and mill. Green means the mill is correct.</p>
+<p>The C# tests also run the conformance suite, the folder
+<code>conformance/</code>. Each case there is a Shoddy program beside the
+result it must give, written so that another engine can copy the folder and
+run it. The tests start the real mill for each case, under
+<code>mill run</code> and as a woven program, with the standard library
+compiled and as source. A case passes when all four give the result in its
+expect file. <code>conformance/README.md</code> states the format.</p>
 
 <p>The subtlest warning deserves its own explanation: accessor shadowing.
 Declaring a <code>Type</code> puts a field accessor in scope everywhere the

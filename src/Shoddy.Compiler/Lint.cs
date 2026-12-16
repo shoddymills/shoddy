@@ -25,7 +25,7 @@ public static class Lint
         /// a clean build prints nothing — so the live misuse warns and the
         /// dormant shadow waits to be asked for.</summary>
         public readonly List<string> Verbose = new();
-        public readonly List<(string Msg, string? File, int Line)> UnknownWords = new();
+        public readonly List<(string Msg, string? File, int Line, int Col)> UnknownWords = new();
         public int DefsChecked;
         public int DefsTotal;
     }
@@ -39,8 +39,12 @@ public static class Lint
     /// hand you seq's words. Without this the scoping rule reads as an
     /// arbitrary refusal, and the reader has to go and learn the include
     /// graph to find out that seq is where ZipWith lives.</summary>
-    static string Unknown(ShoddyProgram prog, string name, string written)
+    internal static string Unknown(ShoddyProgram prog, string name, string written, string? file)
     {
+        // A bare word two namespaces declare is unknown as written, and
+        // the message says which namespaces, and how to choose one.
+        if (prog.Ambiguity(written, file) is { } amb)
+            return ShoddyProgram.AmbiguityText(written, amb);
         if (!prog.Unseeded.TryGetValue(name, out (string Declares, string? Via) a))
             return $"unknown word: {written}";
         string via = a.Via == null ? "" : $", which {a.Via} includes but does not export";
@@ -83,6 +87,18 @@ public static class Lint
                 ? n[..^t.Shape.Name.Length] : "";
             foreach (string f in t.Shape.Fields) note(pre + f.ToUpperInvariant(), t.FieldRef);
         }
+        // A sum type's own name is a word an annotation may write, and it
+        // belongs to the machine that declares its constructors.
+        foreach ((string n, UnionDef u) in prog.ExternalUnions)
+        {
+            string pre = n.EndsWith(u.Name, StringComparison.OrdinalIgnoreCase) ? n[..^u.Name.Length] : "";
+            foreach (string v in u.Variants)
+                if (prog.ExternalTypes.TryGetValue(pre + v, out ExternalType? ctor))
+                {
+                    note(n, ctor.FieldRef);
+                    break;
+                }
+        }
 
         HashSet<string> used = UsedWords(prog);
         foreach ((string cls, List<string> names) in byClass)
@@ -105,16 +121,28 @@ public static class Lint
     /// `XOk`, and taking the Include this check told it to take away fails
     /// the weave with "unknown word: XOK".
     ///
-    /// A TYPE IN AN `As` CLAUSE IS DELIBERATELY *NOT* COUNTED, which looks
-    /// like the same bug and is not. The parser SKIPS type annotations
-    /// outright, so `Def F(t As Xml)` compiles and runs with no Include of
-    /// xml.shoddy at all — the annotation is documentation the weave never
-    /// resolves. Counting it would silence a warning that is telling the
-    /// truth. The test for "is this a real use" is whether the build fails
-    /// without the Include, and for an annotation alone it does not.</summary>
+    /// A TYPE IN AN `As` CLAUSE, on a Def's parameter or return or on a
+    /// Type's field. The type checker resolves every annotation, so
+    /// `Def F(t As Xml)` without the Include of xml.shoddy is refused with
+    /// "unknown type: Xml".</summary>
     internal static HashSet<string> UsedWords(ShoddyProgram prog)
     {
         var used = new HashSet<string>();
+        void walkType(TypeExpr? t)
+        {
+            if (t == null) return;
+            if (!t.IsVar && !t.IsEffect) used.Add(t.Name);
+            foreach (TypeExpr a in t.Args ?? new()) walkType(a);
+            foreach (TypeExpr a in t.Ins ?? new()) walkType(a);
+            foreach (TypeExpr a in t.Outs ?? new()) walkType(a);
+        }
+        foreach (DefSig s in prog.DefSigs.Values)
+        {
+            foreach (TypeExpr? p in s.ParamTypes) walkType(p);
+            walkType(s.Return);
+        }
+        foreach (TypeDef td in prog.Types)
+            foreach (TypeExpr? f in td.FieldTypes) walkType(f);
         void walkPat(Pat? p)
         {
             if (p == null) return;
@@ -348,31 +376,13 @@ public static class Lint
 
     // ================= binders shadowing builtins ======================
 
-    /// <summary>The geo hang (2026-08): a parameter named `rest` IS the
-    /// Rest builtin inside its own body — names are case-insensitive and a
-    /// local wins every naming contest — so `Rest(rest)` answered the list
-    /// unchanged and four route walkers spun forever, with two more of the
-    /// same shadow lying latent beside it (`Let len`, a parameter `e`
-    /// against math's E). Two warnings, deliberately separate:
-    ///
-    /// A CALL-SHAPED USE of the shadowed name — `Rest(rest)` — reported at
-    /// the call, always on. The author wrote a call; a local cannot be
-    /// called, so the value passes through untouched. This is the live
-    /// wound, and it is checked here rather than in the stack simulator
-    /// because the Defs it bites are exactly the mutually recursive ones
-    /// the simulator skips. Its first run over the standard library found
-    /// one: scribbler's PolylineStep, hiding behind a display suite CI
-    /// cannot run.
-    ///
-    /// THE BINDER ITSELF, reported where it is declared — but only under
-    /// --lint-verbose. Measured across the healthy standard library the
-    /// dormant shadows number ~99 (parameters named rest, args, mid ARE
-    /// the recursion idiom), and a clean build prints nothing. The dormant
-    /// shadow costs nothing until the day the scope calls the shadowed
-    /// name, and on that day the call-shaped warning fires at the exact
-    /// line. Accessor shadowing stays with its own check — accessors lose
-    /// the contest silently, builtins lose it and are then CALLED, which
-    /// is why this one hangs programs instead of mis-reading fields.</summary>
+    /// <summary>A parameter or Let named after a builtin or a machine word
+    /// means the local in its scope. Written as a call, as in Rest(rest),
+    /// the local is called, so the type checker refuses it unless the local
+    /// holds a function. The binder itself is reported where it is
+    /// declared, but only under --lint-verbose: parameters named rest,
+    /// args and mid are the recursion idiom across the library, and a
+    /// clean build prints nothing.</summary>
     static void BuiltinShadows(ShoddyProgram prog, Result r)
     {
         var seen = new HashSet<string>();
@@ -380,8 +390,6 @@ public static class Lint
         string KindOf(string resolved) =>
             Engine.BuiltinWords.Contains(resolved) ? "builtin" :
             prog.ExternalDefs.ContainsKey(resolved) ? "machine word" : "";
-
-        var globals = new HashSet<string>(GlobalNames(prog));
 
         void Binder(string name, Node n, string what)
         {
@@ -418,21 +426,6 @@ public static class Lint
                         Binder(nm, n, "pattern binding");
                         locals.Add(nm);
                     }
-                }
-                if (n.T == NType.Word && n.CallArgs != null)
-                {
-                    string w = n.Str!;
-                    string resolved = prog.ResolveName(w, n.File);
-                    bool shadowed = locals.Contains(w) || globals.Contains(resolved);
-                    string kind = KindOf(resolved);
-                    if (kind == "" && prog.Defs.ContainsKey(resolved) &&
-                        locals.Contains(w)) kind = "Def";
-                    if (shadowed && kind != "" &&
-                        seen.Add($"{n.File}:{n.Line}:{w}:call"))
-                        r.Warnings.Add($"{n.File ?? "?"}:{n.Line}: warning: '{w}' is " +
-                            $"written as a call, but here '{w}' is a local shadowing " +
-                            $"the {kind}. A local cannot be called, so its value " +
-                            "passes through unchanged. Rename the local");
                 }
                 if (n.Q != null) Walk(n.Q, new HashSet<string>(locals), false);
                 if (n.ElseQ != null) Walk(n.ElseQ, new HashSet<string>(locals), false);
@@ -961,7 +954,7 @@ public static class Lint
                         else
                         {
                             r?.UnknownWords.Add((
-                                Unknown(prog, name, written), n.File, n.Line));
+                                Unknown(prog, name, written, n.File), n.File, n.PLine > 0 ? n.PLine : n.Line, n.Col));
                             return null;
                         }
                         break;
@@ -1023,8 +1016,8 @@ public static class Lint
                 // would turn a missing Include into a warning and defer
                 // the failure to runtime, at whatever line happened to
                 // reach it. Refuse it with the advice instead.
-                if (prog.Unseeded.ContainsKey(name))
-                    r.UnknownWords.Add((Unknown(prog, name, w), it.File, it.Line));
+                if (prog.Unseeded.ContainsKey(name) || prog.Ambiguity(w, it.File) != null)
+                    r.UnknownWords.Add((Unknown(prog, name, w, it.File), it.File, it.PLine > 0 ? it.PLine : it.Line, it.Col));
                 else
                     r.Warnings.Add($"{it.File ?? "?"}:{it.Line}: warning: bare name " +
                         $"'{w}' was passed as a function value, but nothing defines " +

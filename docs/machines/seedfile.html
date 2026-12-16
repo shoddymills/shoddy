@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -35,19 +35,18 @@ must not be able to abort the session, that is, kill it. But
 they cannot use. So this seed does <strong>not</strong> call them.
 <code>READLINES</code> goes straight to the <code>TryReadLines</code>
 builtin, which answers the lines or the reason. <code>WRITELINES</code>
-and <code>APPENDLINE</code> reimplement the line-joining over
-<code>TryWriteFile</code>. The runtime added those guarded words for
-this purpose.</p>
+writes file.shoddy's line text over <code>TryWriteFile</code>, and
+<code>APPENDLINE</code> goes to the <code>TryAppendLine</code> builtin. The
+runtime added those guarded words for this purpose.</p>
 
 <h2 id="why">Why It's Useful</h2>
-<p><strong><code>APPENDLINE</code> has no guarded builtin twin.</strong>
-A builtin is a word wired into the language itself; a guarded one
-refuses instead of aborting. There is a <code>TryWriteFile</code> but no
-<code>TryAppendFile</code>. So <code>APPENDLINE</code> reads what is
-there and writes it back with the new line on the end. (It reads nothing
-if the path does not yet exist or cannot be read.) This is an
-emulation, not the real append. It is the one place this seed's
-behaviour is not simply the builtin's.</p>
+<p><strong><code>APPENDLINE</code> adds to the file and never reads it
+back.</strong> A builtin is a word wired into the language itself; a
+guarded one refuses instead of aborting. <code>TryAppendLine</code> opens
+the file to add to, puts a line end first when the last line has none, and
+writes the new line. A file it cannot write is left exactly as it was, and
+the calculator shows why. A line that holds a line end is refused, because
+it would read back as two lines.</p>
 <p>Every word here touches the world, so all four are flagged effectful:
 their answers can change from one run to the next. Reading a
 path answers something different each run exactly as writing one does.
@@ -68,8 +67,8 @@ RckEval(st0, Chr(34) & "no/such/path.txt" & Chr(34) & " READLINES")
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>READLINES ( path -- list )</td><td>The file's lines, or a refusal naming why it could not be read.</td></tr>
-<tr><td>WRITELINES ( path list -- ok )</td><td>Write the list's strings to path, one per line; True on success.</td></tr>
-<tr><td>APPENDLINE ( path s -- ok )</td><td>Add s as a new last line of path (created if it does not exist); True on success.</td></tr>
+<tr><td>WRITELINES ( path list -- ok )</td><td>Write the list's strings to path, one per line; True on success. The empty list writes an empty file, and a line that holds a line end is refused.</td></tr>
+<tr><td>APPENDLINE ( path s -- ok )</td><td>Add s as a new last line of path (created if it does not exist); True on success, and a refusal naming why it could not be written.</td></tr>
 <tr><td>FILEEXISTS ( path -- flag )</td><td>Whether path names an existing file. Informational only, not a guard: a directory answers False and an unwritable file answers True.</td></tr>
 </table>
 
@@ -88,7 +87,6 @@ reckoner state. That is all halifax does.</p>
 <tr><td class="uicon"><a href="cuttle.html"><img src="../media/icons/cuttle.svg" alt=""></a></td><td><a href="cuttle.html">cuttle</a></td><td>The <code>Cell</code> type every word here reads and answers.</td></tr>
 <tr><td class="uicon"><a href="reckoner.html"><img src="../media/icons/reckoner.svg" alt=""></a></td><td><a href="reckoner.html">reckoner</a></td><td><code>RckReg</code>, <code>RckSeeding</code> and the argument readers every registered word is built from.</td></tr>
 <tr><td class="uicon"><a href="seq.html"><img src="../media/icons/seq.svg" alt=""></a></td><td><a href="seq.html">seq</a></td><td>List plumbing under the LIST-of-STRING reader <code>WRITELINES</code> shares.</td></tr>
-<tr><td class="uicon"><a href="str.html"><img src="../media/icons/str.svg" alt=""></a></td><td><a href="str.html">str</a></td><td><code>Join</code> and <code>EndsWith</code> do the line-joining <a href="file.html">file.shoddy</a>'s aborting words would otherwise have done; the splitting is the runtime's.</td></tr>
 </table>
 
 <nav class="pagenav pagenav-bottom" aria-label="Machines, in catalog order">

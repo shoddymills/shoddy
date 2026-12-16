@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Run The Oregon Trail (Windows).
-# Unix users: use build.sh (same commands).
+# Run The Oregon Trail.
 #
 #   ./build.ps1          run the game
 #   ./build.ps1 run      same as above

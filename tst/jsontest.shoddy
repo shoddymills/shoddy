@@ -22,7 +22,7 @@ Rem isamtest documents. The total halves are exercised hard instead,
 Rem which is the point of their existing.
 Rem
 Rem Build (once): build.ps1 build
-Rem Run:          ./build.sh run tst/jsontest.shoddy        (from the repo root)
+Rem Run:          ./build.ps1 run tst/jsontest.shoddy        (from the repo root)
 Rem ==================================================================
 
 Include "../../machines/seq.shoddy"
@@ -118,7 +118,7 @@ Def Main()
     Assert(JStrOr(Doc(Quo(JBs() & "u0041" & JBs() & "u0042")), "") = "AB", "TWO QUADS RUNNING")
     Print(JsonEscape("a/b"))                            Rem a/b — solidus is NOT escaped
     Print(JsonEscape(JQt() & JBs()))                    Rem \"\\
-    Print(JsonEscape(Chr(1) & Chr(31)))                 Rem 
+    Print(JsonEscape(Chr(1) & Chr(31)))                 Rem \u0001\u001f
     Print(JsonEscape(Chr(8) & Chr(12) & Chr(9)))        Rem \b\f\t
     Assert(JsonEscape("a/b") = "a/b", "SOLIDUS GOES OUT BARE")
     Assert(JsonEscape("plain") = "plain", "AN UNREMARKABLE STRING IS UNTOUCHED")
@@ -126,20 +126,15 @@ Def Main()
     Assert(JsonEscape(Chr(233)) = Chr(233), "NON-ASCII IS NOT ESCAPED")
 
     Print("--- surrogates ---")
-    Rem A high surrogate followed by a low one is one astral character:
-    Rem Shoddy strings are .NET strings, so the two code units ARE the
-    Rem character and no arithmetic is wanted.
+    Rem A high surrogate escape followed by a low one is one character,
+    Rem the code point the pair stands for.
     Let pairDoc = JStrOr(Doc(Quo(JBs() & "uD83D" & JBs() & "uDE00")), "")
-    Assert(Len(pairDoc) = 2, "A SURROGATE PAIR IS TWO CODE UNITS")
-    Assert(Asc(pairDoc) = 55357, "THE HIGH SURROGATE SURVIVES")
-    Assert(Asc(Mid(pairDoc, 2, 1)) = 56832, "THE LOW SURROGATE SURVIVES")
-    Rem A lone high surrogate is preserved, not rejected — rejecting it
-    Rem would make some real documents impossible to round-trip.
-    Let lone = JStrOr(Doc(Quo(JBs() & "uD83D")), "")
-    Assert(Len(lone) = 1, "A LONE HIGH SURROGATE IS KEPT")
-    Assert(Asc(lone) = 55357, "AND KEPT INTACT")
+    Assert(Len(pairDoc) = 1, "A SURROGATE PAIR IS ONE CHARACTER")
+    Assert(Asc(pairDoc) = 128512, "THE CODE POINT OF THE PAIR")
     Assert(Trips(JStr(pairDoc)), "AN ASTRAL CHARACTER ROUND-TRIPS")
-    Assert(Trips(JStr(lone)), "A LONE SURROGATE ROUND-TRIPS")
+    Rem A surrogate escape on its own is not a character.
+    Assert(ErrAt(Quo(JBs() & "uD83D")) = 2, "A LONE HIGH SURROGATE IS REFUSED")
+    Assert(ErrAt(Quo(JBs() & "uDE00")) = 2, "A LONE LOW SURROGATE IS REFUSED")
 
     Print("--- empties and nesting ---")
     Print(JsonText(Doc("[]")))                          Rem []
@@ -221,14 +216,6 @@ Def Main()
     Assert(JsonText(JsonCanonical(unsorted)) = JsonText(canon), "CANONICAL IS STABLE")
     Assert(JEqual(canon, unsorted), "AND CHANGES NOTHING BUT THE ORDER")
 
-    Print("--- IsFinite ---")
-    Rem JsonText Errors on a non-finite number, which would end this run,
-    Rem so the predicate under that guard is what gets tested here.
-    Assert(IsFinite(0), "ZERO IS FINITE")
-    Assert(IsFinite(0 - 1.797e308), "SO IS THE LARGEST NEGATIVE DOUBLE")
-    Assert(Not IsFinite(1e308 * 10), "INFINITY IS NOT")
-    Assert(Not IsFinite(0 - 1e308 * 10), "NOR IS NEGATIVE INFINITY")
-
     Print("--- bad documents: every one a JErr, none an abort ---")
     Assert(ErrAt("+1") = 1, "+1")
     Assert(ErrAt(".5") = 1, ".5")
@@ -240,6 +227,8 @@ Def Main()
     Assert(ErrAt("0x10") = 2, "0x10")
     Assert(ErrAt("NaN") = 1, "NaN")
     Assert(ErrAt("Infinity") = 1, "Infinity")
+    Assert(ErrAt("1e999") = 1, "A NUMBER TOO LARGE")
+    Assert(ErrAt("[1, -1e999]") = 5, "A NUMBER TOO LARGE INSIDE AN ARRAY")
     Assert(ErrAt("'single'") = 1, "SINGLE QUOTES")
     Assert(ErrAt("{a:1}") = 2, "AN UNQUOTED KEY")
     Assert(ErrAt("{" & Quo("a") & ":1,}") = 8, "A TRAILING COMMA IN AN OBJECT")
@@ -260,13 +249,10 @@ Def Main()
     Assert(ErrAt("tru") = 1, "A TRUNCATED LITERAL")
     Assert(ErrAt("[1,2]]") = 6, "ONE BRACKET TOO MANY")
 
-    Print("--- NUL cannot be carried ---")
-    Rem Chr(0) is the empty string in Shoddy, so a \u0000 escape is
-    Rem rejected by name rather than silently dropped — which would hand
-    Rem back a string shorter than the document said it was.
-    Assert(ErrAt(Quo(JBs() & "u0000")) = 2, "A NUL ESCAPE IS REFUSED")
-    Assert(Len(Chr(0)) = 0, "BECAUSE CHR(0) IS THE EMPTY STRING")
-    Assert(JStrOr(Doc(Quo(JBs() & "u0001")), "") = Chr(1), "BUT U+0001 IS FINE")
+    Print("--- NUL is a character ---")
+    Assert(JStrOr(Doc(Quo(JBs() & "u0000")), "x") = Chr(0), "A NUL ESCAPE IS THE NUL CHARACTER")
+    Assert(Len(Chr(0)) = 1, "CHR(0) IS ONE CHARACTER")
+    Assert(JStrOr(Doc(Quo(JBs() & "u0001")), "") = Chr(1), "AND U+0001 IS TOO")
 
     Print("--- depth ---")
     Let deepStr = Rep("[", 300, "") & Rep("]", 300, "")

@@ -4,7 +4,7 @@ Rem Licensed under the MIT License. See the LICENSE file in the project root.
 Rem Test program for the standard library (seq.shoddy + matrix.shoddy)
 Rem
 Rem Build (once): build.ps1 build
-Rem Run:          ./build.sh run tst/libtest.shoddy
+Rem Run:          ./build.ps1 run tst/libtest.shoddy
 
 Include "../machines/seq.shoddy"
 Include "../machines/matrix.shoddy"
@@ -59,6 +59,13 @@ Def ShowOpt(o As Option) As String
         Case None
             "NONE"
 
+Def ShowFlagOpt(o As Option Of Boolean) As String
+    Select Case o
+        Case Some(b)
+            "SOME " & Ifte(b, "TRUE", "FALSE")
+        Case None
+            "NONE"
+
 Rem Result is the language's too. Err carries a reason AND a position, and
 Rem At is 0 when there is no position to give — which reads correctly in a
 Rem tree where IndexOf already returns 0 for "not there".
@@ -77,7 +84,7 @@ Def ShowResult(r As Result) As String
 
 Def NestSum(p As Pair) As Number
     Select Case p
-        Case Pair(Pair(a, b), c)
+        Case Pair(Some(Pair(a, b)), c)
             a + b + c
         Case Pair(_, _)
             0
@@ -177,10 +184,8 @@ Def Main()
     Assert(All(subs, Fn(s) => FromCodes(Codes(s)) = s), "AND THE ROUND TRIP BACK IS EXACT")
     Assert(All(subs, Fn(s) => All(Range(1, Len(s)), Fn(k) => CodeAt(s, k) = Nth(Codes(s), k))), "AND CODEAT AGREES WITH CODES AT EVERY POSITION")
     Assert(All(subs, Fn(s) => InstrFrom(s, "S", 1) = Instr(s, "S")), "AND INSTRFROM FROM 1 IS INSTR, WHICH IS WHAT MAKES IT A DROP-IN")
-    Rem The case that closes the NUL hole. Chr(0) is "" because NUL ends a
-    Rem C string, so rebuilding a string code by code through Chr silently
-    Rem shortens it; FromCodes appends the real character, which is why the
-    Rem round trip above is exact rather than nearly so.
+    Rem NUL is a character like any other, so the round trip is exact
+    Rem through it.
     Let nul = FromCodes(ToArray({ 72, 0, 73 }))
     Print(Len(nul))                                 Rem 3, not 2
     Print(Codes(nul))                               Rem Array(72, 0, 73)
@@ -206,7 +211,7 @@ Def Main()
     Print(ToBoolOr("y", False))                     Rem True
     Print(ToBoolOr("0", True))                      Rem False
     Print(ToBoolOr("MAYBE", True))                  Rem True (the fallback)
-    Print(ShowOpt(ToBoolOpt("MAYBE")))              Rem NONE — and it SAYS so
+    Print(ShowFlagOpt(ToBoolOpt("MAYBE")))          Rem NONE — and it SAYS so
     Print("[" & PadLeft("42", 5) & "]")             Rem [   42]
     Print("[" & PadRight("42", 5) & "]")            Rem [42   ]
     Print(PadLeft("TOOWIDE", 3))                    Rem toowide (unchanged)
@@ -321,8 +326,8 @@ Def Main()
     Print(ShowOpt(Halve(10)))                           Rem Some 5
     Print(ShowOpt(Halve(7)))                            Rem None
     Print(ShowOpt(Some(250)))                           Rem Some big 250
-    Print(NestSum(Pair(Pair(1, 2), 3)))                 Rem 6 (nested match)
-    Print(NestSum(Pair(5, 6)))                          Rem 0 (falls through)
+    Print(NestSum(Pair(Some(Pair(1, 2)), 3)))           Rem 6 (nested match)
+    Print(NestSum(Pair(None(), 6)))                     Rem 0 (falls through)
     Assert(Area(Rect(3, 4)) = 12, "SUM TYPE DISPATCH")
     Assert(Halve(7) = None(), "ZERO-FIELD VARIANT EQUALITY")
     Print("--- THE LANGUAGE'S OWN TYPES ---")

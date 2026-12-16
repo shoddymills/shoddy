@@ -337,7 +337,7 @@ public class ImageToolingTests
     {
         Lint.Result r = BytesPrograms.LintSrc(J(
             "Def F(z As Number) As Number",
-            "    RedOf(-(z * z))",
+            "    RedOf(Mod(z, 2))",
             "",
             "Def Main()",
             "    Print(F(1))"));
@@ -345,7 +345,7 @@ public class ImageToolingTests
 
         Lint.Result ok = BytesPrograms.LintSrc(J(
             "Def G(z As Number) As Image",
-            "    ImageNew(4, 4, -(z * z))",
+            "    ImageNew(4, 4, Mod(z, 2))",
             "",
             "Def Main()",
             "    Print(G(1))"));
@@ -493,7 +493,7 @@ public class ImageToolingTests
         string dll = Path.Combine(outDir, Path.GetFileNameWithoutExtension(path) + ".dll");
         Weaver.Weave(prog, dll, set.Machines);
         Assembly asm = Assembly.Load(File.ReadAllBytes(dll));
-        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run")!;
+        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run", new[] { typeof(TextWriter), typeof(TextReader), typeof(string[]) })!;
         var output = new StringWriter();
         int rc = (int)run.Invoke(null, new object?[] { output, TextReader.Null, Array.Empty<string>() })!;
         Assert.Equal(0, rc);

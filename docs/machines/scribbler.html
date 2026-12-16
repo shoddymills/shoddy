@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -144,7 +144,8 @@ is a file rather than a session: a chart captured by a build, a screenshot
 in a script. <code>ScribblerPlace(sc, x, y)</code> puts the window somewhere
 particular on the desktop. It is a request, not a command: window managers
 are entitled to place windows where they like, and tiling ones routinely
-do.</li>
+do. Only the desktop window moves: the MAUI host places its pages itself,
+and Sparky has no screen.</li>
 <li><strong>Events come as a tidy value, not a raw array.</strong>
 <code>NextEvent</code> blocks at zero CPU until something happens, then
 hands you a <code>ScribblerEvent</code>: a mouse click, a key, a typed
@@ -203,11 +204,14 @@ for both codes, or asks <a href="keys.html">keys</a>, whose
 <h2 id="millrun">Under the Hood: mill run vs mill weave</h2>
 <p>You do not need this section to draw a circle. It is here so that the one
 error that surprises everyone does not surprise you.</p>
-<p>A scribbler needs a real window, and the window backend lives inside the
-process only when the program is launched with <strong><code>mill run</code></strong>.
-That is the way to run anything that opens a scribbler. The debugger has the
-backend too, so pressing F5 on a scribbler program works: you can step
-through a game loop while the window stays live. A program <em>woven</em>
+<p>A scribbler needs a host that can show it. The mill has a window backend
+when the program is launched with <strong><code>mill run</code></strong>,
+and that is the way to run anything that opens a scribbler at a desk. The
+debugger (<code>mill dap</code>) has the backend too, so pressing F5 on a
+scribbler program works: you can step through a game loop while the window
+stays live. Other hosts supply their own: the MAUI host shows each window as
+a page, and Sparky's MCP server gives a surface with no screen that keeps a
+copy of each blit. A program <em>woven</em>
 with <code>mill weave</code> and then run as <code>dotnet FILE.dll</code> has no
 window backend loaded, so <code>ScribblerOpen</code> raises an error there.
 This is a limitation of where the window lives, not a bug in your code.</p>
@@ -236,10 +240,10 @@ edge).</p>
 pixels around a starting dot. It is a <em>scanline</em> fill (it
 paints whole horizontal runs at a time), driven by an explicit
 worklist of seed points. It is deliberately <em>not</em> the textbook
-four-way recursion, which would blow the call stack (the memory that tracks
-calls in progress) long before it covered a 640&times;480 region. (Shoddy
-turns only a word's tail-calls to <em>itself</em> into a loop; a
-mutually-recursive fill would not get that treatment.) It needs no "visited"
+four-way recursion, which can go one call deep for every pixel of a
+640&times;480 region and so spends a great deal of the call stack (the memory
+that tracks calls in progress). (Only the last of the four calls is in tail
+position. The other three are ordinary calls and cost a frame each.) It needs no "visited"
 set, because it reads and writes the same buffer as it goes. Once a pixel is
 painted, it no longer matches the colour being replaced, so the fill
 naturally stops at its own edge. One subtlety the code is careful about:
@@ -263,7 +267,8 @@ They are listed on this page because <code>scribbler</code> is the derived
 layer over exactly these words, and they need no <code>Include</code>. The
 same words are documented in <code>machines/scribbler.shoddy</code>'s own
 header block.</p>
-<p><strong>Coordinates count from 0</strong> and are clamped to the buffer;
+<p><strong>Coordinates count from 0</strong>, and a pixel written outside
+the buffer is left out, not moved to its edge;
 colours are 0&ndash;255 per channel. <strong>Every word leaves exactly one
 value.</strong> The mutators return the scribbler itself, which is what lets
 <code>Let sc = &hellip;</code> chains read functionally even though the
@@ -274,18 +279,27 @@ a frame is assembled off-screen and arrives at once.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>ScribblerOpen(w, h)</td><td>Open a window <code>w</code> by
-<code>h</code> pixels. Requires the window backend (<code>mill run</code> or
-<code>mill dap</code>); woven output run through bare <code>dotnet</code>
-<em>aborts</em> here. Everything that only touches the buffer works
-headless.</td></tr>
-<tr><td>ScribblerClose(sc)</td><td>Shut the window.</td></tr>
+<code>h</code> pixels, each side 1 to 8192. Requires the window backend
+(<code>mill run</code> or <code>mill dap</code>), or another host that
+supplies one, such as the MAUI host or Sparky; woven output run through
+bare <code>dotnet</code> <em>aborts</em> here. A program holds at most 16
+windows open at once, and a window closed by the program or by the user
+frees its place. A size out of range, a 17th window and a machine with no
+display each stop the program with a message naming the cause. Everything
+that only touches the buffer works headless.</td></tr>
+<tr><td>ScribblerClose(sc)</td><td>Shut the window. It leaves the screen, and
+when <code>Main</code> returns with no window open the program
+ends.</td></tr>
 <tr><td>ScribblerTitle(sc, s)</td><td>Put <code>s</code> in the title
-bar.</td></tr>
+bar. The desktop window is titled <code>Scribbler</code> until this is
+called. The MAUI host's page and Sparky's surface have no title bar for it,
+and there it does nothing.</td></tr>
 <tr><td>ScribblerWidth(sc) / ScribblerHeight(sc)</td><td>The buffer's size in
 pixels. Both work headless.</td></tr>
 <tr><td>ScribblerPlace(sc, x, y)</td><td>Ask for the window's top-left corner
-in desktop pixels. A window manager may ignore it, and nothing reads it
-back.</td></tr>
+in desktop pixels. Only the desktop window moves, and a window manager may
+ignore it there. The MAUI host places its pages itself, and Sparky has no
+screen, so there it does nothing. Nothing reads it back.</td></tr>
 <tr><td>ScribblerCanvas(w, h)</td><td>A scribbler with no window, on every
 host, including one where <code>ScribblerOpen</code> stops the program. Every
 drawing word and <code>ScribblerSave</code> work on it. <code>ScribblerBlit</code>,
@@ -310,9 +324,15 @@ find its region.</td></tr>
 colour, the usual first call of a frame.</td></tr>
 <tr><td>ScribblerText(sc, x, y, scale, r, g, b, s)</td><td>Draw <code>s</code>
 in the built-in 8&times;8 font, <code>scale</code> times its own size. A scale of 1
-is eight pixels tall.</td></tr>
+is eight pixels tall. Every character is drawn as itself: printable ASCII,
+Latin-1 from 160 to 191 (&pound;, &deg;, &copy; and the rest), the block
+sextants U+1FB00 to U+1FB3B with the half and full blocks U+258C, U+2590
+and U+2588, and light box drawing U+2500 to U+253C. Any other character,
+the controls 128 to 159 among them, is blank. Only what falls inside the
+window is drawn, so a scale of any size returns at once.</td></tr>
 <tr><td>ScribblerBlit(sc)</td><td>Show what has been drawn. Until this is
-called the window does not change.</td></tr>
+called the window does not change. The window shows the picture as it was
+at the blit, whole, even while the program draws the next one.</td></tr>
 <tr><td>ScribblerSave(sc, path)</td><td>Write the buffer to a PNG: eight-bit
 truecolour, alpha dropped, no window consulted, so it works headless and under
 <code>--no-window</code>.</td></tr>
@@ -328,8 +348,9 @@ array or list of them, and a machine may keep a palette in a top-level
 4,294,967,295 stops any word that takes one.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>Color(r, g, b)</td><td>A colour with alpha 255. Each part is cut toward
-zero and held at 0 to 255, as <code>ScribblerPixel</code> reads a channel.</td></tr>
+<tr><td>Color(r, g, b)</td><td>A colour with alpha 255. Each part must be a
+whole number from 0 to 255, as <code>ScribblerPixel</code> reads a channel,
+or the program stops.</td></tr>
 <tr><td>ColorA(r, g, b, a)</td><td>A colour with its own alpha.
 <code>ColorA(0, 0, 0, 0)</code> is 0, the see-through colour.</td></tr>
 <tr><td>RedOf(c) / GreenOf(c) / BlueOf(c) / AlphaOf(c)</td><td>One part of a
@@ -404,15 +425,24 @@ same image drawn again.</td></tr>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>ScribblerSetInterval(sc, ms)</td><td>Ask for tick events every
-<code>ms</code> milliseconds; 0 turns them off. <code>SetFps</code> below is
-this in the units a frame loop thinks in.</td></tr>
-<tr><td>ScribblerPoll(sc)</td><td>The next pending event as a raw 8-element
-array, kind 0 meaning none. Never blocks. <code>DecodeEvent</code> below turns
-it into the <code>ScribblerEvent</code> type. A builtin cannot reach a
-<code>Type</code>, so the lifting is this machine's job.</td></tr>
+<code>ms</code> milliseconds; 0 turns them off. The interval is the nearest
+whole millisecond and never less than 1, and a negative <code>ms</code>
+stops the program. <code>SetFps</code> below is this in the units a frame
+loop thinks in.</td></tr>
+<tr><td>ScribblerPoll(sc)</td><td>The next pending event as a
+<code>ScribblerRaw</code> record, one field per item: <code>EvKind</code>
+(0 meaning none), <code>EvX</code>, <code>EvY</code>, <code>EvButton</code>,
+<code>EvKey</code>, <code>EvChar</code> (a String), <code>EvMods</code> and
+<code>EvAt</code>. Never blocks. <code>DecodeEvent</code> below turns it into
+the <code>ScribblerEvent</code> sum type. A window holds at most 2048 waiting
+events. When it is full, the oldest event that is not a tick or a Quit is
+dropped to make room; a tick or a Quit is never dropped. A pointer position
+is always inside the picture, and each typed character, one above U+FFFF
+included, is one event.</td></tr>
 <tr><td>ScribblerWait(sc)</td><td>The same, but <strong>blocks</strong> until
 an event arrives, at zero CPU, which is what makes an idle program idle. It
-<em>aborts</em> headless, since nothing would ever wake it.</td></tr>
+<em>aborts</em> headless, and on a window hidden by <code>--no-window</code>
+with no timer set, since nothing would ever wake it.</td></tr>
 </table>
 
 <h3>And three that reach a window by slot number</h3>
@@ -423,9 +453,15 @@ binding carries. These three exist for that caller. An ordinary program takes
 its window from <code>ScribblerOpen</code> and never sees a slot.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>TryScribblerOpen(w, h)</td><td><code>ScribblerOpen</code> with both of
-its failures reported rather than fatal (no window backend, and a size below
-1&times;1), answering <code>Ok(slot)</code> rather than the window itself.</td></tr>
+<tr><td>TryScribblerOpen(w, h)</td><td><code>ScribblerOpen</code> with its
+failures reported rather than fatal, answering <code>Ok(slot)</code> rather
+than the window itself, or <code>Err(why, 0)</code>. The <code>why</code> is
+<code>CANNOT OPEN A WINDOW (&hellip;)</code> ending in
+<code>SCRIBBLER IS NOT GRANTED</code>, <code>WxH IS SMALLER THAN 1x1</code>,
+<code>WxH IS LARGER THAN 8192x8192</code>,
+<code>ALL 16 WINDOWS ARE OPEN</code> or <code>THERE IS NO DISPLAY</code>. On a
+host with no window backend it is
+<code>CANNOT OPEN A WINDOW. THIS HOST HAS NO WINDOW, SO RUN THE PROGRAM WITH `mill run`</code>.</td></tr>
 <tr><td>ScribblerOf(n)</td><td>The window that slot names.</td></tr>
 <tr><td>ScribblerShut(n)</td><td>Close it and free the slot, answering False
 for one already let go, so closing twice cannot end a run.</td></tr>
@@ -465,7 +501,7 @@ gives you the next <code>ScribblerEvent</code>. Never returns
 <tr><td>PeekEvent(sc)</td><td>The non-blocking twin: returns the next event if
 one is waiting, or <code>ScribblerNone</code> if the queue is empty. Use it in
 an animation loop that wants to drain input and keep drawing.</td></tr>
-<tr><td>DecodeEvent(e)</td><td>Turns the raw 8-element array from the
+<tr><td>DecodeEvent(e)</td><td>Turns the <code>ScribblerRaw</code> record from the
 <code>ScribblerPoll</code>/<code>ScribblerWait</code> built-ins into a
 <code>ScribblerEvent</code>. You will rarely call this directly
 (<code>NextEvent</code> and <code>PeekEvent</code> do it for you), but it is here
@@ -477,7 +513,8 @@ if you poll the built-ins yourself.</td></tr>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>SetFps(sc, fps)</td><td>Asks the window to deliver a
 <code>ScribblerTick</code> event about <code>fps</code> times a second: your
-animation heartbeat.</td></tr>
+animation heartbeat. A rate above 1000 gives ticks 1&nbsp;ms apart, the
+fastest there are, and a rate of 0 or less stops the program.</td></tr>
 <tr><td>SinceLast(e, prev)</td><td>The time between event <code>e</code> and the
 timestamp <code>prev</code>: the frame delta, taken straight from the event's
 <code>At</code> field so it never drifts. Multiply your speeds by it for motion
@@ -485,6 +522,9 @@ that looks the same on any machine.</td></tr>
 </table>
 
 <h3>Drawing <span class="tag">every word returns the scribbler</span></h3>
+<p>Pixels outside the window are left out and the ones inside are drawn.
+A colour channel outside 0 to 255 stops every word, even one that draws
+nothing.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
 <tr><td>DrawHLine(sc, y, x0, x1, r, g, b)</td><td>A horizontal line across row
@@ -495,11 +535,11 @@ colour <code>r,g,b</code>.</td></tr>
 order).</td></tr>
 <tr><td>DrawLine(sc, x0, y0, x1, y1, r, g, b)</td><td>A straight line between
 any two points, at any angle. Bresenham's algorithm, so diagonals come out
-clean.</td></tr>
+clean. An end that is not a whole number stops the program.</td></tr>
 <tr><td>DrawRect(sc, x, y, w, h, r, g, b)</td><td>The outline of a rectangle
 whose top-left is <code>(x, y)</code> and whose size is
 <code>w</code>&times;<code>h</code> pixels (a 1&times;1 rect is a single
-pixel).</td></tr>
+pixel, and a width or height of 0 or less draws nothing).</td></tr>
 <tr><td>FillRect(sc, x, y, w, h, r, g, b)</td><td>A solid rectangle, same
 placement and sizing as <code>DrawRect</code>.</td></tr>
 <tr><td>DrawCircle(sc, cx, cy, radius, r, g, b)</td><td>The outline of a circle
@@ -511,6 +551,11 @@ radius as above.</td></tr>
 edge.</td></tr>
 <tr><td>DrawPolygon(sc, points, r, g, b)</td><td>Same as <code>DrawPolyline</code>
 but closes the shape, joining the last point back to the first.</td></tr>
+<tr><td>CheckColor(sc, r, g, b)</td><td>Draws nothing and stops the program
+when a channel is outside 0 to 255. Every word above that may draw nothing
+starts with it.</td></tr>
+<tr><td>IsWholeEnd(v)</td><td>Whether <code>v</code> is a whole number, the
+test <code>DrawLine</code> puts its ends to.</td></tr>
 </table>
 
 <h3>Flood fill</h3>

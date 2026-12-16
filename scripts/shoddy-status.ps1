@@ -82,8 +82,7 @@ $isWork = ($branch -like 'feature/*' -or $branch -like 'bug/*')
 # ONE LINE PER CHANGE, and it has to be counted from the array git's output
 # already is. Collapsing it with "$(...)" first - the obvious spelling, and
 # what this did on its first run - joins every line with a SPACE, so two
-# changed files report as one. The .sh twin is not exposed to this: command
-# substitution there keeps the newlines.
+# changed files report as one.
 $dirtyLines = @(Gq status --porcelain | Where-Object { "$_".Trim() })
 $dirty = ($dirtyLines.Count -gt 0)
 

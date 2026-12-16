@@ -60,14 +60,19 @@ clone, no build, no `SHODDYLIB`. All it needs on the machine is the
 [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
 (the runtime, not the SDK).
 
-The extension finds the mill via the `shoddy.millPath` setting; when
-unset, it uses the mill the workspace has built
+The extension finds the mill via the `shoddy.millPath` setting, read
+from your own User settings only: a value in a workspace's settings is
+not used. When unset, it uses the mill the workspace has built
 (`artifacts/bin/Shoddy.Mill/release/mill`) if present, then its own
 bundled copy, else `mill` on your PATH. The bundled copy is portable
 .NET: on Windows it runs `mill.exe`, and everywhere else it runs
 `dotnet mill.dll` through the runtime you installed above. A workspace that builds its own
 mill therefore keeps using it — which is what you want when the mill is
 what you're changing.
+
+In a workspace you have not trusted the extension starts no mill:
+highlighting and snippets work, and the check on open and save, the
+mill commands and the debugger stay off until you trust it.
 
 Includes resolve the same way: beside the file first, then `SHODDYLIB`,
 then the `machines/` beside the mill. When you haven't set `SHODDYLIB`
@@ -84,8 +89,8 @@ The `.vsix` isn't committed — download the latest one from
 then in VS Code: Extensions view → `···` menu → **Install from VSIX…** →
 pick the file you downloaded.
 
-(To build one yourself instead: `./build.sh vsix` from the repo root, or
-`./build.ps1 vsix` on Windows — it lands in this folder.)
+(To build one yourself instead: `./build.ps1 vsix` from the repo root, in
+PowerShell 7 — it lands in this folder.)
 
 The extension then appears in the Extensions view and can be updated
 or uninstalled from there like any other.
@@ -98,10 +103,10 @@ optional argument is `patch`/`minor`/`major`, which bumps the version in
 `package.json`, or an exact `X.Y.Z`, which packages this build as that
 version and changes no file:
 
-```sh
-./build.sh vsix patch      # ./build.ps1 vsix patch on Windows
-./build.sh vsix 2.10.0     # mill and package both report 2.10.0
-./build.sh install 2.10.0  # install vscode-shoddy-2.10.0.vsix
+```powershell
+./build.ps1 vsix patch      # bump the patch version and package
+./build.ps1 vsix 2.10.0     # mill and package both report 2.10.0
+./build.ps1 install 2.10.0  # install vscode-shoddy-2.10.0.vsix
 ```
 
 Running `vsce package` by hand in this folder still works, but it packs

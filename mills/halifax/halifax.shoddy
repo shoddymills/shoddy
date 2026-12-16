@@ -4,8 +4,8 @@ Rem Licensed under the MIT License. See the LICENSE file in the project root.
 Rem ==================================================================
 Rem halifax.shoddy — the shell: a prompt, four files, and nothing else.
 Rem
-Rem     ./build.sh run mills/halifax/halifax.shoddy
-Rem     ./build.sh run                             (from this directory)
+Rem     ./build.ps1 run mills/halifax/halifax.shoddy
+Rem     ./build.ps1 run                             (from this directory)
 Rem
 Rem Everything that touches the outside world is here and nothing else
 Rem is: reading a line, printing what came back, and the four words that
@@ -16,16 +16,16 @@ Rem
 Rem ---- why the loop is one Def -------------------------------------
 Rem
 Rem HxLoop calls itself and only itself, in tail position. The compiler
-Rem turns a SELF tail call into a jump and a mutual one into a call, so a
-Rem loop written as HxLoop -> HxTurn -> HxLoop would grow the stack by a
-Rem frame or two per line entered. That is fine for an afternoon and not
-Rem fine for a redirected script of a hundred thousand lines, and
+Rem turns every tail call into a jump, which uses no stack. A loop
+Rem written as HxLoop -> HxTurn -> HxLoop would run in constant stack
+Rem too, so one Def is a choice of shape and not a need. Either way a
+Rem redirected script of a hundred thousand lines costs no stack, and
 Rem "nothing keyable aborts the mill" does not have an exception for
-Rem typing a lot. So QUIT is decided by a pure test BEFORE the turn
+Rem typing a lot. QUIT is decided by a pure test BEFORE the turn
 Rem rather than by the turn handing back a stop, and the price is reading
 Rem the line twice, which costs a tokenize.
 Rem
-Rem GATHERING AN UNFINISHED LINE IS UNDER THE SAME RULE. HxLoop carries
+Rem GATHERING AN UNFINISHED LINE HAS THE SAME SHAPE. HxLoop carries
 Rem the text typed so far as a second argument rather than recursing into
 Rem a gathering Def, so a definition split over three lines is three jumps
 Rem and no frames, exactly as three separate lines would be. Everything
@@ -56,18 +56,19 @@ Rem ---- reading a line --------------------------------------------------
 Rem End of input is not an empty line, and the difference is the whole
 Rem reason this is InputLine and not Input: a redirected script has to end
 Rem the session, and a blank line typed at a prompt has to earn a fresh
-Rem prompt. InputLine reports the two separately; this lifts its flat
-Rem carrier into an answer that can be matched.
+Rem prompt. InputLine reports the two separately, as the InEnded and
+Rem InText of its record; this lifts that into an answer that can be
+Rem matched.
 Type HxIn = HxEof | HxTyped(HxText As String)
 
 Def HxAsked(prompt As String) As HxIn
     HxAskedOf(InputLine(prompt))
 
-Def HxAskedOf(r As Array) As HxIn
-    If Nth(r, 1) Then
+Def HxAskedOf(r As InputText) As HxIn
+    If InEnded(r) Then
         HxEof()
     Else
-        HxTyped(Nth(r, 2))
+        HxTyped(InText(r))
 
 Rem ---- the loop --------------------------------------------------------
 

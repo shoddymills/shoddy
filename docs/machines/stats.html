@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="../media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; The Machines</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="../heritage.html">Heritage</a><a href="../authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="../tutorials/index.html">Tutorials</a><a href="../guide.html">Guide</a><a href="../quickref.html">Reference</a><span class="here">Machines</span><a href="../mills/index.html">Mills</a><a href="../stack.html">Stack</a><a href="../spec.html">Spec</a><a href="../setup.html">Setup</a><a href="../vscode.html">VS Code</a><a href="../assistants.html">AI</a><a href="../build.html">Toolchain</a><a href="../hosting.html">Hosting</a><a href="../errors.html">Errors</a></nav>
 </div></div>
@@ -151,16 +151,24 @@ documented in <code>machines/stats.shoddy</code>'s own header block.</p>
 <p><strong>Three functions the .NET base library does not have</strong>,
 implemented in the engine because they need native precision. Under the hood
 they use the classic Lanczos log-gamma, power series, and modified-Lentz
-continued fractions, accurate to about 1e&minus;14 relative over the ranges used
-here. They are what makes every p-value on this page a <em>real</em> p-value
+continued fractions. Each series and each fraction runs until one more term no
+longer changes the answer. If that has not happened after 100,000 terms, the
+call stops with <code>GAMMAP: the method did not converge for these
+arguments</code> (or <code>BETAI</code>), and never returns a value that has
+not settled. A call whose largest argument is above 100,000 squared stops
+with that message at once, because the method could not settle in 100,000
+terms. The accuracy table below gives the answers a test checks to
+within 1e&minus;14 relative. They are what makes every p-value on this page a <em>real</em> p-value
 rather than a lookup in a printed table. They are also the reason this
 machine needs the runtime at all. Everything else in the file is ordinary
 Shoddy. All three are pure, and all three abort outside their domain. The
 CDF words below check before they call.</p>
 <table>
 <tr><th>Word</th><th>Description</th></tr>
-<tr><td>Erf(x)</td><td>The error function: odd, and bounded strictly between
-&minus;1 and 1. <code>NormCdf</code> below is this, shifted and scaled.</td></tr>
+<tr><td>Erf(x)</td><td>The error function: odd, and between &minus;1 and 1.
+It reaches 1: for <code>x</code> above 6 the answer is exactly 1, and a
+little below 6 it already rounds to 1. <code>NormCdf</code> below is this,
+shifted and scaled.</td></tr>
 <tr><td>GammaP(a, x)</td><td>The regularized lower incomplete gamma
 <em>P(a, x)</em>. Aborts unless <code>a</code> is positive and <code>x</code>
 is not negative. <code>Chi2Cdf</code> is this one.</td></tr>
@@ -168,6 +176,36 @@ is not negative. <code>Chi2Cdf</code> is this one.</td></tr>
 <em>I<sub>x</sub>(a, b)</em>. Aborts unless <code>a</code> and <code>b</code>
 are both positive and <code>x</code> is between 0 and 1. <code>TCdf</code> and
 <code>FCdf</code> are both this one.</td></tr>
+</table>
+<p><strong>Accuracy.</strong> Each call below matches the exact value beside it
+to within 1e&minus;14 relative. For whole <code>a</code>, <code>GammaP(a,
+x)</code> is the chance that a Poisson count with mean <code>x</code> is at
+least <code>a</code>. For whole <code>a</code> and <code>b</code>,
+<code>BetaI(a, b, x)</code> is the chance of at least <code>a</code> successes
+in <code>a + b &minus; 1</code> trials that each succeed with chance
+<code>x</code>.</p>
+<table>
+<tr><th>Call</th><th>Exact value</th></tr>
+<tr><td><code>Erf(0.1)</code></td><td>0.1124629160182849</td></tr>
+<tr><td><code>Erf(0.5)</code></td><td>0.5204998778130465</td></tr>
+<tr><td><code>Erf(1)</code></td><td>0.8427007929497149</td></tr>
+<tr><td><code>Erf(2)</code></td><td>0.9953222650189527</td></tr>
+<tr><td><code>Erf(3)</code></td><td>0.9999779095030014</td></tr>
+<tr><td><code>Erf(-1)</code></td><td>&minus;0.8427007929497149</td></tr>
+<tr><td><code>GammaP(0.5, 1)</code></td><td>Erf(1)</td></tr>
+<tr><td><code>GammaP(0.5, 0.25)</code></td><td>Erf(0.5)</td></tr>
+<tr><td><code>GammaP(1, 1)</code></td><td>1 &minus; e<sup>&minus;1</sup></td></tr>
+<tr><td><code>GammaP(2, 3)</code></td><td>1 &minus; 4e<sup>&minus;3</sup></td></tr>
+<tr><td><code>GammaP(3, 2)</code></td><td>1 &minus; 5e<sup>&minus;2</sup></td></tr>
+<tr><td><code>GammaP(5, 5)</code></td><td>1 &minus; e<sup>&minus;5</sup> &times; (1 + 5 + 5<sup>2</sup>/2! + 5<sup>3</sup>/3! + 5<sup>4</sup>/4!)</td></tr>
+<tr><td><code>GammaP(10, 3)</code></td><td>1 &minus; e<sup>&minus;3</sup> &times; (3<sup>0</sup>/0! + &hellip; + 3<sup>9</sup>/9!)</td></tr>
+<tr><td><code>GammaP(4, 12)</code></td><td>1 &minus; 373e<sup>&minus;12</sup></td></tr>
+<tr><td><code>BetaI(1, 1, 0.3)</code></td><td>0.3</td></tr>
+<tr><td><code>BetaI(2, 2, 0.5)</code></td><td>0.5</td></tr>
+<tr><td><code>BetaI(2, 3, 0.25)</code></td><td>at least 2 successes in 4 trials at 0.25</td></tr>
+<tr><td><code>BetaI(3, 2, 0.75)</code></td><td>at least 3 successes in 4 trials at 0.75</td></tr>
+<tr><td><code>BetaI(5, 5, 0.2)</code></td><td>at least 5 successes in 9 trials at 0.2</td></tr>
+<tr><td><code>BetaI(10, 3, 0.9)</code></td><td>at least 10 successes in 12 trials at 0.9</td></tr>
 </table>
 <p><strong><code>Sort</code> is not documented here</strong>, though this
 machine leans on it for every median, quantile and rank. It is a sequence

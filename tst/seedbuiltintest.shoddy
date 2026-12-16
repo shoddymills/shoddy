@@ -20,7 +20,6 @@ Rem on a non-positive A — and refusing instead is the ordinary R3.5(a)
 Rem work. The dangerous ones do NOT abort and answer something wrong:
 Rem
 Rem   VAL answers 0 for text that is not a number.
-Rem   CHR wraps a code above 65535 round to some other character.
 Rem   LEFT, RIGHT and MID truncate a fractional count.
 Rem
 Rem Each of those has a test below that would PASS if the guard were
@@ -35,7 +34,7 @@ Rem unaccounted for. This one asserts that they work.
 Rem
 Rem Fixtures: none committed. The file tests write and delete their own.
 Rem
-Rem Run: ./build.sh run tst/seedbuiltintest.shoddy   (from the repo root)
+Rem Run: ./build.ps1 run tst/seedbuiltintest.shoddy   (from the repo root)
 Rem ==================================================================
 
 Include "../machines/cuttle.shoddy"
@@ -137,7 +136,8 @@ Def Main()
     Assert(TopNum(Ran(s0, Q("hello") & " " & Q("ll") & " INSTR")) = 3, "INSTR FINDS A SUBSTRING, COUNTING FROM 1")
     Assert(TopNum(Ran(s0, Q("hello") & " " & Q("z") & " INSTR")) = 0, "AND ANSWERS 0 FOR ONE THAT IS NOT THERE")
     Assert(Text(Ran(s0, "65 CHR")) = Q("A"), "CHR")
-    Assert(Text(Ran(s0, "0 CHR")) = Q(""), "AND CODE 0 IS THE EMPTY STRING, AS THE RUNTIME DEFINES IT")
+    Assert(TopNum(Ran(s0, "0 CHR LEN")) = 1, "AND CODE 0 IS THE NUL CHARACTER")
+    Assert(TopNum(Ran(s0, "128512 CHR LEN")) = 1, "AND A CODE ABOVE 65535 IS ONE CHARACTER")
     Assert(TopNum(Ran(s0, Q("A") & " ASC")) = 65, "ASC")
     Assert(Text(Ran(s0, "3.5 STR")) = Q("3.5"), "STR")
     Assert(TopNum(Ran(s0, Q("3.5") & " VAL")) = 3.5, "VAL READS A NUMBER")
@@ -165,7 +165,9 @@ Def Main()
     Rem Asserted, so the behaviour is stated rather than assumed.
     Assert(Refuses(g, Q("3kg") & " VAL", "IS NOT A NUMBER"), "A NUMBER WITH A UNIT STUCK TO IT IS NOT A NUMBER, TO VAL OR THE TOKENIZER")
     Assert(Text(Ran(s0, Q("3kg") & " ISNUMERIC")) = "False", "BECAUSE ISNUMERIC ASKS WHETHER VAL WOULD SUCCEED, AND ON A PART-NUMBER IT WOULD NOT")
-    Assert(Refuses(g, "65536 CHR", "WOULD WRAP"), "CHR PAST THE 16-BIT CEILING, WHERE THE CODE WRAPS ROUND SILENTLY")
+    Assert(Refuses(g, "1114112 CHR", "IS NOT A UNICODE CODE POINT"), "CHR PAST THE LAST CODE POINT")
+    Assert(Refuses(g, "55296 CHR", "IS NOT A UNICODE CODE POINT"), "AND CHR OF A SURROGATE")
+    Assert(Refuses(g, "-1 CHR", "IS NOT A UNICODE CODE POINT"), "AND CHR BELOW ZERO")
     Assert(Refuses(g, Q("hello") & " 2.5 LEFT", "needs a whole number"), "A FRACTIONAL CHARACTER COUNT, WHICH THE BUILTIN TRUNCATES")
     Assert(Refuses(g, Q("hello") & " 2.5 RIGHT", "needs a whole number"), "AND THE SAME FROM THE OTHER END")
     Assert(Refuses(g, Q("hello") & " 1.5 3 MID", "needs a whole number"), "AND A FRACTIONAL START")
@@ -190,10 +192,7 @@ Def Main()
     Assert(Text(Ran(s0, "{ 72 73 } FROMCODES")) = Q("HI"), "FROMCODES SPELLS THE STRING BACK")
     Assert(Text(Ran(s0, "{ } FROMCODES")) = Q(""), "AND NO CODES SPELL THE EMPTY STRING")
     Assert(Text(Ran(s0, Q("hello") & " CODES FROMCODES")) = Q("hello"), "AND THE ROUND TRIP IS EXACT")
-    Rem The round trip is exact through a NUL, which CHR cannot express:
-    Rem 0 CHR is the empty string, so a code-by-code rebuild through CHR
-    Rem would quietly lose the character and shorten the string.
-    Assert(TopNum(Ran(s0, "{ 72 0 73 } FROMCODES LEN")) = 3, "INCLUDING THROUGH A NUL, WHICH CHR ANSWERS AS NOTHING")
+    Assert(TopNum(Ran(s0, "{ 72 0 73 } FROMCODES LEN")) = 3, "INCLUDING THROUGH A NUL")
     Assert(Text(Ran(s0, "{ 72 0 73 } FROMCODES CODES")) = "{ 72 0 73 }", "AND THE NUL COMES BACK OUT AGAIN")
     Assert(TopNum(Ran(s0, Q("hello") & " 1 CODEAT")) = 104, "CODEAT COUNTS FROM 1")
     Assert(TopNum(Ran(s0, Q("hello") & " 5 CODEAT")) = 111, "AND REACHES THE LAST CHARACTER")
@@ -217,9 +216,10 @@ Def Main()
     Assert(Refuses(g, Q("hello") & " -1 CODEAT", "whole number of 0 or more"), "AND A NEGATIVE ONE")
     Assert(Refuses(g, "3 1 CODEAT", "needs a STRING"), "AND CODEAT OF SOMETHING THAT IS NOT TEXT")
     Assert(Refuses(g, "3 CODES", "needs a STRING"), "AS WITH CODES, THE ONE WORD HERE THAT OTHERWISE CANNOT FAIL")
-    Assert(Refuses(g, "{ 65 65536 } FROMCODES", "IS NOT ONE"), "A CODE PAST THE 16-BIT CEILING, WHERE THE CAST WOULD WRAP")
-    Assert(Refuses(g, "{ 65 -1 } FROMCODES", "IS NOT ONE"), "AND ONE BELOW ZERO")
-    Assert(Refuses(g, "{ 1.5 } FROMCODES", "IS NOT ONE"), "AND A FRACTIONAL ONE, WHICH THE CAST WOULD TRUNCATE")
+    Assert(Refuses(g, "{ 65 1114112 } FROMCODES", "IS NOT A UNICODE CODE POINT"), "A CODE PAST THE LAST CODE POINT")
+    Assert(Refuses(g, "{ 65 56320 } FROMCODES", "IS NOT A UNICODE CODE POINT"), "AND A SURROGATE")
+    Assert(Refuses(g, "{ 65 -1 } FROMCODES", "IS NOT A UNICODE CODE POINT"), "AND ONE BELOW ZERO")
+    Assert(Refuses(g, "{ 1.5 } FROMCODES", "IS NOT A UNICODE CODE POINT"), "AND A FRACTIONAL ONE")
     Rem The one refusal in this file with no builtin counterpart. The
     Rem builtin takes an ARRAY OF NUMBER and cannot be handed anything
     Rem else; a list at a keyboard can hold any cell at all.
@@ -352,7 +352,7 @@ Def Main()
     Print("--- NETALLOWED, the one socket word that answers instead of aborting ---")
     Rem The suite runs without --allow-net, so the answer here is False.
     Rem What is being asserted is not which answer it gives but that it
-    Rem GIVES one: every other TCP builtin aborts when the network is off,
+    Rem GIVES one: every other TCP builtin aborts when net is not granted,
     Rem and a seed that could not tell "no network" from "no answer"
     Rem without ending the run could not check at all.
     Assert(Text(Ran(s0, "NETALLOWED")) = "False", "NETALLOWED ANSWERS FALSE IN A MILL STARTED WITHOUT --ALLOW-NET")

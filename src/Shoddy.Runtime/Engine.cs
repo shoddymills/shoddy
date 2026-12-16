@@ -22,31 +22,55 @@ public sealed partial class Engine
 {
     readonly List<Value> Stk = new();
     readonly FileStream?[] files = new FileStream?[16];
-    // Scribblers reached by SLOT NUMBER rather than as a value on the
-    // stack. A SCRIBBLER is its own Value kind, so unlike a file or a
-    // socket it cannot be carried by a number — which is exactly what a
-    // reckoner seed needs, since a resource held in reckoner's named
-    // table is found again by an integer the binding carries. These three
-    // slots-and-numbers words exist for that and nothing else; a program
-    // uses the ordinary SCRIBBLER* family with the value in hand.
-    // A null slot IS the free slot, so there is no parallel "in use"
-    // array to fall out of step with this one.
-    readonly Value?[] scribs = new Value?[16];
+    // The full path of the file in each slot of files, so that a path
+    // already open is refused on every platform alike.
+    readonly string?[] filePaths = new string?[16];
+
+    // ---- handles ----
+    // A handle number is never used twice in a run, and each knows its
+    // kind. A number names a slot in files or socks while its handle is
+    // open; once closed, the number is kept so that a later use of it
+    // stops with "handle N is closed" and can never reach a file or a
+    // socket opened since in the same slot. A socket is a listener or a
+    // connection, and a word that takes one stops when given the other.
+    enum HandleKind { File, Listener, Connection }
+    readonly Dictionary<int, (HandleKind Kind, int Slot)> liveHandles = new();
+    readonly HashSet<int> closedHandles = new();
+    int nextHandle = 1;
+    // The windows this program holds open, one slot each. Every window
+    // takes a slot, from SCRIBBLEROPEN or TRYSCRIBBLEROPEN, so the limit
+    // of ScribblerHandle.MaxOpen is one count for both. A slot is free
+    // when it is empty or its window is closed, by the program or by the
+    // user, so a window the user shut gives its slot back.
+    //
+    // The slot number is also how a reckoner seed reaches a window: a
+    // SCRIBBLER is its own Value kind, so unlike a file or a socket it
+    // cannot be carried by a number, and a resource held in reckoner's
+    // named table is found again by an integer the binding carries.
+    // SCRIBBLEROF and SCRIBBLERSHUT exist for that and nothing else.
+    readonly Value?[] scribs = new Value?[ScribblerHandle.MaxOpen];
     readonly Socket?[] socks = new Socket?[16];   // TCP: connected sockets and listeners share the table
-    // The network is a gated capability — off unless the mill was armed
-    // with --allow-net (which sets SHODDY_ALLOW_NET=1 in the environment,
-    // so a standalone woven exe honors the same switch). Read once at
-    // construction: policy is fixed for the life of a run.
-    readonly bool netOK = Environment.GetEnvironmentVariable("SHODDY_ALLOW_NET") == "1";
-    // The filesystem is gated the same way, and read at the same moment.
-    // Null unless a host set SHODDY_FILE_ROOT, in which case NO file word
+    // What this run may reach, fixed when the engine is made: see Grants.
+    // The launcher or the host gives them, and nothing else changes them.
+    readonly Grants grants;
+    readonly bool netOK;
+    readonly bool fileOK;
+    // True when a capability other than the network is withheld, so the
+    // check at the top of Builtin costs nothing when none is. The network
+    // words check for themselves (RequireNet), because `mill run`
+    // withholds the network by default.
+    readonly bool withheld;
+    // Null unless the host gave a file root, in which case NO file word
     // may reach outside that directory — see FileRoot, and PopPath below,
-    // which is the one door every path in this file goes through. Null is
-    // `mill run`'s case and means the runtime behaves exactly as it always
-    // has.
-    readonly string? fileRoot = FileRoot.Of(Environment.GetEnvironmentVariable(FileRoot.Variable));
-    const int ConnectTimeoutMs = 10_000;          // TCPCONNECT: bounded handshake wait
+    // which is the one door every path in this file goes through.
+    readonly FileRoot? fileRoot;
+    readonly int connectTimeoutMs = 10_000;       // TCPCONNECT: bounded handshake wait
     const int SendPollMicros = 5_000_000;         // TCPSEND: bounded wait for a full send buffer to drain
+    // TRYTCPREQUEST: the one deadline for the whole conversation.
+    readonly int netDeadlineMs = 30_000;
+    // The bytes a text receive took that begin a character whose other
+    // bytes have not arrived, kept for the next receive on the slot.
+    readonly byte[]?[] partial = new byte[]?[16];
 
     /// <summary>The stack every launcher gives a Shoddy program: `mill
     /// run` and `mill dap`, a woven program's own Main, the hosting
@@ -55,7 +79,8 @@ public sealed partial class Engine
     /// committed only as recursion deepens, so an ordinary program pays
     /// nothing for it; a non-tail recursion millions deep returns instead
     /// of killing the process at the twenty thousand frames a 1 MB thread
-    /// allowed. Past it a CLR stack overflow is still a process kill.</summary>
+    /// allowed. Calls deeper than MaxCallDepth, or than this stack holds,
+    /// stop the program with a message (Deepen).</summary>
     public const int ProgramStackBytes = 1 << 30;
 
     // ---- TLS ---------------------------------------------------------
@@ -78,26 +103,85 @@ public sealed partial class Engine
     // on using plain sockets on the loopback. Both keep their own truth.
     readonly SslStream?[] tls = new SslStream?[16];
     readonly bool[] tlsEof = new bool[16];        // a Read returned 0 — the peer closed
-    // Test hook, not a feature: accept any certificate. Read once at
-    // construction like netOK, has no mill flag, and NetTests is its only
-    // intended consumer.
-    readonly bool tlsInsecure = Environment.GetEnvironmentVariable("SHODDY_TLS_INSECURE") == "1";
     const int TlsHandshakeTimeoutMs = 10_000;     // TCPSECURE: a handshake is a connect
-    const int TlsReadTimeoutMs = 30_000;          // TCPRECV secured: a slow API is normal, a hung one must still die
-    Random rnd = new();   // reassigned by SEED for reproducible runs
+    readonly int tlsReadTimeoutMs = 30_000;       // TCPRECV secured: a slow API is normal, a hung one must still die
+    Xoshiro rnd = new();   // reassigned by SEED for reproducible runs
+
+    /// <summary>The items Shuffle and Sample have moved, counted so that
+    /// a test can prove the work is linear in the length.</summary>
+    public long ItemsMoved { get; private set; }
     readonly TextWriter O;
     readonly TextReader In;
+    /// <summary>The reader behind InKey, made on its first use. Once it
+    /// reads input that is not the live console, Input and InputLine read
+    /// through it too, so no character is read twice or lost.</summary>
+    KeyReader? keys;
 
-    static readonly Encoding Bytes = Encoding.Latin1;   // 1 char = 1 byte
+    /// <summary>True when In is the live console, which a person types at.</summary>
+    bool LiveConsole => ReferenceEquals(In, Console.In) && !Console.IsInputRedirected;
+
+    /// <summary>Where Input and InputLine read their lines.</summary>
+    TextReader Lines => keys is { Live: false } ? keys : In;
+
+    /// <summary>A line of input, stopping the program when the input is
+    /// not valid UTF-8.</summary>
+    string? LineOfInput(int line, string w)
+    {
+        try { return Lines.ReadLine(); }
+        catch (DecoderFallbackException) { throw Die(line, $"{w}: the input is not valid UTF-8 text"); }
+    }
+
+    /// <summary>For a launcher whose process is the program: the console
+    /// reads and writes UTF-8, with no byte order mark, and input that is
+    /// not valid UTF-8 stops the word that reads it.</summary>
+    public static void Utf8Console()
+    {
+        try { Console.OutputEncoding = new UTF8Encoding(false); } catch (IOException) { }
+        try { Console.InputEncoding = Text.Utf8; } catch (IOException) { }
+    }
+
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     readonly string[] progArgs;
 
-    public Engine(TextWriter? output = null, TextReader? input = null, string[]? args = null)
+    /// <summary>An engine writing to <paramref name="output"/> and reading
+    /// <paramref name="input"/> (the console when null), with the
+    /// program's own arguments, and the grants given, or
+    /// <see cref="Grants.Process"/> when none are.</summary>
+    public Engine(TextWriter? output = null, TextReader? input = null, string[]? args = null,
+                  Grants? grants = null)
     {
         O = output ?? Console.Out;
         In = input ?? Console.In;
         progArgs = args ?? Array.Empty<string>();
+        this.grants = grants ?? Grants.Process;
+        netOK = this.grants.Has("net");
+        fileOK = this.grants.Has("file");
+        withheld = Grants.Names.Any(c => c != "net" && !this.grants.Has(c));
+        fileRoot = this.grants.Root;
+        if (OwnsProcess) owner = this;
+    }
+
+    /// <summary>The grants this engine was made with.</summary>
+    public Grants Granted => grants;
+
+    /// <summary>Whether a server's certificate is accepted: the system
+    /// trusts it, or the only fault is its chain and the chain builds to
+    /// a root the grants add. A name that does not match is never
+    /// accepted, and nothing turns the check off.</summary>
+    bool CertificateOk(X509Certificate? cert, SslPolicyErrors errors)
+    {
+        if (errors == SslPolicyErrors.None) return true;
+        if (errors != SslPolicyErrors.RemoteCertificateChainErrors || cert == null
+            || grants.TrustedRoots.Count == 0)
+            return false;
+        using var leaf = X509CertificateLoader.LoadCertificate(cert.GetRawCertData());
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        foreach (X509Certificate2 root in grants.TrustedRoots)
+            chain.ChainPolicy.CustomTrustStore.Add(root);
+        return chain.Build(leaf);
     }
 
     static ShoddyError Die(int line, string msg) => new(line, msg);
@@ -153,22 +237,26 @@ public sealed partial class Engine
     /// twins use PopPathOr and answer their own refusal.
     ///
     /// With no root this is PopStr and nothing else.</summary>
-    string PopPath(int line, string w)
+    string PopPath(int line, string w, out string asked)
     {
-        string asked = PopStr(line, w);
-        return FileRoot.Contain(fileRoot, asked)
+        asked = PopStr(line, w);
+        if (fileRoot is null) return asked;
+        return fileRoot.Contain(asked)
             ?? throw Die(line, $"{w}: '{asked}' is outside the file root");
     }
 
-    /// <summary>PopPath for the words that report rather than abort:
-    /// null when the path escapes, with what was asked for handed back
-    /// so the refusal can name it. Each caller answers in its own shape
-    /// — a Result, a Boolean — which is why this cannot be one helper
-    /// with the refusal built in.</summary>
-    string? PopPathOr(int line, string w, out string asked)
+    /// <summary>PopPath for the guarded words, which report rather than
+    /// stop: null when files are not granted or the path escapes the
+    /// root, with what was asked for and the reason handed back so the
+    /// refusal can name them. Each caller answers in its own shape — a
+    /// Result, a Boolean — which is why this cannot be one helper with
+    /// the refusal built in.</summary>
+    string? PopPathOr(int line, string w, out string asked, out string why)
     {
         asked = PopStr(line, w);
-        return FileRoot.Contain(fileRoot, asked);
+        if (!fileOK) { why = Grants.Reason("file"); return null; }
+        why = "OUTSIDE THE FILE ROOT";
+        return fileRoot is null ? asked : fileRoot.Contain(asked);
     }
 
     public bool PopBool(int line, string who)
@@ -221,6 +309,64 @@ public sealed partial class Engine
     }
 
     static bool IsWhole(double d) => d == Math.Floor(d) && !double.IsInfinity(d);
+
+    // ---- whole numbers, positions, counts and finite answers ----------
+    // Every argument that must be a whole number comes through here. A
+    // fraction stops the program, and nothing is ever cut or rounded to
+    // fit. Milliseconds and frequencies are not whole numbers and do not
+    // come through here.
+
+    /// <summary>A whole number from an argument, or a stop that names the
+    /// word and shows the value.</summary>
+    static double WholeArg(double d, int line, string w)
+    {
+        if (!IsWhole(d)) throw Die(line, $"{w} needs a whole number, got {Format.Num(d)}");
+        return d;
+    }
+
+    /// <summary>A whole number as an int. A value past the ends of an int
+    /// is held at the end, so the range check that follows refuses it.</summary>
+    static int IntArg(double d, int line, string w)
+    {
+        WholeArg(d, line, w);
+        return d >= int.MaxValue ? int.MaxValue : d <= int.MinValue ? int.MinValue : (int)d;
+    }
+
+    int PopInt(int line, string w) => IntArg(PopNum(line, w), line, w);
+
+    /// <summary>A position, counted from 1.</summary>
+    static int PosArg(double d, int line, string w)
+    {
+        int k = IntArg(d, line, w);
+        if (d < 1) throw Die(line, $"{w}: position {Format.Num(d)} is below 1");
+        return k;
+    }
+
+    /// <summary>A count: whole, and not negative.</summary>
+    static int CountArg(double d, int line, string w)
+    {
+        int n = IntArg(d, line, w);
+        if (d < 0) throw Die(line, $"{w}: count {Format.Num(d)} is negative");
+        return n;
+    }
+
+    /// <summary>A colour channel: whole, from 0 to 255.</summary>
+    byte PopChannel(int line, string w)
+    {
+        double d = WholeArg(PopNum(line, w), line, w);
+        if (d < 0 || d > 255) throw Die(line, $"{w}: {Format.Num(d)} is outside 0 to 255");
+        return (byte)d;
+    }
+
+    static ShoddyError TooLarge(int line, string w) => Die(line, $"{w}: the result is too large");
+
+    /// <summary>A Number is always finite. An answer that is infinite or
+    /// not a number stops the program, and the message names the word.</summary>
+    void PushFinite(double r, int line, string w)
+    {
+        if (!double.IsFinite(r)) throw Die(line, $"the answer of {w} is not a finite number");
+        PushNum(r);
+    }
 
     /// <summary>A number as one byte: whole, from 0 to 255.</summary>
     static byte ByteOf(double d, int line, string w)
@@ -309,9 +455,16 @@ public sealed partial class Engine
 
     /// <summary>Execute a quotation value: its body closure, or (for a
     /// constructed list) push each item.</summary>
-    public void CallQuot(Value f)
+    public void CallQuot(Value f, int line = 0)
     {
-        if (f.Body != null) { f.Body(); return; }
+        if (f.Body != null)
+        {
+            Deepen(line);
+            f.Body();
+            if (next != null) Land();
+            depth--;
+            return;
+        }
         for (Cell c = f.List!; c.Length > 0; c = c.Tail!)
         {
             QItem it = c.Head!;
@@ -319,6 +472,100 @@ public sealed partial class Engine
             else it.Act!();
         }
     }
+
+    // ---- jumps ---------------------------------------------------------
+    // A call in tail position is a jump. The body that makes it hands
+    // over the function to run next and returns, with the arguments left
+    // on the value stack. The nearest caller that waits for a result, the
+    // entry of a Def or CallQuot, then runs what was handed over, and
+    // whatever that hands over in turn. So a loop written as tail calls
+    // uses no stack, whether a call goes to a Def, into a compiled
+    // machine, or through CALL or IFTE.
+
+    // What runs next: an Action<Engine> for the body of a Def, an Action
+    // for the body of a quotation, null when nothing was handed over.
+    object? next;
+
+    /// <summary>Has a body handed over a function to run next?</summary>
+    public bool Jumping => next != null;
+
+    /// <summary>A tail call by name: the body of the Def, or the entry
+    /// of a machine's word, runs next.</summary>
+    public void JumpTo(Action<Engine> def) => next = def;
+
+    /// <summary>Run what was handed over, until nothing is.</summary>
+    public void Land()
+    {
+        while (next != null)
+        {
+            object n = next;
+            next = null;
+            if (n is Action<Engine> def) def(this);
+            else ((Action)n)();
+        }
+    }
+
+    /// <summary>CALL in tail position.</summary>
+    public void JumpCall(int line) => JumpInto(PopFunc(line, "CALL"), line);
+
+    /// <summary>IFTE in tail position.</summary>
+    public void JumpIfte(int line)
+    {
+        Value fe = PopFunc(line, "IFTE"), te = PopFunc(line, "IFTE");
+        bool c = PopBool(line, "IFTE");
+        JumpInto(c ? te : fe, line);
+    }
+
+    void JumpInto(Value f, int line)
+    {
+        if (f.Body != null) next = f.Body;
+        else CallQuot(f, line);     // a list of items: each is pushed or run here
+    }
+
+    /// <summary>How many calls may be waiting for a result at once. A
+    /// jump is not a call and does not count.</summary>
+    public const int MaxCallDepth = 2_500_000;
+
+    int depth;
+
+    /// <summary>Set by a launcher whose process is the program: `mill
+    /// run` and a woven program's own Main. There, calls that went too
+    /// deep end the process with the message and exit code of any other
+    /// stop, at once. Unwinding millions of frames takes .NET minutes,
+    /// and nothing is left to run after them. A host that runs a program
+    /// inside its own process leaves this off and gets the stop as a
+    /// ShoddyError, as it gets every other.</summary>
+    public static bool OwnsProcess;
+
+    /// <summary>The entry of each Def and each quotation makes this check
+    /// as it starts, and calls <see cref="Rise"/> as it ends. A run of
+    /// ordinary calls deeper than the limit, or one that has used the
+    /// stack, stops the program here, while there is still room to say
+    /// so. <paramref name="file"/> is the file of the Def entered, when
+    /// that is not the program's own file.</summary>
+    public void Deepen(int line, string? file = null)
+    {
+        if (depth >= MaxCallDepth ||
+            !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            ShoddyError deep = Die(line, "the calls went too deep");
+            if (file != null) deep = deep.In(file);
+            if (OwnsProcess && Sink == null)
+            {
+                O.Flush();
+                Console.Out.Flush();
+                string at = line <= 0 ? "" : file == null ? $" (line {line})" : $" ({file}:{line})";
+                Console.Error.WriteLine("ERROR" + at + ": " + deep.Message);
+                CloseAll();
+                Environment.Exit(1);
+            }
+            throw deep;
+        }
+        depth++;
+    }
+
+    /// <summary>A call that <see cref="Deepen"/> counted has ended.</summary>
+    public void Rise() => depth--;
 
     /// <summary>One item's value: a value item as it is; a code item run
     /// on its own, which must leave exactly one value.</summary>
@@ -350,38 +597,37 @@ public sealed partial class Engine
             yield return ItemValue(c.Head!, line, who);
     }
 
-    /// <summary>Selection without replacement, drawing exactly as
-    /// random.shoddy's Shuffle and Sample did when they were Defs: k is
-    /// RandomInt(1, remaining) from Rnd and the k-th remaining item is
-    /// taken, so a seeded run answers the permutation it always did.</summary>
+    /// <summary>Selection without replacement, as the spec states it: the
+    /// items go into an array of m, and for each place i from 0 the item
+    /// at i + Floor(Rnd * (m - i)) is swapped into place i. Shuffle fills
+    /// every place and Sample the first n, so a sample is the start of the
+    /// shuffle the same seed gives. Each item is moved a fixed number of
+    /// times, so the work is linear.</summary>
     List<Value> Draw(Value l, int n, int line, string who)
     {
-        var remaining = new List<Value>(SeqValues(l, line, who));
-        var picks = new List<Value>(Math.Min(n, remaining.Count));
-        while (n > 0 && remaining.Count > 0)
+        var a = new List<Value>(SeqValues(l, line, who));
+        int m = a.Count, k = Math.Min(n, m);
+        ItemsMoved += m;
+        for (int i = 0; i < k; i++)
         {
-            int k = (int)(1 + Math.Floor(rnd.NextDouble() * remaining.Count));
-            picks.Add(remaining[k - 1]);
-            remaining.RemoveAt(k - 1);
-            n--;
+            int j = i + (int)Math.Floor(rnd.NextDouble() * (m - i));
+            (a[i], a[j]) = (a[j], a[i]);
+            ItemsMoved += 2;
         }
-        return picks;
+        if (k < m) a.RemoveRange(k, m - k);
+        return a;
     }
-
-    /// <summary>A count argument as the Defs these builtins replaced read
-    /// it: a recursion that stopped at n &lt;= 0 and took one per step
-    /// took the ceiling of a fraction, and nothing at all below one.</summary>
-    static int CountOf(double d) =>
-        d <= 0 ? 0 : d >= int.MaxValue ? int.MaxValue : (int)Math.Ceiling(d);
 
     /// <summary>Build a new list (quotation-kind sequence) of values.</summary>
     static Value NewValueList(IReadOnlyList<Value> vals, int line) =>
         Value.OfList(Cell.FromValues(vals));
 
-    /// <summary>A quotation literal: its items as the weave built them, the
-    /// site as its identity, the whole body as one closure.</summary>
-    public void PushCQuot(object id, QItem[] items, Action? body) =>
-        Push(Value.OfCQuot(id, Cell.FromItems(items), body));
+    /// <summary>A quotation literal: its items as the weave built them, a
+    /// new identity, and the whole body as one closure. Each evaluation of
+    /// a Fn or a section is a function of its own, so two of them are never
+    /// equal, whatever they captured, and each equals itself.</summary>
+    public void PushCQuot(QItem[] items, Action? body) =>
+        Push(Value.OfCQuot(new object(), Cell.FromItems(items), body));
 
     /// <summary>Push a freshly-constructed list of values — the woven
     /// form of a <c>{ ... }</c> list literal (new identity per run).</summary>
@@ -512,29 +758,150 @@ public sealed partial class Engine
         : e is UnauthorizedAccessException ? "ACCESS DENIED"
         : "UNREADABLE";
 
+    /// <summary>The reason a guarded write reports, from the same kind of
+    /// closed set as <see cref="ReadWhy"/>.</summary>
+    static string WriteWhy(Exception e, string path) =>
+        Directory.Exists(path) ? "IS A DIRECTORY"
+        : e is DirectoryNotFoundException ? "NO SUCH FOLDER"
+        : e is UnauthorizedAccessException ? "ACCESS DENIED"
+        : "UNWRITABLE";
+
     // ---- binary random-access files ----
 
-    FileStream BinHandle(double h, int line, string w)
+    /// <summary>A new handle number for a slot of the given kind.</summary>
+    int Issue(HandleKind kind, int slot)
     {
-        int k = (int)h;
-        if (k < 1 || k > files.Length || files[k - 1] == null)
-            throw Die(line, $"{w}: {k} is not an open file handle");
-        return files[k - 1]!;
+        int h = nextHandle++;
+        liveHandles[h] = (kind, slot);
+        return h;
+    }
+
+    /// <summary>The slot an open handle of this kind names, or a stop that
+    /// says why it names none: the wrong kind, closed, or never given.</summary>
+    int SlotOf(double hd, HandleKind kind, int line, string w) => SlotWhere(hd, line, w, kind, kind);
+
+    /// <summary>The slot of an open socket, a listener or a connection.</summary>
+    int SockSlotOf(double hd, int line, string w) =>
+        SlotWhere(hd, line, w, HandleKind.Listener, HandleKind.Connection);
+
+    int SlotWhere(double hd, int line, string w, HandleKind a, HandleKind b)
+    {
+        int h = IntArg(hd, line, w);
+        if (liveHandles.TryGetValue(h, out var e))
+        {
+            string want = a == b ? Noun(a) : "socket handle";
+            if (e.Kind != a && e.Kind != b)
+                throw Die(line, $"{w} needs a {want}, got a {Noun(e.Kind)}");
+            return e.Slot;
+        }
+        if (closedHandles.Contains(h)) throw Die(line, $"{w}: handle {h} is closed");
+        throw a == HandleKind.File
+            ? Die(line, $"{w}: {h} is not an open file handle")
+            : Die(line, $"{w}: {h} is not an open socket handle");
+    }
+
+    static string Noun(HandleKind k) => k switch
+    {
+        HandleKind.File => "file handle",
+        HandleKind.Listener => "listener",
+        _ => "connection",
+    };
+
+    /// <summary>A handle closed: its number is never used again.</summary>
+    void Retire(int h)
+    {
+        liveHandles.Remove(h);
+        closedHandles.Add(h);
+    }
+
+    /// <summary>The handle number of a file slot, open or not.</summary>
+    FileStream BinHandle(double h, int line, string w) => files[SlotOf(h, HandleKind.File, line, w)]!;
+
+    /// <summary>A file the program may only read stops a word that writes.</summary>
+    FileStream BinWritable(double h, int line, string w)
+    {
+        FileStream f = BinHandle(h, line, w);
+        if (!f.CanWrite) throw Die(line, $"{w}: the file is read-only");
+        return f;
+    }
+
+    /// <summary>Two spellings of one file name the same file where the
+    /// volume compares names without case, as macOS and Windows do.</summary>
+    static readonly StringComparer PathNames =
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>Whether the program already has this file open.</summary>
+    bool IsOpen(string path)
+    {
+        string full = Path.GetFullPath(path);
+        foreach (string? p in filePaths)
+            if (p != null && PathNames.Equals(p, full)) return true;
+        return false;
+    }
+
+    /// <summary>Open a file for BOpen or TryBOpen: for reading and writing,
+    /// or for reading only when the program may read it and not write it.</summary>
+    static FileStream OpenBinary(string path, FileMode mode)
+    {
+        try
+        {
+            return new FileStream(path, mode, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (UnauthorizedAccessException) when (File.Exists(path))
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+    }
+
+    /// <summary>Close every handle the run still has open, writing out what
+    /// was written to it. A run calls this when it ends, however it ends.
+    /// It may be called more than once.</summary>
+    public void CloseAll()
+    {
+        lock (liveHandles)
+        {
+            for (int k = 0; k < files.Length; k++)
+            {
+                FileStream? f = files[k];
+                if (f == null) continue;
+                try { f.Dispose(); } catch (Exception) { }
+                files[k] = null;
+                filePaths[k] = null;
+            }
+            for (int k = 0; k < socks.Length; k++)
+            {
+                if (tls[k] is SslStream sec) { try { sec.Dispose(); } catch (Exception) { } tls[k] = null; }
+                if (socks[k] is Socket sk)
+                {
+                    try { sk.Shutdown(SocketShutdown.Both); } catch (Exception) { }
+                    try { sk.Dispose(); } catch (Exception) { }
+                    socks[k] = null;
+                }
+                tlsEof[k] = false;
+                partial[k] = null;
+            }
+            foreach (int h in liveHandles.Keys) closedHandles.Add(h);
+            liveHandles.Clear();
+        }
+    }
+
+    /// <summary>The engine of the run whose process this is, closed when the
+    /// process ends by a signal from its host. Set by <see cref="CloseOnExit"/>.</summary>
+    static Engine? owner;
+
+    /// <summary>For a launcher whose process is the program: close every
+    /// handle of the run when the process is told to end.</summary>
+    public static void CloseOnExit()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => owner?.CloseAll();
+        Console.CancelKeyPress += (_, _) => owner?.CloseAll();
     }
 
     // ---- TCP/IP sockets ----
 
-    // A socket handle is a 1-based index into socks, exactly like a file
-    // handle. A slot holds either a listener (from TCPLISTEN) or a
-    // connected socket (from TCPCONNECT / TCPACCEPT); both are raw Sockets,
-    // so one table and one validator serve both roles.
-    Socket SockHandle(double h, int line, string w)
-    {
-        int k = (int)h;
-        if (k < 1 || k > socks.Length || socks[k - 1] == null)
-            throw Die(line, $"{w}: {k} is not an open socket handle");
-        return socks[k - 1]!;
-    }
+    // A slot of socks holds either a listener (from TCPLISTEN) or a
+    // connection (from TCPCONNECT, TRYTCPCONNECT or TCPACCEPT). Both are
+    // raw Sockets in one table, and the handle's kind tells them apart.
 
     int SockSlot(int line, string w)
     {
@@ -545,14 +912,9 @@ public sealed partial class Engine
 
     void RequireNet(int line, string w)
     {
-        if (!netOK)
-            throw Die(line, $"{w}: the network is off. Start the mill with --allow-net");
+        if (!netOK) throw Die(line, grants.Refusal(w, "net"));
     }
 
-    /// <summary>TRYTCPCONNECT's Err, in the shape TRYREADFILE and TRYBOPEN
-    /// already established: one sentence naming what could not be reached
-    /// and a reason from a closed set. At is 0 — a failure to connect has
-    /// no position in anything.</summary>
     /// <summary>An Err carrying one sentence and no position, for the
     /// guarded words whose failure has nowhere in anything to point at.</summary>
     void PushErrAt(string why) =>
@@ -560,22 +922,50 @@ public sealed partial class Engine
 
     /// <summary>The slot a scribbler number names, or death. Only a seed
     /// holding its own binding reaches this.</summary>
+    /// <summary>The first free window slot, or -1 when all are in use.</summary>
+    int FreeScribSlot()
+    {
+        for (int i = 0; i < scribs.Length; i++)
+            if (scribs[i] is not { } v || v.Scribbler!.Closed) return i;
+        return -1;
+    }
+
+    /// <summary>Why a window cannot be opened at this size, or null when
+    /// it can. Window and Try forms share the reasons.</summary>
+    static string? WindowSizeFault(int wid, int hgt, bool forTry) =>
+        wid < 1 || hgt < 1
+            ? forTry ? $"{wid}x{hgt} IS SMALLER THAN 1x1" : $"size must be at least 1x1, got {wid}x{hgt}"
+        : wid > ScribblerHandle.MaxSide || hgt > ScribblerHandle.MaxSide
+            ? forTry ? $"{wid}x{hgt} IS LARGER THAN {ScribblerHandle.MaxSide}x{ScribblerHandle.MaxSide}"
+                     : $"size must be at most {ScribblerHandle.MaxSide}x{ScribblerHandle.MaxSide}, got {wid}x{hgt}"
+        : null;
+
+    /// <summary>Make the window, fill in its buffer and count it open.
+    /// Null when there is no display.</summary>
+    static ScribblerHandle? MakeWindow(Func<int, int, ScribblerHandle> make, int wid, int hgt)
+    {
+        ScribblerHandle h;
+        try
+        {
+            h = make(wid, hgt);                 // blocks until the window exists
+        }
+        catch (NoDisplayException)
+        {
+            return null;
+        }
+        h.Width = wid; h.Height = hgt;
+        if (h.Pixels.Length != wid * hgt * 4) h.Pixels = new byte[wid * hgt * 4];
+        Interlocked.Increment(ref ScribblerRegistry.OpenCount);
+        return h;
+    }
+
     int ScribSlot(double n, int line, string w)
     {
-        int k = (int)n;
+        int k = IntArg(n, line, w);
         if (k < 1 || k > scribs.Length || scribs[k - 1] == null)
             throw Die(line, $"{w}: {k} is not an open scribbler");
         return k - 1;
     }
-
-    /// <summary>Why a whole request failed, as a short phrase from a
-    /// closed set — never the platform's socket or TLS text, which varies
-    /// by OS and by locale and would make a golden test unwritable. The
-    /// TLS cases are told apart from the plain ones because they are the
-    /// two a caller can actually act on differently: a name that does not
-    /// match its certificate is a typo in the host, and a refused
-    /// connection is a port.</summary>
-    static string RequestWhy(Exception e) => RequestWhyOf(Unwrap(e));
 
     /// <summary>ConnectAsync(...).Wait(...) and AuthenticateAsClientAsync
     /// both surface their real fault inside an AggregateException, so the
@@ -587,15 +977,10 @@ public sealed partial class Engine
             ? ag.Flatten().InnerExceptions[0]
             : e;
 
-    static string RequestWhyOf(Exception e) =>
-        e is AuthenticationException ? "TLS HANDSHAKE FAILED (WRONG HOST NAME, OR AN UNTRUSTED CERTIFICATE)"
-        : e is SocketException se && se.SocketErrorCode == SocketError.TimedOut ? "TIMED OUT"
-        : e is SocketException sh && (sh.SocketErrorCode == SocketError.HostNotFound
-                                      || sh.SocketErrorCode == SocketError.NoData) ? "NO SUCH HOST"
-        : e is SocketException ? "REFUSED"
-        : e is IOException ? "THE CONNECTION BROKE PART WAY THROUGH"
-        : "UNREACHABLE";
-
+    /// <summary>TRYTCPCONNECT's and TRYTCPREQUEST's Err, in the shape
+    /// TRYREADFILE and TRYBOPEN already established: one sentence naming
+    /// what could not be reached and a reason from a closed set. At is 0:
+    /// a failure to connect has no position in anything.</summary>
     void PushConnErr(string host, int port, string why) =>
         Push(Value.OfRec(Prelude.Err, new[]
         {
@@ -607,6 +992,11 @@ public sealed partial class Engine
     /// Returns true if the word was handled.</summary>
     public bool Builtin(string w, int line)
     {
+        // A plain word whose capability is not granted stops here, before
+        // it touches anything. A guarded word answers for itself.
+        if (withheld && Grants.CapabilityOf(w) is string cap && !grants.Has(cap)
+            && !Grants.Guarded.Contains(w))
+            throw Die(line, grants.Refusal(w, cap));
         switch (w)
         {
             /* ---- stack shuffling ---- */
@@ -620,14 +1010,14 @@ public sealed partial class Engine
             case "DEPTH": PushNum(Stk.Count); return true;
 
             /* ---- arithmetic ---- */
-            case "+": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a + b); return true; }
-            case "-": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a - b); return true; }
-            case "*": { double b = PopNum(line, w), a = PopNum(line, w); PushNum(a * b); return true; }
+            case "+": { double b = PopNum(line, w), a = PopNum(line, w); PushFinite(a + b, line, w); return true; }
+            case "-": { double b = PopNum(line, w), a = PopNum(line, w); PushFinite(a - b, line, w); return true; }
+            case "*": { double b = PopNum(line, w), a = PopNum(line, w); PushFinite(a * b, line, w); return true; }
             case "/":
             {
                 double b = PopNum(line, w), a = PopNum(line, w);
                 if (b == 0) throw Die(line, "division by zero");
-                PushNum(a / b); return true;
+                PushFinite(a / b, line, w); return true;
             }
             case "MOD":
             {
@@ -637,11 +1027,18 @@ public sealed partial class Engine
             }
             case "WRAP":
             {
-                // Floored modulo: result carries the divisor's sign, so
-                // Wrap(-10, 360) is 350, not -10 — angle and index wrapping.
+                // Floored modulo: the answer carries the divisor's sign, so
+                // Wrap(-10, 360) is 350, not -10, for angles and indexes.
+                // The remainder is exact. Adding the divisor to a tiny
+                // negative remainder can round up to the divisor itself,
+                // which is outside the range, so that case takes the
+                // nearest Number inside it.
                 double b = PopNum(line, w), a = PopNum(line, w);
                 if (b == 0) throw Die(line, "WRAP: division by zero");
-                PushNum(a - b * Math.Floor(a / b)); return true;
+                double r = a % b;
+                if (r != 0 && (r < 0) != (b < 0)) r += b;
+                if (r == b) r = b > 0 ? Math.BitDecrement(b) : Math.BitIncrement(b);
+                PushNum(r); return true;
             }
             case "NEGATE": PushNum(-PopNum(line, w)); return true;
             case "ABS": PushNum(Math.Abs(PopNum(line, w))); return true;
@@ -684,7 +1081,12 @@ public sealed partial class Engine
             }
             case "FLOOR": PushNum(Math.Floor(PopNum(line, w))); return true;
             case "CEIL": PushNum(Math.Ceiling(PopNum(line, w))); return true;
-            case "ROUND": PushNum(Math.Floor(PopNum(line, w) + 0.5)); return true;   // half-up
+            case "ROUND":                       // half-up: the nearest whole number, and a half goes up
+            {
+                double a = PopNum(line, w), f = Math.Floor(a);
+                PushNum(a - f >= 0.5 ? f + 1 : f);   // a - f is exact, so no sum rounds the wrong way
+                return true;
+            }
             case "FIX": PushNum(Math.Truncate(PopNum(line, w))); return true;   // toward zero, unlike FLOOR
             case "^":
             {
@@ -711,7 +1113,7 @@ public sealed partial class Engine
                 PushNum(Math.Acos(a)); return true;
             }
             case "TANH": PushNum(Math.Tanh(PopNum(line, w))); return true;   // saturates to ±1, never overflows
-            case "EXP": PushNum(Math.Exp(PopNum(line, w))); return true;
+            case "EXP": PushFinite(Math.Exp(PopNum(line, w)), line, w); return true;
             case "LOG":
             {
                 double a = PopNum(line, w);
@@ -726,13 +1128,13 @@ public sealed partial class Engine
             }
             case "PI": PushNum(Math.PI); return true;
             case "RND": PushNum(rnd.NextDouble()); return true;   // ( -- x ), in [0,1)
-            case "SEED": rnd = new Random((int)PopNum(line, w)); return true;   // ( n -- ) reproducible RND
+            case "SEED": rnd = new Xoshiro(PopNum(line, w)); return true;   // ( n -- ) reproducible RND, any Number
 
             /* ---- special functions (stats CDFs; not in System.Math) ---- */
-            case "ERF":                         // ( x -- erf(x) ), odd, range (-1,1)
+            case "ERF":                         // ( x -- erf(x) ), odd, from -1 to 1
             {
                 double x = PopNum(line, w);
-                double p = GammaP(0.5, x * x);  // erf(|x|) = P(1/2, x^2)
+                double p = Math.Abs(x) > 6 ? 1 : GammaP(0.5, x * x, line, w);   // erf(|x|) = P(1/2, x^2); 1 to the last bit past 6
                 PushNum(x >= 0 ? p : -p);
                 return true;
             }
@@ -741,7 +1143,7 @@ public sealed partial class Engine
                 double x = PopNum(line, w), a = PopNum(line, w);
                 if (a <= 0) throw Die(line, "GAMMAP: A must be positive");
                 if (x < 0) throw Die(line, "GAMMAP: X must be non-negative");
-                PushNum(GammaP(a, x));
+                PushNum(GammaP(a, x, line, w));
                 return true;
             }
             case "BETAI":                       // ( a b x -- I_x(a,b) ), regularized incomplete beta
@@ -749,7 +1151,7 @@ public sealed partial class Engine
                 double x = PopNum(line, w), bb = PopNum(line, w), aa = PopNum(line, w);
                 if (aa <= 0 || bb <= 0) throw Die(line, "BETAI: A and B must be positive");
                 if (x < 0 || x > 1) throw Die(line, "BETAI: X outside [0, 1]");
-                PushNum(BetaI(aa, bb, x));
+                PushNum(BetaI(aa, bb, x, line, w));
                 return true;
             }
 
@@ -763,23 +1165,30 @@ public sealed partial class Engine
             }
             case "INSTR":                       // ( s sub -- pos ), 0 if absent
             {
-                string subs = PopStr(line, w), s = PopStr(line, w);
+                string subs = PopStr(line, w);
+                Value sv = PopStrVal(line, w);
+                string s = sv.Str!;
                 if (subs.Length == 0) { PushNum(0); return true; }
-                PushNum(s.IndexOf(subs, StringComparison.Ordinal) + 1);
+                int at = s.IndexOf(subs, StringComparison.Ordinal);
+                PushNum(at < 0 ? 0 : Text.Index(s, at, sv.CpLength) + 1);
                 return true;
             }
             case "INSTRFROM":                   // ( s sub from -- pos ), 0 if absent
             {
                 double from = PopNum(line, w);
-                string subs = PopStr(line, w), s = PopStr(line, w);
+                string subs = PopStr(line, w);
+                Value sv = PopStrVal(line, w);
+                string s = sv.Str!;
+                int count = sv.CpLength;
                 if (from < 1 || from != Math.Floor(from))
                     throw Die(line, "INSTRFROM: start must be a whole number, at least 1");
                 // A start past the end is an ordinary answer — nothing occurs
                 // there — but IndexOf throws on it, so the guard is the answer
                 // and not tidiness. Ordinal to match INSTR above, without which
                 // InstrFrom(s, sub, 1) would disagree with Instr(s, sub).
-                if (subs.Length == 0 || from > s.Length) { PushNum(0); return true; }
-                PushNum(s.IndexOf(subs, (int)from - 1, StringComparison.Ordinal) + 1);
+                if (subs.Length == 0 || from > count) { PushNum(0); return true; }
+                int at = s.IndexOf(subs, Text.Offset(s, (int)from - 1, count), StringComparison.Ordinal);
+                PushNum(at < 0 ? 0 : Text.Index(s, at, count) + 1);
                 return true;
             }
 
@@ -801,7 +1210,7 @@ public sealed partial class Engine
                 double c;
                 if (a.T == VType.Num && b.T == VType.Num) c = a.Num - b.Num;
                 else if (a.T == VType.Str && b.T == VType.Str)
-                    c = string.CompareOrdinal(a.Str, b.Str);
+                    c = Text.Compare(a.Str!, b.Str!);
                 else throw Die(line, $"{w} expects two NUMBERs or two STRINGs");
                 PushBool(w switch { "<" => c < 0, ">" => c > 0, "<=" => c <= 0, _ => c >= 0 });
                 return true;
@@ -824,11 +1233,12 @@ public sealed partial class Engine
                 // Value.Str). Both operands are flat when the total is
                 // short, because a rope is only ever made above it.
                 Value b = PopStrVal(line, w), a = PopStrVal(line, w);
+                if ((long)a.StrLength + b.StrLength > Value.MaxStrLength) throw TooLarge(line, w);
                 if (a.StrLength + b.StrLength <= Value.RopeThreshold) PushStr(a.Str + b.Str);
                 else Push(Value.OfRope(a, b));
                 return true;
             }
-            case "LEN": PushNum(PopStrVal(line, w).StrLength); return true;
+            case "LEN": PushNum(PopStrVal(line, w).CpLength); return true;
             case "STR": PushStr(Format.Num(PopNum(line, w))); return true;
             case "VAL":
             {
@@ -844,63 +1254,78 @@ public sealed partial class Engine
                 string s = PopStr(line, w);
                 PushNum(Strtod(s, out double v) ? v : d); return true;
             }
+            // Every position and count below is in characters, that is code
+            // points. Text.Sub and Text.Offset index a string with no
+            // character above U+FFFF exactly as its units are.
             case "LEFT":
             {
-                int n = (int)PopNum(line, w);
-                string s = PopStr(line, w);
-                n = Math.Clamp(n, 0, s.Length);
-                PushStr(s[..n]); return true;
+                int n = CountArg(PopNum(line, w), line, w);
+                Value sv = PopStrVal(line, w);
+                int count = sv.CpLength;
+                n = Math.Min(n, count);
+                PushStr(Text.Sub(sv.Str!, 0, n, count)); return true;
             }
             case "RIGHT":
             {
-                int n = (int)PopNum(line, w);
-                string s = PopStr(line, w);
-                n = Math.Clamp(n, 0, s.Length);
-                PushStr(s[(s.Length - n)..]); return true;
+                int n = CountArg(PopNum(line, w), line, w);
+                Value sv = PopStrVal(line, w);
+                int count = sv.CpLength;
+                n = Math.Min(n, count);
+                PushStr(Text.Sub(sv.Str!, count - n, n, count)); return true;
             }
             case "MID":                         // ( s start len -- s' ), 1-based
             {
-                int n = (int)PopNum(line, w);
-                int start = (int)PopNum(line, w);
-                string s = PopStr(line, w);
-                if (start < 1) start = 1;
-                if (start > s.Length) { PushStr(""); return true; }
-                if (n < 0) n = 0;
-                if (start - 1 + n > s.Length) n = s.Length - (start - 1);
-                PushStr(s.Substring(start - 1, n)); return true;
+                int n = CountArg(PopNum(line, w), line, w);
+                int start = PosArg(PopNum(line, w), line, w);
+                Value sv = PopStrVal(line, w);
+                int count = sv.CpLength;
+                if (start > count) { PushStr(""); return true; }   // a run past the end is empty
+                if ((long)start - 1 + n > count) n = count - (start - 1);
+                PushStr(Text.Sub(sv.Str!, start - 1, n, count)); return true;
             }
-            case "CHR":
+            case "CHR":                         // ( n -- s ), one code point; 0 is the NUL character
             {
-                int c = (int)PopNum(line, w);
-                PushStr(c == 0 ? "" : ((char)c).ToString());   // NUL ends a C string
+                double c = PopNum(line, w);
+                if (!Text.IsCodePoint(c))
+                    throw Die(line, $"CHR: {Format.Num(c)} is not a Unicode code point");
+                PushStr(Text.Of((int)c));
                 return true;
             }
             case "ASC":
             {
                 string s = PopStr(line, w);
                 if (s.Length == 0) throw Die(line, "ASC of empty string");
-                PushNum(s[0]); return true;
+                PushNum(Text.At(s, 0)); return true;
             }
             case "CODES":                       // ( s -- arr ), total
             {
-                string s = PopStr(line, w);
-                var res = new Value[s.Length];
-                for (int i = 0; i < s.Length; i++) res[i] = Value.OfNum(s[i]);
+                Value sv = PopStrVal(line, w);
+                string s = sv.Str!;
+                var res = new Value[sv.CpLength];
+                int k = 0;
+                for (int i = 0; i < s.Length; k++)
+                {
+                    int cp = Text.At(s, i);
+                    res[k] = Value.OfNum(cp);
+                    i += cp > 0xFFFF ? 2 : 1;
+                }
                 Push(Value.OfArr(res)); return true;
             }
             case "CODEAT":                      // ( s k -- n ), 1-based
             {
                 double k = PopNum(line, w);
-                string s = PopStr(line, w);
+                Value sv = PopStrVal(line, w);
+                string s = sv.Str!;
+                int count = sv.CpLength;
                 // Two bounds, two messages. Below 1 is a counting mistake;
                 // past the end is a length mistake, and carries the length so
                 // the caller can see the off-by-one. MID clamps here instead,
                 // which is what puts the abort a word away from the mistake.
                 if (k < 1 || k != Math.Floor(k))
                     throw Die(line, "CODEAT: position must be a whole number, at least 1");
-                if (k > s.Length)
-                    throw Die(line, $"CODEAT: position {Format.Num(k)} is past the end of a {s.Length}-character string");
-                PushNum(s[(int)k - 1]); return true;
+                if (k > count)
+                    throw Die(line, $"CODEAT: position {Format.Num(k)} is past the end of a {count}-character string");
+                PushNum(Text.At(s, Text.Offset(s, (int)k - 1, count))); return true;
             }
             case "FROMCODES":                   // ( seq -- s ), the inverse of CODES
             {
@@ -910,27 +1335,22 @@ public sealed partial class Engine
                 {
                     if (v.T != VType.Num)
                         throw Die(line, $"{w} expects a NUMBER, got {Value.TypeName(v.T)}");
-                    // Checked before the cast, never after: (char) on a double
-                    // truncates and wraps silently, which is the bug CHR's own
-                    // 0..65535 refusal exists to prevent.
+                    // Checked before the cast, never after: a cast of a double
+                    // truncates and wraps silently.
                     if (v.Num != Math.Floor(v.Num))
                         throw Die(line, $"FROMCODES: code {Format.Num(v.Num)} is not a whole number");
-                    if (v.Num < 0 || v.Num > 65535)
-                        throw Die(line, $"FROMCODES: code {Format.Num(v.Num)} is outside 0 to 65535");
-                    sb.Append((char)v.Num);     // 0 appends a real NUL, unlike CHR
+                    if (!Text.IsCodePoint(v.Num))
+                        throw Die(line, $"FROMCODES: {Format.Num(v.Num)} is not a Unicode code point");
+                    sb.Append(Text.Of((int)v.Num));     // 0 appends the NUL character
                 }
                 PushStr(sb.ToString()); return true;
             }
             case "UPPER":
             case "LOWER":
             {
-                string s = PopStr(line, w);
-                var sb = new StringBuilder(s.Length);
-                foreach (char ch in s)                        // ASCII, like C's toupper
-                    sb.Append(w == "UPPER"
-                        ? ch is >= 'a' and <= 'z' ? (char)(ch - 32) : ch
-                        : ch is >= 'A' and <= 'Z' ? (char)(ch + 32) : ch);
-                PushStr(sb.ToString()); return true;
+                // Unicode's simple case mapping, one code point at a time,
+                // the same under every locale.
+                PushStr(Text.Case(PopStr(line, w), w == "UPPER")); return true;
             }
 
             case "SPLIT":                       // ( s sep -- parts ), every field, empties kept
@@ -970,20 +1390,28 @@ public sealed partial class Engine
 
             /* ---- I/O ---- */
             case "PRINT":
-                Printer.PrintValue(O, Pop(line));
-                O.Write('\n');
-                return true;
-            case "WRITE":                       // ( v -- ) the value with no newline, for a prompt or a partial line
-                Printer.PrintValue(O, Pop(line));
-                O.Flush();
-                return true;
-            case "READFILE":                    // ( path -- s ) whole file
             {
-                string path = PopPath(line, w);
+                Value v = Pop(line);
+                // A pipe whose reader has gone refuses the write, and the
+                // program stops rather than run on writing to nothing.
+                try { Printer.PrintValue(O, v); O.Write('\n'); }
+                catch (IOException) { throw Die(line, "PRINT: the output is closed"); }
+                return true;
+            }
+            case "WRITE":                       // ( v -- ) the value with no newline, for a prompt or a partial line
+            {
+                Value v = Pop(line);
+                try { Printer.PrintValue(O, v); O.Flush(); }
+                catch (IOException) { throw Die(line, "WRITE: the output is closed"); }
+                return true;
+            }
+            case "READFILE":                    // ( path -- s ) whole file, as UTF-8
+            {
+                string path = PopPath(line, w, out string asked);
                 byte[] buf;
                 try { buf = File.ReadAllBytes(path); }
-                catch (Exception) { throw Die(line, $"READFILE: cannot open '{path}'"); }
-                PushStr(Bytes.GetString(buf));
+                catch (Exception) { throw Die(line, $"READFILE: cannot open '{asked}'"); }
+                PushStr(Text.DecodeFile(buf) ?? throw Die(line, $"READFILE: not valid UTF-8: {asked}"));
                 return true;
             }
             case "TRYREADFILE":                 // ( path -- Result )
@@ -1006,12 +1434,12 @@ public sealed partial class Engine
                 // record this pushes matches a Case Ok in any weave (the
                 // usual "a builtin cannot reach a TypeDef" bar applies to
                 // MACHINE types, not to the four the language predeclares).
-                string? path = PopPathOr(line, w, out string readAsked);
+                string? path = PopPathOr(line, w, out string readAsked, out string readWhy);
                 if (path is null)
                 {
                     Push(Value.OfRec(Prelude.Err, new[]
                     {
-                        Value.OfStr($"CANNOT READ '{readAsked}' (OUTSIDE THE FILE ROOT)"),
+                        Value.OfStr($"CANNOT READ '{readAsked}' ({readWhy})"),
                         Value.OfNum(0),
                     }));
                     return true;
@@ -1027,7 +1455,9 @@ public sealed partial class Engine
                     }));
                     return true;
                 }
-                Push(Value.OfRec(Prelude.Ok, new[] { Value.OfStr(Bytes.GetString(buf)) }));
+                string? text = Text.DecodeFile(buf);
+                if (text is null) { PushErrAt($"CANNOT READ '{readAsked}' (NOT VALID UTF-8)"); return true; }
+                Push(Value.OfRec(Prelude.Ok, new[] { Value.OfStr(text) }));
                 return true;
             }
             case "TRYREADLINES":                // ( path -- Result ) the file's lines, guarded
@@ -1041,30 +1471,25 @@ public sealed partial class Engine
                 // was a Def over READFILE and str's Split until the autumn of
                 // 2026, and died of a stack overflow on a long file; that is
                 // no longer possible, and the native read stays for its
-                // shape.) Same decoding as READFILE (one byte, one
-                // character, no BOM sniffing), the same file-root guard, and
-                // the same Err phrases as TRYREADFILE. A line ends at \n, \r\n
+                // shape.) Same decoding as READFILE (UTF-8, a byte order
+                // mark at the start passed over), the same file-root guard,
+                // and the same Err phrases as TRYREADFILE. A line ends at \n, \r\n
                 // or a bare \r; a final newline closes the last line rather
                 // than opening an empty one; an empty file is Ok of an empty
                 // list. ReadLines in file.shoddy is the aborting form, defined
                 // over this one.
-                string? path = PopPathOr(line, w, out string linesAsked);
+                string? path = PopPathOr(line, w, out string linesAsked, out string linesWhy);
                 if (path is null)
                 {
                     Push(Value.OfRec(Prelude.Err, new[]
                     {
-                        Value.OfStr($"CANNOT READ '{linesAsked}' (OUTSIDE THE FILE ROOT)"),
+                        Value.OfStr($"CANNOT READ '{linesAsked}' ({linesWhy})"),
                         Value.OfNum(0),
                     }));
                     return true;
                 }
-                var lines = new List<Value>();
-                try
-                {
-                    using var reader = new StreamReader(path, Bytes, false);
-                    for (string? text = reader.ReadLine(); text is not null; text = reader.ReadLine())
-                        lines.Add(Value.OfStr(text));
-                }
+                byte[] raw;
+                try { raw = File.ReadAllBytes(path); }
                 catch (Exception e) when (e is not ShoddyError)
                 {
                     Push(Value.OfRec(Prelude.Err, new[]
@@ -1074,6 +1499,10 @@ public sealed partial class Engine
                     }));
                     return true;
                 }
+                string? whole = Text.DecodeFile(raw);
+                if (whole is null) { PushErrAt($"CANNOT READ '{linesAsked}' (NOT VALID UTF-8)"); return true; }
+                var lines = new List<Value>();
+                foreach (string text in Text.Lines(whole)) lines.Add(Value.OfStr(text));
                 Push(Value.OfRec(Prelude.Ok, new[] { NewValueList(lines, line) }));
                 return true;
             }
@@ -1081,16 +1510,54 @@ public sealed partial class Engine
             case "APPENDFILE":
             {
                 string s = PopStr(line, w);     // ( path s -- )
-                string path = PopPath(line, w);
+                string path = PopPath(line, w, out string asked);
                 try
                 {
                     using var f = new FileStream(path,
                         w == "WRITEFILE" ? FileMode.Create : FileMode.Append, FileAccess.Write);
-                    f.Write(Bytes.GetBytes(s));
+                    f.Write(Text.Utf8.GetBytes(s));
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
-                    throw Die(line, $"{w}: cannot open '{path}'");
+                    throw Die(line, $"{w}: cannot open '{asked}'");
+                }
+                return true;
+            }
+            case "TRYAPPENDFILE":               // ( path s -- Result )
+            case "TRYAPPENDLINE":
+            {
+                // APPENDFILE with the failure reported rather than fatal, and
+                // its line twin. The file is opened to add to and is never
+                // read back and written whole, so a file that cannot be
+                // written is left exactly as it was. TRYAPPENDLINE puts a
+                // line end first when the file's last byte is not one, so the
+                // new line starts on a line of its own. Ok carries the count
+                // of bytes added.
+                string s = PopStr(line, w);
+                string? path = PopPathOr(line, w, out string appendAsked, out string appendWhy);
+                bool asLine = w == "TRYAPPENDLINE";
+                if (asLine && s.AsSpan().IndexOfAny('\n', '\r') >= 0)
+                    throw Die(line, $"{w}: the line holds a line end");
+                if (path is null) { PushErrAt($"CANNOT WRITE '{appendAsked}' ({appendWhy})"); return true; }
+                try
+                {
+                    using var f = new FileStream(path, FileMode.OpenOrCreate,
+                        asLine ? FileAccess.ReadWrite : FileAccess.Write);
+                    bool needsEnd = false;
+                    if (asLine && f.Length > 0)
+                    {
+                        f.Position = f.Length - 1;
+                        needsEnd = f.ReadByte() != '\n';
+                    }
+                    f.Position = f.Length;
+                    byte[] body = Text.Utf8.GetBytes((needsEnd ? "\n" : "") + s + (asLine ? "\n" : ""));
+                    f.Write(body);
+                    f.Flush();
+                    Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(body.Length) }));
+                }
+                catch (Exception e) when (e is not ShoddyError)
+                {
+                    PushErrAt($"CANNOT WRITE '{appendAsked}' ({WriteWhy(e, path)})");
                 }
                 return true;
             }
@@ -1102,12 +1569,12 @@ public sealed partial class Engine
                 // cannot answer it, since a directory reports false and an
                 // unwritable existing file reports true.
                 string s = PopStr(line, w);
-                string? path = PopPathOr(line, w, out _);
+                string? path = PopPathOr(line, w, out _, out _);
                 if (path is null) { PushBool(false); return true; }
                 try
                 {
                     using var f = new FileStream(path, FileMode.Create, FileAccess.Write);
-                    f.Write(Bytes.GetBytes(s));
+                    f.Write(Text.Utf8.GetBytes(s));
                     PushBool(true);
                 }
                 catch (Exception e) when (e is not ShoddyError)
@@ -1124,13 +1591,13 @@ public sealed partial class Engine
                 // and the true one from inside the boundary. Aborting
                 // here would also make the word a probe for what exists
                 // outside, which is the opposite of the point.
-                string? probe = PopPathOr(line, w, out _);
+                string? probe = PopPathOr(line, w, out _, out _);
                 PushBool(probe != null && File.Exists(probe));
                 return true;
             }
             case "DELETEFILE":                  // ( path -- )
             {
-                string path = PopPath(line, w);
+                string path = PopPath(line, w, out string asked);
                 try
                 {
                     if (!File.Exists(path)) throw new IOException();
@@ -1138,7 +1605,7 @@ public sealed partial class Engine
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
-                    throw Die(line, $"DELETEFILE: cannot delete '{path}'");
+                    throw Die(line, $"DELETEFILE: cannot delete '{asked}'");
                 }
                 return true;
             }
@@ -1158,7 +1625,7 @@ public sealed partial class Engine
                 // a failed delete. A caller who means "make sure it is gone"
                 // writes that as an ignored answer, which reads as the
                 // intention it is.
-                string? path = PopPathOr(line, w, out _);
+                string? path = PopPathOr(line, w, out _, out _);
                 if (path is null) { PushBool(false); return true; }
                 try
                 {
@@ -1174,23 +1641,24 @@ public sealed partial class Engine
             }
 
             /* binary random-access: handles are NUMBERs, positions are
-             * 1-based bytes, GET/PUT advance. NUMBER = 8-byte native-endian
-             * double, BOOLEAN = 1 byte, strings = fixed zero-padded fields. */
+             * 1-based bytes, GET/PUT advance. NUMBER = 8-byte little-endian
+             * double (BYTESOFNUM), BOOLEAN = 1 byte, strings = fixed zero-padded fields. */
             case "BOPEN":                       // ( path -- handle )
             {
-                string path = PopPath(line, w);
+                string path = PopPath(line, w, out string asked);
+                if (IsOpen(path)) throw Die(line, $"BOPEN: '{asked}' is already open");
                 int slot = Array.IndexOf(files, null);
                 if (slot < 0) throw Die(line, "BOPEN: too many open files");
                 try
                 {
-                    files[slot] = new FileStream(path, FileMode.OpenOrCreate,
-                                                 FileAccess.ReadWrite);
+                    files[slot] = OpenBinary(path, FileMode.OpenOrCreate);
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
-                    throw Die(line, $"BOPEN: cannot open '{path}'");
+                    throw Die(line, $"BOPEN: cannot open '{asked}'");
                 }
-                PushNum(slot + 1);
+                filePaths[slot] = Path.GetFullPath(path);
+                PushNum(Issue(HandleKind.File, slot));
                 return true;
             }
             case "TRYBOPEN":                    // ( path -- Result )
@@ -1216,16 +1684,17 @@ public sealed partial class Engine
                 // WORD can now open, check, read and close inside its own
                 // body without a bad file ending the run mid-way, which is
                 // what a seed needs and all it needs.
-                string? path = PopPathOr(line, w, out string openAsked);
+                string? path = PopPathOr(line, w, out string openAsked, out string openWhy);
                 if (path is null)
                 {
                     Push(Value.OfRec(Prelude.Err, new[]
                     {
-                        Value.OfStr($"CANNOT OPEN '{openAsked}' (OUTSIDE THE FILE ROOT)"),
+                        Value.OfStr($"CANNOT OPEN '{openAsked}' ({openWhy})"),
                         Value.OfNum(0),
                     }));
                     return true;
                 }
+                if (IsOpen(path)) { PushErrAt($"CANNOT OPEN '{openAsked}' (ALREADY OPEN)"); return true; }
                 int slot = Array.IndexOf(files, null);
                 if (slot < 0)
                 {
@@ -1238,37 +1707,39 @@ public sealed partial class Engine
                 }
                 try
                 {
-                    // FileShare.None, explicitly: the default (Read) is only
-                    // enforced by the OS on Windows. On Unix, .NET only backs
-                    // a share mode with an advisory flock() when it is None —
-                    // anything looser is unenforced there, so two opens of
-                    // the same path would silently both succeed on Linux
-                    // while correctly conflicting on Windows.
-                    files[slot] = new FileStream(path, FileMode.Open,
-                                                 FileAccess.ReadWrite, FileShare.None);
+                    // A path this program already has open was refused
+                    // above, the same on every platform. FileShare.None
+                    // keeps another process out where the system can.
+                    files[slot] = OpenBinary(path, FileMode.Open);
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
                     Push(Value.OfRec(Prelude.Err, new[]
                     {
-                        Value.OfStr($"CANNOT OPEN '{path}' ({ReadWhy(e, path)})"),
+                        Value.OfStr($"CANNOT OPEN '{openAsked}' ({ReadWhy(e, path)})"),
                         Value.OfNum(0),
                     }));
                     return true;
                 }
-                Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(slot + 1) }));
+                filePaths[slot] = Path.GetFullPath(path);
+                Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(Issue(HandleKind.File, slot)) }));
                 return true;
             }
             case "BCLOSE":                      // ( h -- )
             {
                 double h = PopNum(line, w);
-                BinHandle(h, line, w).Dispose();
-                files[(int)h - 1] = null;
+                int slot = SlotOf(h, HandleKind.File, line, w);
+                FileStream f = files[slot]!;
+                files[slot] = null;
+                filePaths[slot] = null;
+                Retire((int)h);
+                try { f.Dispose(); }
+                catch (IOException) { throw Die(line, "BCLOSE: the system refused the write"); }
                 return true;
             }
             case "SEEK":                        // ( h pos -- ), 1-based bytes
             {
-                double pos = PopNum(line, w);
+                double pos = WholeArg(PopNum(line, w), line, w);
                 FileStream f = BinHandle(PopNum(line, w), line, w);
                 if (pos < 1) throw Die(line, "SEEK: position must be at least 1");
                 f.Position = (long)pos - 1;
@@ -1282,51 +1753,59 @@ public sealed partial class Engine
                 return true;
             case "PUTSTR":                      // ( h s len -- ), fixed field
             {
-                int len = (int)PopNum(line, w);
+                int len = PopInt(line, w);
                 string s = PopStr(line, w);
-                FileStream f = BinHandle(PopNum(line, w), line, w);
+                FileStream f = BinWritable(PopNum(line, w), line, w);
                 if (len < 1) throw Die(line, "PUTSTR: field length must be at least 1");
-                byte[] sb = Bytes.GetBytes(s);
+                byte[] sb = Text.Utf8.GetBytes(s);
                 if (sb.Length > len)
                     throw Die(line, $"PUTSTR: string of {sb.Length} bytes exceeds the {len}-byte field");
-                f.Write(sb);
-                for (int k = sb.Length; k < len; k++) f.WriteByte(0);
+                var field = new byte[len];
+                sb.CopyTo(field, 0);
+                try { f.Write(field); f.Flush(); }
+                catch (IOException) { throw Die(line, "PUTSTR: the system refused the write"); }
                 return true;
             }
             case "GETSTR":                      // ( h len -- s ), strips padding
             {
-                int len = (int)PopNum(line, w);
+                int len = PopInt(line, w);
                 FileStream f = BinHandle(PopNum(line, w), line, w);
                 if (len < 1) throw Die(line, "GETSTR: field length must be at least 1");
                 var buf = new byte[len];
-                if (f.ReadAtLeast(buf, len, false) != len)
-                    throw Die(line, "GETSTR: read past end of file");
-                string s = Bytes.GetString(buf);
-                int z = s.IndexOf('\0');        // C strings end at the first NUL
-                PushStr(z < 0 ? s : s[..z]);
+                int got;
+                try { got = f.ReadAtLeast(buf, len, false); }
+                catch (IOException) { throw Die(line, "GETSTR: the system refused the read"); }
+                if (got != len) throw Die(line, "GETSTR: read past end of file");
+                // Only the padding PUTSTR wrote is taken off: the zero bytes
+                // at the end. A NUL before other characters is kept.
+                int end = len;
+                while (end > 0 && buf[end - 1] == 0) end--;
+                PushStr(Text.Decode(buf.AsSpan(0, end)) ?? throw Die(line, "GETSTR: the field is not valid UTF-8"));
                 return true;
             }
             /* ---- TCP/IP sockets ----------------------------------------
-             * Handles are NUMBERs, like file handles. Payloads cross as
-             * STRINGs through the Latin1 Bytes codec (1 char = 1 byte), the
-             * same binary-safe convention ReadFile and PutStr use. Every
-             * readiness op is NON-BLOCKING: TCPRECV yields "" when no data
-             * has arrived, TCPACCEPT yields 0 when no client is waiting, so
-             * a program polls (optionally around Sleep) and never freezes a
-             * scribbler window or a debug session. TCPRECV returns "" for
-             * both "nothing yet" and "peer closed" — TCPEOF tells them
-             * apart. The whole family is gated behind --allow-net. */
+             * Handles are NUMBERs, like file handles, and each knows its
+             * kind: a listener or a connection. Text crosses as UTF-8, and
+             * a receive keeps the bytes of a character that has not all
+             * arrived until the rest come; the Bytes words carry raw bytes.
+             * Every readiness op on a plain socket is NON-BLOCKING: TCPRECV
+             * yields "" when no data has arrived, TCPACCEPT yields 0 when
+             * no client is waiting, so a program polls (optionally around
+             * Sleep) and never freezes a scribbler window or a debug
+             * session. TCPRECV returns "" for both "nothing yet" and "peer
+             * closed"; TCPEOF tells them apart, and TRYTCPRECV answers Err
+             * for the second. The whole family is gated behind --allow-net. */
             case "TCPCONNECT":                  // ( host port -- h )
             {
                 RequireNet(line, w);
-                int port = (int)PopNum(line, w);
+                int port = PopInt(line, w);
                 string host = PopStr(line, w);
                 int slot = SockSlot(line, w);
                 Socket sk = new(SocketType.Stream, ProtocolType.Tcp);
                 try
                 {
                     // Bounded handshake: a dead host must not hang the run.
-                    if (!sk.ConnectAsync(host, port).Wait(ConnectTimeoutMs))
+                    if (!sk.ConnectAsync(host, port).Wait(connectTimeoutMs))
                     {
                         sk.Dispose();
                         throw Die(line, $"TCPCONNECT: '{host}:{port}' timed out");
@@ -1339,15 +1818,16 @@ public sealed partial class Engine
                     throw Die(line, $"TCPCONNECT: cannot reach '{host}:{port}'");
                 }
                 socks[slot] = sk;
-                PushNum(slot + 1);
+                PushNum(Issue(HandleKind.Connection, slot));
                 return true;
             }
             case "NETALLOWED":                  // ( -- bool )
                 // Whether the network capability is on, ASKED rather than
-                // discovered by dying. Every other TCP word begins with
-                // RequireNet, which aborts — so without this a bridged word
-                // could not tell "no network" from "no answer" except by
-                // ending the run, and a seed may not do that. It is
+                // discovered by dying. Every plain TCP word begins with
+                // RequireNet, which aborts, and the Try words answer Err
+                // with NET IS NOT GRANTED. Without this a bridged word could
+                // not tell "no network" from "no answer" before it tried,
+                // and a seed may not end the run. It is
                 // deliberately NOT gated itself: the question has to stay
                 // askable when the answer is no.
                 PushBool(netOK);
@@ -1355,21 +1835,18 @@ public sealed partial class Engine
             case "TRYTCPCONNECT":               // ( host port -- Result )
             {
                 // TCPCONNECT with every failure REPORTED rather than fatal.
-                // TCPCONNECT can die three ways — no capability, no free
-                // slot, no host — and a session mistyping a hostname is an
-                // ordinary thing rather than the end of a session. The
-                // reasons are a closed set of Shoddy's own, never the
+                // The reasons are a closed set of Shoddy's own, never the
                 // platform's socket text, for the reason TryReadFile's are.
                 //
                 // The handle it carries is still a handle, and R3.5(b) still
                 // keeps it off a session's stack. This exists so a WORD can
                 // connect, ask and close inside its own body, which is what
                 // a request/response bridge needs and all it needs.
-                int cport = (int)PopNum(line, w);
+                int cport = PopInt(line, w);
                 string chost = PopStr(line, w);
                 if (!netOK)
                 {
-                    PushConnErr(chost, cport, "NETWORK IS DISABLED");
+                    PushConnErr(chost, cport, Grants.Reason("net"));
                     return true;
                 }
                 int cslot = Array.IndexOf(socks, null);
@@ -1381,7 +1858,7 @@ public sealed partial class Engine
                 Socket csk = new(SocketType.Stream, ProtocolType.Tcp);
                 try
                 {
-                    if (!csk.ConnectAsync(chost, cport).Wait(ConnectTimeoutMs))
+                    if (!csk.ConnectAsync(chost, cport).Wait(connectTimeoutMs))
                     {
                         csk.Dispose();
                         PushConnErr(chost, cport, "TIMED OUT");
@@ -1392,11 +1869,11 @@ public sealed partial class Engine
                 catch (Exception e) when (e is not ShoddyError)
                 {
                     csk.Dispose();
-                    PushConnErr(chost, cport, "NO SUCH HOST OR REFUSED");
+                    PushConnErr(chost, cport, NetWhy(e));
                     return true;
                 }
                 socks[cslot] = csk;
-                Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(cslot + 1) }));
+                Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(Issue(HandleKind.Connection, cslot)) }));
                 return true;
             }
             case "TRYTCPREQUEST":               // ( host port secure msg -- Result )
@@ -1406,35 +1883,34 @@ public sealed partial class Engine
                 // Ok(reply) or Err(why, 0), and no socket is ever visible.
                 //
                 // WHY A WHOLE OPERATION RATHER THAN GUARDED PARTS. The
-                // request/response shape needs five steps and TCPSEND and
-                // TCPRECV alone die eight ways between them on ordinary
-                // network faults — so a bridge built from guarded pieces
-                // would be a socket that has to be closed on each of a
-                // dozen error paths, and a leak on the one that was
-                // missed. Doing it here means the socket cannot outlive
-                // the word: every exit runs through the same close.
-                // TRYREADFILE settled the same question the same way,
-                // guarding the whole read rather than open/read/close.
+                // request/response shape needs five steps, so a bridge
+                // built from guarded pieces would be a socket that has to
+                // be closed on each of a dozen error paths, and a leak on
+                // the one that was missed. Doing it here means the socket
+                // cannot outlive the word: every exit runs through the
+                // same close.
                 //
-                // IT CANNOT HANG, which matters more at a prompt than in a
-                // program. net.shoddy's RecvAll polls until the peer
-                // closes and never returns against a keep-alive server;
-                // this is bounded by a read deadline and gives back what
-                // it has when the deadline passes.
+                // IT CANNOT HANG. One deadline covers the whole
+                // conversation, and each step gets what is left of it, so
+                // a peer that sends part of a reply and then nothing ends
+                // at the deadline with TIMED OUT. A reply is never Ok in
+                // part, and one larger than NetCap is TOO LARGE.
                 string msg = PopStr(line, w);
                 bool secure = PopBool(line, w);
-                int rport = (int)PopNum(line, w);
+                int rport = PopInt(line, w);
                 string rhost = PopStr(line, w);
                 if (!netOK)
                 {
-                    PushConnErr(rhost, rport, "NETWORK IS DISABLED");
+                    PushConnErr(rhost, rport, Grants.Reason("net"));
                     return true;
                 }
+                long deadline = Environment.TickCount64 + netDeadlineMs;
+                int Left() => (int)Math.Max(1, deadline - Environment.TickCount64);
                 Socket rsk = new(SocketType.Stream, ProtocolType.Tcp);
                 SslStream? rss = null;
                 try
                 {
-                    if (!rsk.ConnectAsync(rhost, rport).Wait(ConnectTimeoutMs))
+                    if (!rsk.ConnectAsync(rhost, rport).Wait(Left()))
                     {
                         PushConnErr(rhost, rport, "TIMED OUT");
                         return true;
@@ -1442,21 +1918,15 @@ public sealed partial class Engine
                     if (secure)
                     {
                         rss = new SslStream(new NetworkStream(rsk, ownsSocket: false), false,
-                            (sender, cert, chain, errors) =>
-                                tlsInsecure || errors == SslPolicyErrors.None);
-                        if (!rss.AuthenticateAsClientAsync(rhost).Wait(TlsHandshakeTimeoutMs))
+                            (sender, cert, chain, errors) => CertificateOk(cert, errors));
+                        if (!rss.AuthenticateAsClientAsync(rhost).Wait(Left()))
                         {
                             PushConnErr(rhost, rport, "TLS HANDSHAKE TIMED OUT");
                             return true;
                         }
-                        rss.ReadTimeout = TlsReadTimeoutMs;
                     }
-                    else
-                    {
-                        rsk.SendTimeout = ConnectTimeoutMs;
-                        rsk.ReceiveTimeout = TlsReadTimeoutMs;
-                    }
-                    byte[] outb = Bytes.GetBytes(msg);
+                    byte[] outb = Text.Utf8.GetBytes(msg);
+                    rsk.SendTimeout = Left();
                     if (rss != null) rss.Write(outb, 0, outb.Length);
                     else
                     {
@@ -1469,20 +1939,32 @@ public sealed partial class Engine
                         }
                     }
                     var got = new MemoryStream();
-                    var buf = new byte[4096];
+                    var buf = new byte[65536];
                     while (true)
                     {
+                        if (Environment.TickCount64 >= deadline)
+                        {
+                            PushConnErr(rhost, rport, "TIMED OUT");
+                            return true;
+                        }
+                        rsk.ReceiveTimeout = Left();
                         int n = rss != null ? rss.Read(buf, 0, buf.Length)
                                             : rsk.Receive(buf, 0, buf.Length, SocketFlags.None);
                         if (n <= 0) break;
                         got.Write(buf, 0, n);
+                        if (got.Length > NetCap)
+                        {
+                            PushConnErr(rhost, rport, "TOO LARGE");
+                            return true;
+                        }
                     }
-                    Push(Value.OfRec(Prelude.Ok, new[]
-                        { Value.OfStr(Bytes.GetString(got.ToArray())) }));
+                    string? reply = Text.Decode(got.GetBuffer().AsSpan(0, (int)got.Length));
+                    if (reply == null) PushConnErr(rhost, rport, "NOT VALID UTF-8");
+                    else Push(Value.OfRec(Prelude.Ok, new[] { Value.OfStr(reply) }));
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
-                    PushConnErr(rhost, rport, RequestWhy(e));
+                    PushConnErr(rhost, rport, NetWhy(e));
                 }
                 finally
                 {
@@ -1494,31 +1976,26 @@ public sealed partial class Engine
             case "TCPLISTEN":                   // ( host port -- h ), host is an IP literal
             {
                 RequireNet(line, w);
-                int port = (int)PopNum(line, w);
+                int port = PopInt(line, w);
                 string host = PopStr(line, w);
                 int slot = SockSlot(line, w);
-                Socket sk = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                try
-                {
-                    if (!IPAddress.TryParse(host, out IPAddress? ip))
-                        throw Die(line, $"TCPLISTEN: '{host}' is not an IP address (try \"127.0.0.1\")");
-                    sk.Bind(new IPEndPoint(ip, port));
-                    sk.Listen(16);
-                    sk.Blocking = false;
-                }
-                catch (Exception e) when (e is not ShoddyError)
-                {
-                    sk.Dispose();
-                    throw Die(line, $"TCPLISTEN: cannot bind {host}:{port}");
-                }
+                if (!IPAddress.TryParse(host, out IPAddress? ip))
+                    throw Die(line, $"TCPLISTEN: '{host}' is not an IP address (try \"127.0.0.1\")");
+                // The address of every interface, 0.0.0.0 or ::, listens on
+                // IPv4 and IPv6 both, through one dual-mode socket, or on
+                // IPv4 alone where the system has no IPv6.
+                bool any = ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any);
+                Socket sk = (any ? OpenListener(IPAddress.IPv6Any, port, true) : OpenListener(ip, port, false))
+                            ?? (any ? OpenListener(IPAddress.Any, port, false) : null)
+                            ?? throw Die(line, $"TCPLISTEN: cannot bind {host}:{port}");
                 socks[slot] = sk;
-                PushNum(slot + 1);
+                PushNum(Issue(HandleKind.Listener, slot));
                 return true;
             }
             case "TCPACCEPT":                   // ( h -- connH ), 0 when none pending
             {
                 RequireNet(line, w);
-                Socket srv = SockHandle(PopNum(line, w), line, w);
+                Socket srv = socks[SlotOf(PopNum(line, w), HandleKind.Listener, line, w)]!;
                 Socket? c = null;
                 try
                 {
@@ -1531,7 +2008,7 @@ public sealed partial class Engine
                 if (slot < 0) { c.Dispose(); throw Die(line, "TCPACCEPT: too many open sockets"); }
                 c.Blocking = false;
                 socks[slot] = c;
-                PushNum(slot + 1);
+                PushNum(Issue(HandleKind.Connection, slot));
                 return true;
             }
             case "TCPSECURE":                   // ( h host -- )
@@ -1542,20 +2019,19 @@ public sealed partial class Engine
                 // bare IP, and an IP is not a name a certificate can match.
                 RequireNet(line, w);
                 string host = PopStr(line, w);
-                int k = (int)PopNum(line, w);
-                Socket sk = SockHandle(k, line, w);
-                if (tls[k - 1] != null) throw Die(line, "TCPSECURE: already secured");
-                if (!sk.Connected) throw Die(line, "TCPSECURE: handle is a listener");
+                int kh = PopInt(line, w);
+                int k = SlotOf(kh, HandleKind.Connection, line, w);
+                Socket sk = socks[k]!;
+                if (tls[k] != null) throw Die(line, "TCPSECURE: already secured");
                 SslStream? ss = null;
                 try
                 {
                     sk.Blocking = true;         // SslStream cannot drive a non-blocking socket
                     ss = new SslStream(new NetworkStream(sk, ownsSocket: false), false,
-                        (sender, cert, chain, errors) =>
-                            tlsInsecure || errors == SslPolicyErrors.None);
+                        (sender, cert, chain, errors) => CertificateOk(cert, errors));
                     if (!ss.AuthenticateAsClientAsync(host).Wait(TlsHandshakeTimeoutMs))
                         throw new TimeoutException("handshake timed out");
-                    ss.ReadTimeout = TlsReadTimeoutMs;
+                    ss.ReadTimeout = tlsReadTimeoutMs;
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
@@ -1564,14 +2040,15 @@ public sealed partial class Engine
                     // errors, so the handle dies with it.
                     ss?.Dispose();
                     sk.Dispose();
-                    socks[k - 1] = null;
-                    tls[k - 1] = null;
-                    tlsEof[k - 1] = false;
-                    Exception inner = e is AggregateException ag ? ag.GetBaseException() : e;
-                    throw Die(line, $"TCPSECURE: handshake with '{host}' failed: {inner.Message}");
+                    socks[k] = null;
+                    tls[k] = null;
+                    tlsEof[k] = false;
+                    partial[k] = null;
+                    Retire(kh);
+                    throw Die(line, $"TCPSECURE: handshake with '{host}' failed ({NetWhy(e)})");
                 }
-                tls[k - 1] = ss;
-                tlsEof[k - 1] = false;
+                tls[k] = ss;
+                tlsEof[k] = false;
                 return true;
             }
             case "TCPSEND":                     // ( h s -- )
@@ -1580,31 +2057,74 @@ public sealed partial class Engine
                 // same send for a Bytes value; SendAll is the shared half.
                 RequireNet(line, w);
                 string s = PopStr(line, w);
-                int sh = (int)PopNum(line, w);
-                SendAll(sh, Bytes.GetBytes(s), line, w);
+                int sh = PopInt(line, w);
+                SendAll(sh, Text.Utf8.GetBytes(s), line, w);
+                return true;
+            }
+            case "TRYTCPSEND":                  // ( h s -- Result )
+            {
+                // TCPSEND with a failure of the connection reported:
+                // Ok(bytes sent) or Err(why, 0). A handle that is closed or
+                // of the wrong kind is a mistake in the program and stops.
+                string s = PopStr(line, w);
+                int sh = PopInt(line, w);
+                if (!netOK)
+                {
+                    PushErrAt($"CANNOT SEND ({Grants.Reason("net")})");
+                    return true;
+                }
+                byte[] data = Text.Utf8.GetBytes(s);
+                string? why = SendCore(sh, data, line, w);
+                if (why != null) PushErrAt($"CANNOT SEND ({why})");
+                else Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(data.Length) }));
                 return true;
             }
             case "TCPRECV":                     // ( h max -- s ), "" when nothing pending
             {
                 // The string word. TCPRECVBYTES, in BytesBuiltin, is the
-                // same read giving Bytes; RecvSome is the shared half.
+                // same read giving Bytes; RecvCore is the shared half.
                 RequireNet(line, w);
-                int max = (int)PopNum(line, w);
-                int rh = (int)PopNum(line, w);
-                byte[] buf = RecvSome(rh, max, line, w, out int n);
-                PushStr(Bytes.GetString(buf, 0, n));
+                int max = PopInt(line, w);
+                int rh = SlotOf(PopInt(line, w), HandleKind.Connection, line, w);
+                CountOf(max, line, w);
+                string? why = RecvText(rh, max, out string text, out bool _);
+                if (why != null) throw Die(line, NetSaid(w, why, "secure read timed out"));
+                PushStr(text);
+                return true;
+            }
+            case "TRYTCPRECV":                  // ( h max -- Result )
+            {
+                // TCPRECV with a failure of the connection reported:
+                // Ok(text), Ok("") when nothing has arrived, or Err(why, 0).
+                // A peer that has closed is an Err too, so a guarded loop
+                // needs no TCPEOF. A handle that is closed or of the wrong
+                // kind, and a count out of range, are mistakes in the
+                // program and stop it.
+                int max = PopInt(line, w);
+                int hd = PopInt(line, w);
+                if (!netOK)
+                {
+                    PushErrAt($"CANNOT RECEIVE ({Grants.Reason("net")})");
+                    return true;
+                }
+                int rh = SlotOf(hd, HandleKind.Connection, line, w);
+                CountOf(max, line, w);
+                string? why = RecvText(rh, max, out string text, out bool closed);
+                if (why == null && closed) why = "CLOSED BY THE PEER";
+                if (why != null) PushErrAt($"CANNOT RECEIVE ({why})");
+                else Push(Value.OfRec(Prelude.Ok, new[] { Value.OfStr(text) }));
                 return true;
             }
             case "TCPEOF":                      // ( h -- bool ), has the peer closed?
             {
                 RequireNet(line, w);
-                int eh = (int)PopNum(line, w);
-                Socket sk = SockHandle(eh, line, w);
-                if (tls[eh - 1] != null)
+                int eh = SlotOf(PopInt(line, w), HandleKind.Connection, line, w);
+                Socket sk = socks[eh]!;
+                if (tls[eh] != null)
                 {
                     // Poll cannot see through the records, so the flag a
                     // zero-length secure read left behind is the only truth.
-                    PushBool(tlsEof[eh - 1]);
+                    PushBool(tlsEof[eh]);
                     return true;
                 }
                 bool closed;
@@ -1617,12 +2137,12 @@ public sealed partial class Engine
             case "TCPPOLL":                     // ( h -- bool ), would recv/accept find something now?
             {
                 RequireNet(line, w);
-                int ph = (int)PopNum(line, w);
-                Socket sk = SockHandle(ph, line, w);
+                int ph = SockSlotOf(PopInt(line, w), line, w);
+                Socket sk = socks[ph]!;
                 // It cannot answer honestly on a secured handle, so it
                 // refuses rather than lies. Read the socket instead: a
                 // secured TCPRECV blocks until there is an answer.
-                if (tls[ph - 1] != null)
+                if (tls[ph] != null)
                     throw Die(line, "TCPPOLL: not meaningful on a secured connection");
                 bool ready;
                 try { ready = sk.Poll(0, SelectMode.SelectRead); }
@@ -1633,9 +2153,16 @@ public sealed partial class Engine
             case "TCPPEER":                     // ( h -- s ), remote "ip:port" or ""
             {
                 RequireNet(line, w);
-                Socket sk = SockHandle(PopNum(line, w), line, w);
+                Socket sk = socks[SlotOf(PopNum(line, w), HandleKind.Connection, line, w)]!;
                 string who;
-                try { who = sk.RemoteEndPoint?.ToString() ?? ""; }
+                // A client that reached a dual-mode listener over IPv4 is
+                // shown by its IPv4 address.
+                try
+                {
+                    who = sk.RemoteEndPoint is IPEndPoint ep
+                        ? (ep.Address.IsIPv4MappedToIPv6 ? new IPEndPoint(ep.Address.MapToIPv4(), ep.Port) : ep).ToString()
+                        : "";
+                }
                 catch (SocketException) { who = ""; }
                 PushStr(who);
                 return true;
@@ -1643,21 +2170,25 @@ public sealed partial class Engine
             case "TCPCLOSE":                    // ( h -- )
             {
                 RequireNet(line, w);
-                int k = (int)PopNum(line, w);
-                Socket sk = SockHandle(k, line, w);
+                int kh = PopInt(line, w);
+                int k = SockSlotOf(kh, line, w);
+                Socket sk = socks[k]!;
                 // The stream first: disposing it sends the TLS close-notify
                 // the peer is entitled to before the socket goes away.
-                if (tls[k - 1] is SslStream sec)
+                if (tls[k] is SslStream sec)
                 {
                     try { sec.Dispose(); } catch (Exception e) when (e is not ShoddyError) { }
-                    tls[k - 1] = null;
+                    tls[k] = null;
                 }
-                tlsEof[k - 1] = false;
+                tlsEof[k] = false;
+                partial[k] = null;
                 try { sk.Shutdown(SocketShutdown.Both); } catch (SocketException) { }
                 sk.Dispose();
-                socks[k - 1] = null;
+                socks[k] = null;
+                Retire(kh);
                 return true;
             }
+
             case "INPUT":                       // ( prompt -- s )
             {
                 // The console and a scribbler window are separate input
@@ -1672,79 +2203,46 @@ public sealed partial class Engine
                                     ". Read keystrokes with ScribblerWait or ScribblerPoll.");
                 O.Write(PopStr(line, w));
                 O.Flush();
-                PushStr(In.ReadLine() ?? "");
+                PushStr(LineOfInput(line, w) ?? "");
                 return true;
             }
-            case "INPUTLINE":                   // ( prompt -- [atEof, text] )
+            case "INPUTLINE":                   // ( prompt -- InputText )
             {
                 // Like INPUT, but says whether the read hit end of stream.
                 // INPUT collapses EOF and a blank line into "", so a program
                 // reading a redirected script can either reprompt on a blank
-                // line or terminate at EOF, never both. A flat Array carrier,
-                // not a record: a builtin cannot reach a TypeDef, so lifting
-                // this into a sum type is the Shoddy wrapper's job.
+                // line or terminate at EOF, never both. The answer is the
+                // language's own InputText record, InEnded and InText, so that
+                // every call has a type the checker knows.
                 if (ReferenceEquals(In, Console.In) && !Console.IsInputRedirected
                     && Volatile.Read(ref ScribblerRegistry.OpenCount) > 0)
                     throw Die(line, "InputLine: cannot read the console while a scribbler window is open" +
                                     ". Read keystrokes with ScribblerWait or ScribblerPoll.");
                 O.Write(PopStr(line, w));
                 O.Flush();
-                string? got = In.ReadLine();
-                Push(Value.OfArr(new[]
+                string? got = LineOfInput(line, w);
+                Push(Value.OfRec(Prelude.InputText, new[]
                 {
                     Value.OfBool(got == null),
                     Value.OfStr(got ?? ""),
                 }));
                 return true;
             }
-            case "INKEY":                       // ( -- s ) one pending keystroke, "" if none
+            case "INKEY":                       // ( -- s ) one key, "" if none
             {
-                // Non-blocking and unechoed, unlike INPUT: returns at once
-                // with "" when nothing is pending, so a game loop can poll
-                // it between frames. Arrow keys and PF1-4 arrive as their
-                // VT100 application-mode sequences (ESC OA .. ESC OS), the
-                // exact strings machines/vt100.shoddy's EvalKey classifies.
-                if (ReferenceEquals(In, Console.In) && !Console.IsInputRedirected
-                    && Volatile.Read(ref ScribblerRegistry.OpenCount) > 0)
+                // Never waits and never echoes: "" when no key is ready,
+                // so a game loop can poll it between frames. Every source
+                // gives the values of the spec's key table through one
+                // decoder (Keys.cs): arrows and F1-F4 as their VT100
+                // application-mode sequences, which vt100.shoddy's EvalKey
+                // classifies, a key the table lacks as one unknown value,
+                // and Chr(4) at the end of the input, every time.
+                if (LiveConsole && Volatile.Read(ref ScribblerRegistry.OpenCount) > 0)
                     throw Die(line, "InKey: cannot read the console while a scribbler window is open" +
                                     ". Read keystrokes with ScribblerWait or ScribblerPoll.");
-                if (!ReferenceEquals(In, Console.In) || Console.IsInputRedirected)
-                {
-                    // Redirected or test-supplied input: consume one pending
-                    // character; "" at end of input. Keeps INKEY testable
-                    // headless (feed a StringReader) and sane under pipes.
-                    // One assembly rule so every path answers the same
-                    // strings: an ESC with a pending 'O' or '[' straight
-                    // behind it is an arrow/PF sequence a piped host fed
-                    // whole, and comes back whole — three characters, the
-                    // form EvalKey decodes. A lone ESC (or ESC before any
-                    // other character) stays a single keystroke.
-                    if (In.Peek() < 0) { PushStr(""); return true; }
-                    char k0 = (char)In.Read();
-                    if (k0 == '\x1b' && (In.Peek() == 'O' || In.Peek() == '['))
-                    {
-                        char k1 = (char)In.Read();
-                        PushStr(In.Peek() < 0
-                            ? new string(new[] { k0, k1 })
-                            : new string(new[] { k0, k1, (char)In.Read() }));
-                    }
-                    else PushStr(k0.ToString());
-                    return true;
-                }
-                if (!Console.KeyAvailable) { PushStr(""); return true; }
-                ConsoleKeyInfo k = Console.ReadKey(intercept: true);
-                PushStr(k.Key switch
-                {
-                    ConsoleKey.UpArrow => "\x1bOA",
-                    ConsoleKey.DownArrow => "\x1bOB",
-                    ConsoleKey.RightArrow => "\x1bOC",
-                    ConsoleKey.LeftArrow => "\x1bOD",
-                    ConsoleKey.F1 => "\x1bOP",
-                    ConsoleKey.F2 => "\x1bOQ",
-                    ConsoleKey.F3 => "\x1bOR",
-                    ConsoleKey.F4 => "\x1bOS",
-                    _ => k.KeyChar == '\0' ? "" : k.KeyChar.ToString(),
-                });
+                keys ??= new KeyReader(LiveConsole ? null : In);
+                try { PushStr(keys.NextKey()); }
+                catch (DecoderFallbackException) { throw Die(line, $"{w}: the input is not valid UTF-8 text"); }
                 return true;
             }
             case "ARGS":                        // ( -- [args] ) program arguments
@@ -1757,13 +2255,13 @@ public sealed partial class Engine
 
             /* ---- combinators ---- */
             case "CALL":
-                CallQuot(PopFunc(line, w));
+                CallQuot(PopFunc(line, w), line);
                 return true;
             case "IFTE":
             {
                 Value fe = PopFunc(line, w), te = PopFunc(line, w);
                 bool c = PopBool(line, w);
-                CallQuot(c ? te : fe);
+                CallQuot(c ? te : fe, line);
                 return true;
             }
             case "MAP":                         // result has the input's kind
@@ -1775,7 +2273,7 @@ public sealed partial class Engine
                 {
                     Push(item);
                     int d0 = Stk.Count - 1;
-                    CallQuot(f);
+                    CallQuot(f, line);
                     if (Stk.Count != d0 + 1)
                         throw Die(line, "MAP quotation must leave exactly one value");
                     res.Add(Pop(line));
@@ -1792,7 +2290,7 @@ public sealed partial class Engine
                 {
                     Push(item);
                     int d0 = Stk.Count - 1;
-                    CallQuot(f);
+                    CallQuot(f, line);
                     if (Stk.Count != d0 + 1)
                         throw Die(line, "FILTER quotation must leave exactly one value");
                     if (PopBool(line, w)) res.Add(item);
@@ -1810,7 +2308,7 @@ public sealed partial class Engine
                 foreach (Value item in SeqValues(l, line, w))
                 {
                     Push(item);
-                    CallQuot(f);
+                    CallQuot(f, line);
                 }
                 return true;
             }
@@ -1821,25 +2319,36 @@ public sealed partial class Engine
                 foreach (Value item in SeqValues(l, line, w))
                 {
                     Push(item);
-                    CallQuot(f);
+                    CallQuot(f, line);
                 }
                 return true;
             }
             case "TIMES":
             {
                 Value f = PopFunc(line, w);
-                int n = (int)PopNum(line, w);
+                int n = CountArg(PopNum(line, w), line, w);
                 for (int k = 0; k < n; k++)
-                    CallQuot(f);
+                    CallQuot(f, line);
                 return true;
             }
             case "RANGE":                       // ( a b -- [a..b] )
             {
+                // Every item must be a Number that counts exactly, and the
+                // list must fit: past 2 ^ 53 adding 1 changes nothing, so the
+                // walk would never end.
                 double b = PopNum(line, w), a = PopNum(line, w);
-                var res = new List<Value>();
-                for (double x = a; x <= b; x += 1)
-                    res.Add(Value.OfNum(x));
-                Push(NewValueList(res, line));
+                const double Exact = 9007199254740992.0;   // 2 ^ 53
+                if (Math.Abs(a) > Exact || Math.Abs(b) > Exact) throw TooLarge(line, w);
+                double count = b < a ? 0 : Math.Floor(b - a) + 1;
+                if (count > Array.MaxLength) throw TooLarge(line, w);
+                Cell c = Cell.Empty;
+                try
+                {
+                    for (double x = a + (count - 1); x >= a && count > 0; x -= 1)
+                        c = new Cell(QItem.OfValue(Value.OfNum(x)), c);
+                }
+                catch (OutOfMemoryException) { throw TooLarge(line, w); }
+                Push(Value.OfList(c));
                 return true;
             }
             case "LENGTH": PushNum(SeqLen(PopSeq(line, w))); return true;
@@ -1871,7 +2380,7 @@ public sealed partial class Engine
                 if (!nums && !strs)
                     throw Die(line, "SORT expects all NUMBERs or all STRINGs");
                 if (nums) Array.Sort(vals, (a, b) => a.Num.CompareTo(b.Num));
-                else Array.Sort(vals, (a, b) => string.CompareOrdinal(a.Str, b.Str));
+                else Array.Sort(vals, (a, b) => Text.Compare(a.Str!, b.Str!));
                 if (l.T == VType.Arr) Push(Value.OfArr(vals));
                 else Push(NewValueList(vals, line));
                 return true;
@@ -1903,7 +2412,7 @@ public sealed partial class Engine
             }
             case "NTH":                         // ( seq k -- v ), 1-based
             {
-                int k = (int)PopNum(line, w);
+                int k = PopInt(line, w);
                 Value l = PopSeq(line, w);
                 if (k < 1 || k > SeqLen(l))
                     throw Die(line, $"NTH: index {k} out of range 1..{SeqLen(l)}");
@@ -1913,7 +2422,7 @@ public sealed partial class Engine
             case "SETNTH":                      // ( seq k v -- seq' ), functional
             {
                 Value nv = Pop(line);
-                int k = (int)PopNum(line, w);
+                int k = PopInt(line, w);
                 Value l = PopSeq(line, w);
                 int n = SeqLen(l);
                 if (k < 1 || k > n)
@@ -1930,9 +2439,13 @@ public sealed partial class Engine
             case "DIM":                         // ( n init -- arr )
             {
                 Value init = Pop(line);
-                int n = (int)PopNum(line, w);
-                if (n < 0) throw Die(line, "DIM: negative size");
-                var res = new Value[n];
+                double nd = WholeArg(PopNum(line, w), line, w);
+                if (nd < 0) throw Die(line, "DIM: negative size");
+                if (nd > Array.MaxLength) throw TooLarge(line, w);
+                int n = (int)nd;
+                Value[] res;
+                try { res = new Value[n]; }
+                catch (OutOfMemoryException) { throw TooLarge(line, w); }
                 Array.Fill(res, init);
                 Push(Value.OfArr(res));
                 return true;
@@ -1975,21 +2488,21 @@ public sealed partial class Engine
                element; as builtins they are one pass each. */
             case "TAKEN":                       // ( xs n -- ys ), the first n; all of xs when n reaches its length
             {
-                int n = CountOf(PopNum(line, w));
+                int n = CountArg(PopNum(line, w), line, w);
                 Value l = PopListVal(line, w);
                 Push(Value.OfList(l.List!.Take(n)));
                 return true;
             }
             case "DROPN":                       // ( xs n -- ys ), xs after its first n; empty past the end
             {
-                int n = CountOf(PopNum(line, w));
+                int n = CountArg(PopNum(line, w), line, w);
                 Value l = PopListVal(line, w);
                 Push(Value.OfList(l.List!.Drop(n)));
                 return true;
             }
             case "DROPAT":                      // ( xs k -- ys ), xs without its k-th item, 1-based
             {
-                int k = (int)PopNum(line, w);
+                int k = PopInt(line, w);
                 Value l = PopListVal(line, w);
                 int n = l.List!.Length;
                 if (k < 1 || k > n) throw Die(line, $"DROPAT: index {k} out of range 1..{n}");
@@ -2011,7 +2524,7 @@ public sealed partial class Engine
                     Push(ex.Current);
                     Push(ey.Current);
                     int d0 = Stk.Count - 2;
-                    CallQuot(f);
+                    CallQuot(f, line);
                     if (Stk.Count != d0 + 1)
                         throw Die(line, "ZIPWITH quotation must leave exactly one value");
                     res.Add(Pop(line));
@@ -2027,7 +2540,7 @@ public sealed partial class Engine
             }
             case "SAMPLE":                      // ( xs n -- ys ), n distinct draws without replacement
             {
-                int n = CountOf(PopNum(line, w));
+                int n = CountArg(PopNum(line, w), line, w);
                 Value l = PopListVal(line, w);
                 Push(NewValueList(Draw(l, n, line, w), line));
                 return true;
@@ -2046,9 +2559,10 @@ public sealed partial class Engine
                 if (ms > 0) Thread.Sleep((int)Math.Min(ms, int.MaxValue));
                 return true;
             }
-            case "CLOCK":                       // ( -- arr ) wall clock, 7 fields
+            case "CLOCK":                       // ( -- arr ) local wall clock, 7 fields
+            case "CLOCKUTC":                    // ( -- arr ) the same, in UTC
             {
-                DateTime t = DateTime.Now;
+                DateTime t = w == "CLOCK" ? DateTime.Now : DateTime.UtcNow;
                 Push(Value.OfArr(new[]
                 {
                     Value.OfNum(t.Year), Value.OfNum(t.Month), Value.OfNum(t.Day),
@@ -2065,24 +2579,27 @@ public sealed partial class Engine
                functionally even though the handle mutates in place. */
             case "SCRIBBLEROPEN":               // ( width height -- scribbler )
             {
-                int hgt = (int)PopNum(line, w), wid = (int)PopNum(line, w);
+                int hgt = PopInt(line, w), wid = PopInt(line, w);
                 Func<int, int, ScribblerHandle>? create = ScribblerRegistry.CreateScribbler;
                 if (create == null)
                     throw Die(line, "ScribblerOpen: this host has no window. Run scribbler programs with `mill run`");
-                if (wid < 1 || hgt < 1)
-                    throw Die(line, $"ScribblerOpen: size must be at least 1x1, got {wid}x{hgt}");
-                ScribblerHandle h = create(wid, hgt);    // blocks until the window exists
-                h.Width = wid; h.Height = hgt;
-                if (h.Pixels.Length != wid * hgt * 4) h.Pixels = new byte[wid * hgt * 4];
-                Interlocked.Increment(ref ScribblerRegistry.OpenCount);
-                Push(Value.OfScribbler(h));
+                if (WindowSizeFault(wid, hgt, false) is { } fault)
+                    throw Die(line, $"ScribblerOpen: {fault}");
+                int slot = FreeScribSlot();
+                if (slot < 0)
+                    throw Die(line, $"ScribblerOpen: all {ScribblerHandle.MaxOpen} windows are open. Close one before opening another");
+                ScribblerHandle h = MakeWindow(create, wid, hgt)
+                    ?? throw Die(line, "ScribblerOpen: there is no display to open a window on");
+                Value made = Value.OfScribbler(h);
+                scribs[slot] = made;
+                Push(made);
                 return true;
             }
             case "TRYSCRIBBLEROPEN":            // ( width height -- Result )
             {
-                // SCRIBBLEROPEN with its two deaths reported rather than
-                // fatal — no window backend, and a size below 1x1 — and
-                // answering a SLOT NUMBER instead of the scribbler itself.
+                // SCRIBBLEROPEN with its stops reported rather than fatal,
+                // each with its own reason, and answering a SLOT NUMBER
+                // instead of the scribbler itself.
                 //
                 // The slot is the whole point. A SCRIBBLER is its own Value
                 // kind, so a reckoner seed cannot keep one in the named
@@ -2091,33 +2608,39 @@ public sealed partial class Engine
                 // window and SCRIBBLERSHUT lets it go, so the seed holds a
                 // number and the ordinary drawing words do the work.
                 //
-                // Window creation itself is left to throw: it is marshalled
-                // to the main thread and rethrown here, and a failure at
-                // that point is a broken display rather than a mistyped
-                // argument. The two things a CALLER can get wrong are the
-                // ones reported.
-                int shgt = (int)PopNum(line, w), swid = (int)PopNum(line, w);
+                // A missing display is reported too. Any other failure to
+                // make the window is left to throw: it is marshalled to the
+                // main thread and rethrown here, and it is a broken window
+                // system rather than anything a caller could choose.
+                int shgt = PopInt(line, w), swid = PopInt(line, w);
+                if (!grants.Has("scribbler"))
+                {
+                    PushErrAt($"CANNOT OPEN A WINDOW ({Grants.Reason("scribbler")})");
+                    return true;
+                }
                 Func<int, int, ScribblerHandle>? make = ScribblerRegistry.CreateScribbler;
                 if (make == null)
                 {
                     PushErrAt("CANNOT OPEN A WINDOW. THIS HOST HAS NO WINDOW, SO RUN THE PROGRAM WITH `mill run`");
                     return true;
                 }
-                if (swid < 1 || shgt < 1)
+                if (WindowSizeFault(swid, shgt, true) is { } sfault)
                 {
-                    PushErrAt($"CANNOT OPEN A WINDOW ({swid}x{shgt} IS SMALLER THAN 1x1)");
+                    PushErrAt($"CANNOT OPEN A WINDOW ({sfault})");
                     return true;
                 }
-                int sslot = Array.IndexOf(scribs, null);
+                int sslot = FreeScribSlot();
                 if (sslot < 0)
                 {
-                    PushErrAt("CANNOT OPEN A WINDOW (TOO MANY OPEN SCRIBBLERS)");
+                    PushErrAt($"CANNOT OPEN A WINDOW (ALL {ScribblerHandle.MaxOpen} WINDOWS ARE OPEN)");
                     return true;
                 }
-                ScribblerHandle sh = make(swid, shgt);   // blocks until it exists
-                sh.Width = swid; sh.Height = shgt;
-                if (sh.Pixels.Length != swid * shgt * 4) sh.Pixels = new byte[swid * shgt * 4];
-                Interlocked.Increment(ref ScribblerRegistry.OpenCount);
+                ScribblerHandle? sh = MakeWindow(make, swid, shgt);
+                if (sh == null)
+                {
+                    PushErrAt("CANNOT OPEN A WINDOW (THERE IS NO DISPLAY)");
+                    return true;
+                }
                 scribs[sslot] = Value.OfScribbler(sh);
                 Push(Value.OfRec(Prelude.Ok, new[] { Value.OfNum(sslot + 1) }));
                 return true;
@@ -2133,12 +2656,14 @@ public sealed partial class Engine
             }
             case "SCRIBBLERSHUT":               // ( n -- ok )
             {
-                // Close the window a slot names and free the slot. Answers a
-                // Boolean because it is what a resource closer answers, and
-                // False for a slot that was already let go — closing twice
-                // is the ordinary shape of a double CLOSE and must not end
-                // the session.
-                int k = (int)PopNum(line, w);
+                // Close the window a slot names and free the slot: the same
+                // close as SCRIBBLERCLOSE, so the window leaves the screen
+                // and a waiter wakes. Answers a Boolean because it is what a
+                // resource closer answers, and False for a slot that was
+                // already let go, by this word or by the user — closing
+                // twice is the ordinary shape of a double CLOSE and must not
+                // end the session.
+                int k = PopInt(line, w);
                 if (k < 1 || k > scribs.Length || scribs[k - 1] == null)
                 {
                     PushBool(false);
@@ -2146,14 +2671,15 @@ public sealed partial class Engine
                 }
                 ScribblerHandle done = scribs[k - 1]!.Scribbler!;
                 scribs[k - 1] = null;
-                if (done.MarkClosed()) ScribblerRegistry.NoteClosed();
-                PushBool(true);
+                bool wasOpen = !done.Closed;
+                done.CloseByProgram();
+                PushBool(wasOpen);
                 return true;
             }
             case "SCRIBBLERPIXEL":              // ( scribbler x y r g b -- scribbler )
             {
-                byte b = Chan(PopNum(line, w)), g = Chan(PopNum(line, w)), r = Chan(PopNum(line, w));
-                int y = (int)PopNum(line, w), x = (int)PopNum(line, w);
+                byte b = PopChannel(line, w), g = PopChannel(line, w), r = PopChannel(line, w);
+                int y = PopInt(line, w), x = PopInt(line, w);
                 Value v = PopScrib(line, w);
                 v.Scribbler!.SetPixelClamped(x, y, r, g, b);
                 Push(v);
@@ -2161,7 +2687,7 @@ public sealed partial class Engine
             }
             case "SCRIBBLERFILL":               // ( scribbler r g b -- scribbler )
             {
-                byte b = Chan(PopNum(line, w)), g = Chan(PopNum(line, w)), r = Chan(PopNum(line, w));
+                byte b = PopChannel(line, w), g = PopChannel(line, w), r = PopChannel(line, w);
                 Value v = PopScrib(line, w);
                 byte[] px = v.Scribbler!.Pixels;
                 for (int i = 0; i < px.Length; i += 4)
@@ -2174,9 +2700,9 @@ public sealed partial class Engine
             case "SCRIBBLERTEXT":               // ( scribbler x y scale r g b text -- scribbler )
             {
                 string text = PopStr(line, w);
-                byte b = Chan(PopNum(line, w)), g = Chan(PopNum(line, w)), r = Chan(PopNum(line, w));
-                int scale = (int)PopNum(line, w);
-                int y = (int)PopNum(line, w), x = (int)PopNum(line, w);
+                byte b = PopChannel(line, w), g = PopChannel(line, w), r = PopChannel(line, w);
+                int scale = PopInt(line, w);
+                int y = PopInt(line, w), x = PopInt(line, w);
                 Value v = PopScrib(line, w);
                 Font8x8.DrawText(v.Scribbler!, text, x, y, scale, r, g, b);
                 Push(v);
@@ -2184,7 +2710,7 @@ public sealed partial class Engine
             }
             case "SCRIBBLERGETPIXEL":           // ( scribbler x y -- arr ) r,g,b; OOB reads 0,0,0
             {
-                int y = (int)PopNum(line, w), x = (int)PopNum(line, w);
+                int y = PopInt(line, w), x = PopInt(line, w);
                 ScribblerHandle h = PopScrib(line, w).Scribbler!;
                 double r = 0, g = 0, b = 0;
                 if (x >= 0 && y >= 0 && x < h.Width && y < h.Height)
@@ -2203,22 +2729,19 @@ public sealed partial class Engine
                 return true;
             case "SCRIBBLERBLIT":               // ( scribbler -- scribbler )
             {
+                // The host is handed a copy: the frame it shows is the
+                // picture as it was at this blit, whole, however the
+                // program draws on before the host gets to it.
                 Value v = PopScrib(line, w);
                 ScribblerHandle h = v.Scribbler!;
-                h.OnBlit?.Invoke(h.Pixels, h.Width, h.Height);   // headless: no-op
+                h.OnBlit?.Invoke((byte[])h.Pixels.Clone(), h.Width, h.Height);   // headless: no-op
                 Push(v);
                 return true;
             }
             case "SCRIBBLERCLOSE":              // ( scribbler -- scribbler ) idempotent
             {
                 Value v = PopScrib(line, w);
-                ScribblerHandle h = v.Scribbler!;
-                if (h.MarkClosed())             // exactly once, against window teardown too
-                {
-                    if (!h.Canvas) ScribblerRegistry.NoteClosed();   // a canvas was never counted
-                    h.OnClose?.Invoke();        // mill: destroy the window (bookkeeping done here)
-                    h.Signal.Release();         // teardown release — wake any waiter
-                }
+                v.Scribbler!.CloseByProgram();  // exactly once, against window teardown too
                 Push(v);
                 return true;
             }
@@ -2242,7 +2765,7 @@ public sealed partial class Engine
                 // the word the whole boundary used to leak through, since
                 // it hands its path straight to Png.Write and a host's
                 // root disciplined nothing.
-                string path = PopPath(line, w);
+                string path = PopPath(line, w, out string asked);
                 Value v = PopScrib(line, w);
                 ScribblerHandle h = v.Scribbler!;
                 try
@@ -2251,7 +2774,7 @@ public sealed partial class Engine
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
-                    throw Die(line, $"ScribblerSave: cannot write '{path}'");
+                    throw Die(line, $"ScribblerSave: cannot write '{asked}'");
                 }
                 Push(v);
                 return true;
@@ -2263,7 +2786,7 @@ public sealed partial class Engine
                 // for where it was asked to go — and a window that has not
                 // been created yet is not a special case for the caller.
                 // A window manager is free to ignore it; nothing here checks.
-                int py = (int)PopNum(line, w), px = (int)PopNum(line, w);
+                int py = PopInt(line, w), px = PopInt(line, w);
                 Value v = PopScrib(line, w);
                 v.Scribbler!.PlaceX = px;
                 v.Scribbler.PlaceY = py;
@@ -2271,21 +2794,21 @@ public sealed partial class Engine
                 Push(v);
                 return true;
             }
-            case "SCRIBBLERPOLL":               // ( scribbler -- arr ) kind 0 = queue empty
+            case "SCRIBBLERPOLL":               // ( scribbler -- ScribblerRaw ) kind 0 = queue empty
             {
                 ScribblerHandle h = PopScrib(line, w).Scribbler!;
-                Push(EventArray(h.TryTake(out ScribblerEvent ev) ? ev : null));
+                Push(EventRecord(h.TryTake(out ScribblerEvent ev) ? ev : null));
                 return true;
             }
-            case "SCRIBBLERWAIT":               // ( scribbler -- arr ) zero CPU while waiting
+            case "SCRIBBLERWAIT":               // ( scribbler -- ScribblerRaw ) zero CPU while waiting
             {
                 ScribblerHandle h = PopScrib(line, w).Scribbler!;
                 while (true)
                 {
-                    if (h.TryTake(out ScribblerEvent ev)) { Push(EventArray(ev)); return true; }
+                    if (h.TryTake(out ScribblerEvent ev)) { Push(EventRecord(ev)); return true; }
                     if (h.Closed)               // teardown wake with an empty queue
                     {
-                        Push(EventArray(new ScribblerEvent
+                        Push(EventRecord(new ScribblerEvent
                         {
                             Type = ScribblerEvent.Kind.Quit, At = Ticker.Now,
                         }));
@@ -2293,14 +2816,24 @@ public sealed partial class Engine
                     }
                     if (h.OnBlit == null)       // headless: nothing will ever wake it
                         throw Die(line, "ScribblerWait: this scribbler has no window, so nothing could end the wait");
+                    if (h.Hidden && h.IntervalMs == 0)
+                        throw Die(line, "ScribblerWait: the window is hidden by --no-window and no timer is set, so no event can arrive");
                     h.Signal.Wait();
                 }
             }
             case "SCRIBBLERSETINTERVAL":        // ( scribbler ms -- scribbler ) 0 = off
             {
-                int ms = (int)PopNum(line, w);
+                // Milliseconds take a fraction. The timer counts whole
+                // milliseconds, so the interval is the nearest one, and
+                // never under 1: a rate too fast to keep is ticks 1 ms
+                // apart, not ticks turned off.
+                double msd = PopNum(line, w);
+                if (msd < 0)
+                    throw Die(line, $"ScribblerSetInterval: the interval must be 0 or more, got {Format.Num(msd)}");
+                int ms = msd == 0 ? 0 : msd >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Round(msd));
                 Value v = PopScrib(line, w);
-                v.Scribbler!.OnSetInterval?.Invoke(Math.Max(ms, 0));   // headless: no-op
+                if (!v.Scribbler!.Canvas) v.Scribbler.IntervalMs = ms;
+                v.Scribbler.OnSetInterval?.Invoke(ms);   // headless: no-op
                 Push(v);
                 return true;
             }
@@ -2314,10 +2847,10 @@ public sealed partial class Engine
             case "SOUND":                       // ( freq ms -- ) anonymous pool
             {
                 double ms = PopNum(line, w), freq = PopNum(line, w);
-                if (freq <= 0)
-                    throw Die(line, $"Sound: frequency must be positive, got {Format.Num(freq)}");
-                if (ms < 0)
-                    throw Die(line, $"Sound: duration must be at least 0 ms, got {Format.Num(ms)}");
+                if (freq < SoundMinHz || freq > SoundMaxHz)
+                    throw Die(line, $"Sound: frequency must be from 1 to 20000 Hz, got {Format.Num(freq)}");
+                if (ms < 0 || ms > SoundMaxMs)
+                    throw Die(line, $"Sound: duration must be from 0 to 300000 ms, got {Format.Num(ms)}");
                 if (ms > 0) BuzzerRegistry.Sound?.Invoke(freq, ms);    // 0 ms: legal no-op
                 return true;
             }
@@ -2325,8 +2858,8 @@ public sealed partial class Engine
             {
                 double freq = PopNum(line, w);
                 int ch = PopBuzzerChannel(line, w, "NoteOn");
-                if (freq <= 0)
-                    throw Die(line, $"NoteOn: frequency must be positive, got {Format.Num(freq)}");
+                if (freq < SoundMinHz || freq > SoundMaxHz)
+                    throw Die(line, $"NoteOn: frequency must be from 1 to 20000 Hz, got {Format.Num(freq)}");
                 buzzQueueEnd[ch] = 0;           // a held note flushes the channel's queue
                 BuzzerRegistry.NoteOn?.Invoke(ch, freq);
                 return true;
@@ -2344,10 +2877,10 @@ public sealed partial class Engine
             {
                 double ms = PopNum(line, w), freq = PopNum(line, w);
                 int ch = PopBuzzerChannel(line, w, "SoundQueue");
-                if (freq < 0)
-                    throw Die(line, $"SoundQueue: frequency must be positive (or 0 for a rest), got {Format.Num(freq)}");
-                if (ms < 0)
-                    throw Die(line, $"SoundQueue: duration must be at least 0 ms, got {Format.Num(ms)}");
+                if (freq != 0 && (freq < SoundMinHz || freq > SoundMaxHz))
+                    throw Die(line, $"SoundQueue: frequency must be 0 for a rest, or from 1 to 20000 Hz, got {Format.Num(freq)}");
+                if (ms < 0 || ms > SoundMaxMs)
+                    throw Die(line, $"SoundQueue: duration must be from 0 to 300000 ms, got {Format.Num(ms)}");
                 // The cap is queued-ahead TIME, tracked here so it raises
                 // headless too: the seam has no drain feedback, so pending
                 // notes cannot be counted — but the drain instant is exact,
@@ -2359,7 +2892,7 @@ public sealed partial class Engine
                 if (end - now > BuzzerQueueCapMs)
                     throw Die(line, $"SoundQueue: more than {BuzzerQueueCapMs / 60_000} minutes queued ahead on channel {ch}. Queue a long score a part at a time from Tick events");
                 buzzQueueEnd[ch] = end;
-                BuzzerRegistry.Queue?.Invoke(ch, freq, ms);
+                if (ms > 0) BuzzerRegistry.Queue?.Invoke(ch, freq, ms);  // 0 ms: nothing queued, a held note goes on
                 return true;
             }
             case "SOUNDQUEUED":                 // ( ch -- ms )
@@ -2491,22 +3024,19 @@ public sealed partial class Engine
                 WithinLimit((long)a.Length + b.Length, line, w);
                 Push(Value.OfBytes(Blob.Join(a, b))); return true;
             }
-            case "BYTESOFTEXT":                 // ( s -- b ), one byte for each character
+            case "BYTESOFTEXT":                 // ( s -- b ), the text as UTF-8
             {
-                // The string that READFILE and the socket words give carries
-                // one byte in each character. A character above 255 is not
-                // a byte, and keeping its low eight bits would hide that.
-                string s = PopStr(line, w);
-                var made = new Blob.Builder(WithinLimit(s.Length, line, w));
-                for (int i = 0; i < s.Length; i++)
-                {
-                    if (s[i] > 255)
-                        throw Die(line, $"{w}: character {i + 1} has code {(int)s[i]}, which is above 255");
-                    made.Add((byte)s[i]);
-                }
+                byte[] enc = Text.Utf8.GetBytes(PopStr(line, w));
+                var made = new Blob.Builder(WithinLimit(enc.Length, line, w));
+                foreach (byte x in enc) made.Add(x);
                 Push(Value.OfBytes(made.Done())); return true;
             }
-            case "BYTESTEXT": PushStr(PopBytes(line, w).ToLatin1()); return true;   // ( b -- s )
+            case "BYTESTEXT":                   // ( b -- s ), the bytes read as UTF-8
+            {
+                string? s = Text.Decode(PopBytes(line, w).ToArray());
+                if (s == null) throw Die(line, "BYTESTEXT: not valid UTF-8");
+                PushStr(s); return true;
+            }
             case "BYTESLOOKUP":                 // ( b table -- b' ), byte v becomes table(v + 1)
             {
                 Blob table = PopBytes(line, w), b = PopBytes(line, w);
@@ -2563,13 +3093,13 @@ public sealed partial class Engine
 
             case "READBYTES":                   // ( path -- b ) whole file
             {
-                string path = PopPath(line, w);
+                string path = PopPath(line, w, out string asked);
                 Blob? read;
                 long size;
                 try { read = ReadBlob(path, out size); }
-                catch (Exception e) when (e is not ShoddyError) { throw Die(line, $"{w}: cannot open '{path}'"); }
+                catch (Exception e) when (e is not ShoddyError) { throw Die(line, $"{w}: cannot open '{asked}'"); }
                 if (read is null)
-                    throw Die(line, $"{w}: '{path}' is {size} bytes, and the limit is {Blob.MaxLength}");
+                    throw Die(line, $"{w}: '{asked}' is {size} bytes, and the limit is {Blob.MaxLength}");
                 Push(Value.OfBytes(read));
                 return true;
             }
@@ -2577,10 +3107,10 @@ public sealed partial class Engine
             {
                 // READBYTES with the failure reported, in TRYREADFILE's
                 // shape and with its phrases: Ok(bytes) or Err(why, 0).
-                string? path = PopPathOr(line, w, out string bytesAsked);
+                string? path = PopPathOr(line, w, out string bytesAsked, out string bytesWhy);
                 if (path is null)
                 {
-                    PushErrAt($"CANNOT READ '{bytesAsked}' (OUTSIDE THE FILE ROOT)");
+                    PushErrAt($"CANNOT READ '{bytesAsked}' ({bytesWhy})");
                     return true;
                 }
                 Blob? read;
@@ -2598,7 +3128,7 @@ public sealed partial class Engine
             case "APPENDBYTES":                 // ( path b -- )
             {
                 Blob b = PopBytes(line, w);
-                string path = PopPath(line, w);
+                string path = PopPath(line, w, out string asked);
                 try
                 {
                     using var f = new FileStream(path,
@@ -2607,14 +3137,14 @@ public sealed partial class Engine
                 }
                 catch (Exception e) when (e is not ShoddyError)
                 {
-                    throw Die(line, $"{w}: cannot open '{path}'");
+                    throw Die(line, $"{w}: cannot open '{asked}'");
                 }
                 return true;
             }
             case "TRYWRITEBYTES":               // ( path b -- ok )
             {
                 Blob b = PopBytes(line, w);
-                string? path = PopPathOr(line, w, out _);
+                string? path = PopPathOr(line, w, out _, out _);
                 if (path is null) { PushBool(false); return true; }
                 try
                 {
@@ -2637,16 +3167,18 @@ public sealed partial class Engine
             {
                 RequireNet(line, w);
                 Blob b = PopBytes(line, w);
-                int sh = (int)PopNum(line, w);
+                int sh = PopInt(line, w);
                 SendAll(sh, b.ToArray(), line, w);
                 return true;
             }
             case "TCPRECVBYTES":                // ( h max -- b ), empty when nothing pending
             {
                 RequireNet(line, w);
-                int max = (int)PopNum(line, w);
-                int rh = (int)PopNum(line, w);
-                byte[] buf = RecvSome(rh, max, line, w, out int n);
+                int max = PopInt(line, w);
+                int rh = SlotOf(PopInt(line, w), HandleKind.Connection, line, w);
+                CountOf(max, line, w);
+                byte[] buf = RecvCore(rh, max, out int n, out bool _, out string? why);
+                if (why != null) throw Die(line, NetSaid(w, why, "secure read timed out"));
                 Push(Value.OfBytes(n == 0 ? Blob.Empty : Blob.From(buf.AsSpan(0, n))));
                 return true;
             }
@@ -2658,15 +3190,24 @@ public sealed partial class Engine
                 if (!IsWhole(n)) throw Die(line, $"BREAD: byte count {Format.Num(n)} is not a whole number");
                 if (n < 1) throw Die(line, "BREAD: byte count must be at least 1");
                 if (n > Blob.MaxLength) throw Die(line, $"BREAD: byte count {Format.Num(n)} is outside 1 to {Blob.MaxLength}");
-                if (f.Length - f.Position < n) throw Die(line, "BREAD: read past end of file");
-                Push(Value.OfBytes(Blob.ReadFrom(f, (int)n)));
+                Blob got;
+                try
+                {
+                    if (f.Length - f.Position < n) throw Die(line, "BREAD: read past end of file");
+                    got = Blob.ReadFrom(f, (int)n);
+                }
+                catch (IOException) { throw Die(line, "BREAD: the system refused the read"); }
+                Push(Value.OfBytes(got));
                 return true;
             }
             case "BWRITE":                      // ( h b -- ), every byte, advancing by the length
             {
                 Blob b = PopBytes(line, w);
-                FileStream f = BinHandle(PopNum(line, w), line, w);
-                b.WriteTo(f);
+                FileStream f = BinWritable(PopNum(line, w), line, w);
+                // Flushed at once, so a write the system refuses stops the
+                // program here and not at some later word.
+                try { b.WriteTo(f); f.Flush(); }
+                catch (IOException) { throw Die(line, "BWRITE: the system refused the write"); }
                 return true;
             }
             // ---- a Number as eight bytes: the IEEE double, lowest byte first ----
@@ -2683,7 +3224,10 @@ public sealed partial class Engine
                 if (b.Length != 8) throw Die(line, $"NUMOFBYTES: a Number is 8 bytes, got {b.Length}");
                 Span<byte> eight = stackalloc byte[8];
                 b.CopyTo(0, eight);
-                PushNum(BinaryPrimitives.ReadDoubleLittleEndian(eight));
+                double got = BinaryPrimitives.ReadDoubleLittleEndian(eight);
+                if (!double.IsFinite(got))
+                    throw Die(line, "NUMOFBYTES: the bytes hold a value that is not a finite number");
+                PushNum(got);
                 return true;
             }
         }
@@ -2692,85 +3236,198 @@ public sealed partial class Engine
 
     // ---- sockets: the halves the string words and the Bytes words share ----
 
-    /// <summary>The whole of a send: every byte of data to handle sh,
-    /// secured or plain. TCPSEND and TCPSENDBYTES differ only in where
-    /// the bytes came from, so the stops carry the calling word's name.</summary>
-    void SendAll(int sh, byte[] data, int line, string w)
+    /// <summary>The largest count one receive may ask for, and the largest
+    /// reply TryTcpRequest takes: 16 MiB.</summary>
+    const int NetCap = 16 * 1024 * 1024;
+
+    /// <summary>A receive's byte count: at least 1, and at most NetCap.</summary>
+    static void CountOf(int max, int line, string w)
     {
-        Socket sk = SockHandle(sh, line, w);
-        if (tls[sh - 1] is SslStream sec)
-        {
-            // Blocking, and naturally bounded by TCP itself.
-            try { sec.Write(data, 0, data.Length); sec.Flush(); }
-            catch (Exception e) when (e is not ShoddyError)
-            {
-                throw Die(line, $"{w}: {e.Message}");
-            }
-            return;
-        }
-        int sent = 0;
+        if (max < 1) throw Die(line, $"{w}: byte count must be at least 1");
+        if (max > NetCap) throw Die(line, $"{w}: byte count {max} is above the limit of {NetCap}");
+    }
+
+    /// <summary>Every byte of data to a connection, secured or plain. The
+    /// answer is null when all were sent, or the reason they were not, from
+    /// the closed set NetWhy gives. TCPSEND, TCPSENDBYTES and TRYTCPSEND
+    /// differ only in where the bytes came from and what they make of a
+    /// failure.</summary>
+    string? SendCore(int shandle, byte[] data, int line, string w)
+    {
+        int sh = SlotOf(shandle, HandleKind.Connection, line, w);
+        Socket sk = socks[sh]!;
         try
         {
+            if (tls[sh] is SslStream sec)
+            {
+                // Blocking, and naturally bounded by TCP itself.
+                sec.Write(data, 0, data.Length);
+                sec.Flush();
+                return null;
+            }
+            int sent = 0;
             while (sent < data.Length)
             {
-                int n = sk.Send(data, sent, data.Length - sent,
-                                SocketFlags.None, out SocketError err);
+                int n = sk.Send(data, sent, data.Length - sent, SocketFlags.None, out SocketError err);
                 if (n > 0) { sent += n; continue; }
                 if (err == SocketError.WouldBlock)
                 {
                     // Send buffer full: wait (bounded) for it to drain
                     // rather than spin or drop bytes.
-                    if (!sk.Poll(SendPollMicros, SelectMode.SelectWrite))
-                        throw Die(line, $"{w}: send timed out");
+                    if (!sk.Poll(SendPollMicros, SelectMode.SelectWrite)) return "TIMED OUT";
                     continue;
                 }
-                throw Die(line, $"{w}: {err}");
+                return NetWhyOf(err);
             }
+            return null;
         }
-        catch (SocketException e)
+        catch (Exception e) when (e is not ShoddyError)
         {
-            throw Die(line, $"{w}: {e.SocketErrorCode}");
+            return NetWhy(e);
         }
     }
 
-    /// <summary>The whole of a read: up to max bytes from handle rh into
-    /// a fresh array, with n the count that arrived. n is 0 when nothing
-    /// is pending on a plain socket and at end of input on either kind;
-    /// TCPEOF tells those apart. TCPRECV and TCPRECVBYTES differ only in
-    /// what they make of the array, so the stops carry the calling
-    /// word's name.</summary>
-    byte[] RecvSome(int rh, int max, int line, string w, out int n)
+    /// <summary>The whole of a send, or a stop that gives the reason.</summary>
+    void SendAll(int shandle, byte[] data, int line, string w)
     {
-        Socket sk = SockHandle(rh, line, w);
-        if (max < 1) throw Die(line, $"{w}: byte count must be at least 1");
-        var buf = new byte[max];
-        if (tls[rh - 1] is SslStream sec)
+        string? why = SendCore(shandle, data, line, w);
+        if (why != null) throw Die(line, NetSaid(w, why, "send timed out"));
+    }
+
+    /// <summary>Up to max bytes from the connection in slot rh: first the
+    /// bytes a text receive kept back, then what has arrived. n is the
+    /// count. Nothing pending on a plain socket gives n = 0; closed is
+    /// true when the peer has closed and nothing more came; why is null,
+    /// or the reason the read failed. A secured read blocks until data,
+    /// the peer closing or the read timeout.</summary>
+    byte[] RecvCore(int rh, int max, out int n, out bool closed, out string? why)
+    {
+        Socket sk = socks[rh]!;
+        byte[]? held = partial[rh];
+        partial[rh] = null;
+        int have = held?.Length ?? 0;
+        closed = false;
+        why = null;
+        var buf = new byte[Math.Max(max, have)];
+        held?.CopyTo(buf, 0);
+        if (have >= max)
         {
-            // Blocks until data, EOF or the read timeout. 0 means EOF here
-            // and ONLY EOF: there is no "nothing yet" answer to give once
-            // records are in the way.
-            try { n = sec.Read(buf, 0, max); }
-            catch (IOException) { throw Die(line, $"{w}: secure read timed out"); }
-            catch (Exception e) when (e is not ShoddyError)
-            {
-                throw Die(line, $"{w}: {e.Message}");
-            }
-            if (n == 0) tlsEof[rh - 1] = true;
+            if (have > max) partial[rh] = held![max..];
+            n = max;
             return buf;
         }
+        int got = 0;
         try
         {
-            n = sk.Receive(buf, 0, max, SocketFlags.None, out SocketError err);
-            if (err == SocketError.WouldBlock) { n = 0; return buf; }
-            if (err != SocketError.Success) throw Die(line, $"{w}: {err}");
+            if (tls[rh] is SslStream sec)
+            {
+                got = sec.Read(buf, have, max - have);
+                if (got == 0) { tlsEof[rh] = true; closed = true; }
+            }
+            else
+            {
+                got = sk.Receive(buf, have, max - have, SocketFlags.None, out SocketError err);
+                if (err == SocketError.WouldBlock) got = 0;
+                else if (err != SocketError.Success) { got = 0; why = NetWhyOf(err); }
+                else if (got == 0) closed = true;
+            }
         }
         catch (SocketException e) when (e.SocketErrorCode == SocketError.WouldBlock)
         {
-            n = 0;                              // no data available right now
+            got = 0;                            // no data available right now
         }
-        // n == 0 is a clean peer close too, disambiguated by TCPEOF
+        catch (Exception e) when (e is not ShoddyError)
+        {
+            got = 0;
+            why = NetWhy(e);
+        }
+        n = have + got;
         return buf;
     }
+
+    /// <summary>A receive as UTF-8 text. The bytes of a character that has
+    /// not all arrived are kept for the next receive on the connection, so
+    /// a receive may take up to three bytes more than max to finish one.
+    /// The answer is null, or the reason: a failure of the read, or NOT
+    /// VALID UTF-8, which is also the reason when the peer closes part way
+    /// through a character.</summary>
+    string? RecvText(int rh, int max, out string text, out bool closed)
+    {
+        int have = partial[rh]?.Length ?? 0;
+        byte[] buf = RecvCore(rh, Math.Max(max, have + 1), out int n, out closed, out string? why);
+        text = "";
+        if (why != null) return why;
+        int whole = Text.WholeChars(buf.AsSpan(0, n));
+        if (closed && whole < n) return "NOT VALID UTF-8";
+        string? s = Text.Decode(buf.AsSpan(0, whole));
+        if (s == null) return "NOT VALID UTF-8";
+        if (whole < n) partial[rh] = buf[whole..n];
+        closed = closed && n == 0;
+        text = s;
+        return null;
+    }
+
+    /// <summary>Why a network operation failed, as a reason from Shoddy's
+    /// closed set, never the platform's socket or TLS text, which varies by
+    /// system and by locale. ConnectAsync and AuthenticateAsClientAsync
+    /// carry their real fault inside an AggregateException, and a stream
+    /// carries a socket's inside an IOException.</summary>
+    static string NetWhy(Exception e)
+    {
+        e = Unwrap(e);
+        if (e is AuthenticationException) return "TLS HANDSHAKE FAILED (WRONG HOST NAME, OR AN UNTRUSTED CERTIFICATE)";
+        if (e is TimeoutException) return "TIMED OUT";
+        if (e is SocketException se) return NetWhyOf(se.SocketErrorCode);
+        if (e is IOException io)
+            return io.InnerException is SocketException ie
+                ? (ie.SocketErrorCode == SocketError.WouldBlock ? "TIMED OUT" : NetWhyOf(ie.SocketErrorCode))
+                : "CLOSED BY THE PEER";
+        return "UNREACHABLE";
+    }
+
+    static string NetWhyOf(SocketError err) => err switch
+    {
+        SocketError.TimedOut => "TIMED OUT",
+        SocketError.ConnectionRefused => "REFUSED",
+        SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => "NO SUCH HOST",
+        SocketError.ConnectionReset or SocketError.ConnectionAborted => "RESET BY THE PEER",
+        SocketError.Shutdown or SocketError.NotConnected or SocketError.Disconnecting => "CLOSED BY THE PEER",
+        SocketError.NetworkUnreachable or SocketError.HostUnreachable
+            or SocketError.NetworkDown or SocketError.HostDown => "UNREACHABLE",
+        _ => "THE CONNECTION BROKE PART WAY THROUGH",
+    };
+
+    /// <summary>The stop a plain socket word gives for a reason.</summary>
+    static string NetSaid(string w, string why, string timedOut) => why switch
+    {
+        "TIMED OUT" => $"{w}: {timedOut}",
+        "RESET BY THE PEER" => $"{w}: the connection was reset by the peer",
+        "CLOSED BY THE PEER" => $"{w}: the peer closed the connection",
+        "NOT VALID UTF-8" => $"{w}: the peer sent bytes that are not valid UTF-8",
+        "UNREACHABLE" => $"{w}: the network is unreachable",
+        _ => $"{w}: the connection broke part way through",
+    };
+
+    /// <summary>A listening socket on the address, or null when it cannot
+    /// bind. A dual-mode socket on :: takes IPv4 and IPv6 clients both.</summary>
+    static Socket? OpenListener(IPAddress ip, int port, bool dual)
+    {
+        Socket sk = new(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            if (dual) sk.DualMode = true;
+            sk.Bind(new IPEndPoint(ip, port));
+            sk.Listen(16);
+            sk.Blocking = false;
+            return sk;
+        }
+        catch (Exception)
+        {
+            sk.Dispose();
+            return null;
+        }
+    }
+
 
     // ---- images -------------------------------------------------------
     // The checks the colour and image words share. A side, a position or
@@ -2785,12 +3442,6 @@ public sealed partial class Engine
         if (v.T != VType.Image) throw Die(line, $"{who} expects IMAGE, got {Value.TypeName(v.T)}");
         return v.Image!;
     }
-
-    /// <summary>One part of a colour, read as SCRIBBLERPIXEL reads a
-    /// channel: cut toward zero, held at 0 and 255, and 0 when it is not
-    /// a number.</summary>
-    static byte PartOf(double d) =>
-        double.IsNaN(d) || d <= 0 ? (byte)0 : d >= 255 ? (byte)255 : (byte)d;
 
     /// <summary>A number as a colour: a whole number from 0 to 4294967295,
     /// red in the highest byte and alpha in the lowest.</summary>
@@ -2866,14 +3517,14 @@ public sealed partial class Engine
         {
             case "COLOR":                       // ( r g b -- c ), alpha 255
             {
-                byte b = PartOf(PopNum(line, w)), g = PartOf(PopNum(line, w)), r = PartOf(PopNum(line, w));
+                byte b = PopChannel(line, w), g = PopChannel(line, w), r = PopChannel(line, w);
                 PushNum(Pixmap.Pack(r, g, b, 255));
                 return true;
             }
             case "COLORA":                      // ( r g b a -- c )
             {
-                byte a = PartOf(PopNum(line, w)), b = PartOf(PopNum(line, w));
-                byte g = PartOf(PopNum(line, w)), r = PartOf(PopNum(line, w));
+                byte a = PopChannel(line, w), b = PopChannel(line, w);
+                byte g = PopChannel(line, w), r = PopChannel(line, w);
                 PushNum(Pixmap.Pack(r, g, b, a));
                 return true;
             }
@@ -2908,7 +3559,7 @@ public sealed partial class Engine
                         int d0 = Stk.Count;
                         PushNum(x);
                         PushNum(y);
-                        CallQuot(f);
+                        CallQuot(f, line);
                         if (Stk.Count != d0 + 1)
                             throw Die(line, "IMAGEFROM: the function must yield exactly one value");
                         Value v = Pop(line);
@@ -3023,6 +3674,10 @@ public sealed partial class Engine
     // Per-channel Ticker instant the queue drains, indexed 1..8. The
     // SOUNDQUEUE cap; NOTEON and SOUNDSTOP reset it (both flush the queue).
     const double BuzzerQueueCapMs = 5 * 60_000;
+    // The range of every sound word: a frequency a speaker can voice and
+    // the 44.1 kHz synthesis can carry, and a note no longer than the
+    // queue cap.
+    const double SoundMinHz = 1, SoundMaxHz = 20_000, SoundMaxMs = 5 * 60_000;
     readonly double[] buzzQueueEnd = new double[9];
 
     int PopBuzzerChannel(int line, string w, string who)
@@ -3041,14 +3696,11 @@ public sealed partial class Engine
         return v;
     }
 
-    static byte Chan(double d) => (byte)Math.Clamp((int)d, 0, 255);
-
-    /// <summary>The 8-element event array SCRIBBLERPOLL and SCRIBBLERWAIT
-    /// return: kind, x, y, button, key, keyChar, mods, at. Null means the
-    /// queue was empty — kind 0 (None) with every field zeroed. A flat
-    /// Array, not a record: a builtin cannot reach a TypeDef, so decoding
-    /// into the sum type is machines/scribbler.shoddy's job.</summary>
-    static Value EventArray(ScribblerEvent? e) => Value.OfArr(new[]
+    /// <summary>The ScribblerRaw record SCRIBBLERPOLL and SCRIBBLERWAIT
+    /// return: EvKind, EvX, EvY, EvButton, EvKey, EvChar, EvMods, EvAt.
+    /// Null means the queue was empty — EvKind 0 with every field zeroed. Decoding it into
+    /// the ScribblerEvent sum type is machines/scribbler.shoddy's job.</summary>
+    public static Value EventRecord(ScribblerEvent? e) => Value.OfRec(Prelude.ScribblerRaw, new[]
     {
         Value.OfNum(e == null ? 0 : (int)e.Type),
         Value.OfNum(e?.X ?? 0),
@@ -3088,11 +3740,11 @@ public sealed partial class Engine
         "IMAGENEW", "IMAGEOF", "IMAGEFROM", "IMAGEPART", "IMAGEFLIP", "IMAGECOLORED",
         "IMAGEWIDTH", "IMAGEHEIGHT", "IMAGECOLOR", "IMAGEOFBYTES", "IMAGEBYTES",
         "PRINT", "WRITE", "READFILE", "TRYREADFILE", "TRYREADLINES", "WRITEFILE", "APPENDFILE",
-        "TRYWRITEFILE", "FILEEXISTS",
+        "TRYWRITEFILE", "TRYAPPENDFILE", "TRYAPPENDLINE", "FILEEXISTS",
         "DELETEFILE", "TRYDELETEFILE",
         "BOPEN", "TRYBOPEN", "BCLOSE", "SEEK", "BPOS", "BSIZE",
         "BREAD", "BWRITE", "PUTSTR", "GETSTR",
-        "TCPCONNECT", "TRYTCPCONNECT", "TRYTCPREQUEST", "NETALLOWED",
+        "TCPCONNECT", "TRYTCPCONNECT", "TRYTCPREQUEST", "TRYTCPSEND", "TRYTCPRECV", "NETALLOWED",
         "TCPLISTEN", "TCPACCEPT", "TCPSEND", "TCPRECV",
         "TCPSENDBYTES", "TCPRECVBYTES",
         "TCPEOF", "TCPPOLL", "TCPPEER", "TCPCLOSE", "TCPSECURE",
@@ -3101,7 +3753,7 @@ public sealed partial class Engine
         "LENGTH", "REVERSE", "CONCAT", "SORT",
         "ISEMPTY", "FIRST", "NTH", "SETNTH", "DIM", "TOARRAY", "TOLIST",
         "REST", "PREPEND", "TAKEN", "DROPN", "DROPAT", "ZIPWITH", "SHUFFLE", "SAMPLE",
-        "TICKS", "SLEEP", "CLOCK",
+        "TICKS", "SLEEP", "CLOCK", "CLOCKUTC",
         "SCRIBBLEROPEN", "TRYSCRIBBLEROPEN", "SCRIBBLEROF", "SCRIBBLERSHUT",
         "SCRIBBLERPIXEL", "SCRIBBLERFILL", "SCRIBBLERTEXT",
         "SCRIBBLERGETPIXEL", "SCRIBBLERWIDTH", "SCRIBBLERHEIGHT",
@@ -3115,47 +3767,79 @@ public sealed partial class Engine
     // ---- special functions ----------------------------------------------
     // erf, the regularized lower incomplete gamma P(a,x), and the
     // regularized incomplete beta I_x(a,b) are not in the BCL. These are
-    // the classic implementations — Lanczos log-gamma, power series and
-    // modified-Lentz continued fractions — accurate to ~1e-14 relative
-    // over the ranges the stats machine uses.
+    // a Lanczos log-gamma with nine terms (exact for whole numbers up to
+    // 23, where the factorial is exact), a power series and modified-Lentz
+    // continued fractions. Each method runs until a term changes nothing,
+    // and stops the program if that takes more than MaxTerms terms, so no
+    // answer that has not converged is ever returned. The stats page lists
+    // the arguments tested, and the answers reach 1e-14, relative.
 
-    /// <summary>ln Γ(x) for x &gt; 0 (Lanczos, g=5, n=6).</summary>
+    const int MaxTerms = 100_000;
+
+    static readonly double[] Lanczos =
+    {
+        0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+    };
+
+    /// <summary>ln Γ(x) for x &gt; 0 (Lanczos, g=7, n=9).</summary>
     static double GammLn(double x)
     {
-        double y = x, tmp = x + 5.5;
-        tmp -= (x + 0.5) * Math.Log(tmp);
-        double ser = 1.000000000190015;
-        ser += 76.18009172947146 / ++y;
-        ser += -86.50532032941677 / ++y;
-        ser += 24.01409824083091 / ++y;
-        ser += -1.231739572450155 / ++y;
-        ser += 0.1208650973866179e-2 / ++y;
-        ser += -0.5395239384953e-5 / ++y;
-        return -tmp + Math.Log(2.5066282746310005 * ser / x);
+        if (x == Math.Floor(x) && x <= 23)      // (x - 1)! is exact in a double
+        {
+            double f = 1;
+            for (int k = 2; k < x; k++) f *= k;
+            return Math.Log(f);
+        }
+        if (x < 0.5) return GammLn(x + 1) - Math.Log(x);
+        x -= 1;
+        double s = Lanczos[0];
+        for (int i = 1; i < Lanczos.Length; i++) s += Lanczos[i] / (x + i);
+        double t = x + 7.5;
+        return 0.91893853320467274178 + (x + 0.5) * Math.Log(t) - t + Math.Log(s);   // ln sqrt(2 pi)
+    }
+
+    static ShoddyError NotConverged(int line, string w) =>
+        Die(line, $"{w}: the method did not converge for these arguments");
+
+    /// <summary>Each method needs on the order of the square root of its
+    /// largest parameter in terms. Past MaxTerms squared it cannot settle
+    /// within MaxTerms terms, and there the early terms are so close to 1
+    /// that the test for a settled answer can pass by accident, so the
+    /// call stops before it starts.</summary>
+    static void CheckReach(double largest, int line, string w)
+    {
+        if (largest > (double)MaxTerms * MaxTerms) throw NotConverged(line, w);
     }
 
     /// <summary>Regularized lower incomplete gamma P(a, x), a &gt; 0, x ≥ 0.
     /// Series for x &lt; a+1, continued fraction for the complement above.</summary>
-    static double GammaP(double a, double x)
+    static double GammaP(double a, double x, int line, string w)
     {
         if (x == 0) return 0;
+        CheckReach(a, line, w);
+        double front = Math.Exp(-x + a * Math.Log(x) - GammLn(a));
         if (x < a + 1)                          // series converges fast here
         {
             double ap = a, sum = 1 / a, del = sum;
-            for (int k = 0; k < 500; k++)
+            for (int k = 0; ; k++)
             {
+                if (k == MaxTerms) throw NotConverged(line, w);
                 ap += 1;
                 del *= x / ap;
-                sum += del;
-                if (Math.Abs(del) < Math.Abs(sum) * 1e-16) break;
+                double next = sum + del;
+                if (next == sum) break;
+                sum = next;
             }
-            return sum * Math.Exp(-x + a * Math.Log(x) - GammLn(a));
+            return Math.Min(1, sum * front);
         }
         else                                    // Lentz continued fraction for Q(a,x)
         {
             double b = x + 1 - a, c = 1 / 1e-300, d = 1 / b, h = d;
-            for (int k = 1; k <= 500; k++)
+            for (int k = 1; ; k++)
             {
+                if (k == MaxTerms) throw NotConverged(line, w);
                 double an = -k * (k - a);
                 b += 2;
                 d = an * d + b; if (Math.Abs(d) < 1e-300) d = 1e-300;
@@ -3163,24 +3847,25 @@ public sealed partial class Engine
                 d = 1 / d;
                 double del = d * c;
                 h *= del;
-                if (Math.Abs(del - 1) < 1e-16) break;
+                if (Math.Abs(del - 1) <= 2.2e-16) break;
             }
-            return 1 - Math.Exp(-x + a * Math.Log(x) - GammLn(a)) * h;
+            return Math.Max(0, 1 - front * h);
         }
     }
 
     /// <summary>Continued fraction for the incomplete beta (modified Lentz);
     /// only valid on the fast-converging side, which BetaI arranges.</summary>
-    static double BetaCf(double a, double b, double x)
+    static double BetaCf(double a, double b, double x, int line, string w)
     {
         double qab = a + b, qap = a + 1, qam = a - 1;
         double c = 1, d = 1 - qab * x / qap;
         if (Math.Abs(d) < 1e-300) d = 1e-300;
         d = 1 / d;
         double h = d;
-        for (int m = 1; m <= 500; m++)
+        for (int m = 1; ; m++)
         {
-            int m2 = 2 * m;
+            if (m == MaxTerms) throw NotConverged(line, w);
+            double m2 = 2.0 * m;
             double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
             d = 1 + aa * d; if (Math.Abs(d) < 1e-300) d = 1e-300;
             c = 1 + aa / c; if (Math.Abs(c) < 1e-300) c = 1e-300;
@@ -3192,59 +3877,29 @@ public sealed partial class Engine
             d = 1 / d;
             double del = d * c;
             h *= del;
-            if (Math.Abs(del - 1) < 1e-16) break;
+            if (Math.Abs(del - 1) <= 2.2e-16) break;
         }
         return h;
     }
 
     /// <summary>Regularized incomplete beta I_x(a, b), a,b &gt; 0, x in [0,1].</summary>
-    static double BetaI(double a, double b, double x)
+    static double BetaI(double a, double b, double x, int line, string w)
     {
         if (x == 0) return 0;
         if (x == 1) return 1;
+        CheckReach(Math.Max(a, b), line, w);
         double bt = Math.Exp(GammLn(a + b) - GammLn(a) - GammLn(b)
                              + a * Math.Log(x) + b * Math.Log(1 - x));
         if (x < (a + 1) / (a + b + 2))
-            return bt * BetaCf(a, b, x) / a;
-        return 1 - bt * BetaCf(b, a, 1 - x) / b;    // symmetry: faster side
+            return bt * BetaCf(a, b, x, line, w) / a;
+        return 1 - bt * BetaCf(b, a, 1 - x, line, w) / b;    // symmetry: faster side
     }
 
-    /// <summary>The whole string as one number — sign, digits, decimal
-    /// point, exponent, whitespace either side — or false. VAL, ISNUMERIC
-    /// and VALOR all answer through this, which is what keeps the quickref
-    /// promise "IsNumeric(s) is true iff Val(s) would succeed" one fact.
-    ///
-    /// This was C strtod's longest-prefix parse until the geo build showed
-    /// what that costs: "1.2.3" read as 1.2 with the stray full stop
-    /// silently dropped, and a mistyped coordinate parsed to a real place
-    /// hundreds of miles away. A trailing remainder is a refusal now, not
-    /// a discard.</summary>
-    public static bool Strtod(string s, out double v)
-    {
-        v = 0;
-        int i0 = 0;
-        while (i0 < s.Length && char.IsWhiteSpace(s[i0])) i0++;
-        int j = i0;
-        if (j < s.Length && (s[j] == '+' || s[j] == '-')) j++;
-        int digits = 0;
-        while (j < s.Length && char.IsAsciiDigit(s[j])) { j++; digits++; }
-        if (j < s.Length && s[j] == '.')
-        {
-            j++;
-            while (j < s.Length && char.IsAsciiDigit(s[j])) { j++; digits++; }
-        }
-        if (digits == 0) return false;
-        int end = j;
-        if (j < s.Length && (s[j] == 'e' || s[j] == 'E'))
-        {
-            int m = j + 1;
-            if (m < s.Length && (s[m] == '+' || s[m] == '-')) m++;
-            int ed = 0;
-            while (m < s.Length && char.IsAsciiDigit(s[m])) { m++; ed++; }
-            if (ed > 0) end = m;
-        }
-        for (int k = end; k < s.Length; k++)
-            if (!char.IsWhiteSpace(s[k])) return false;
-        return double.TryParse(s[i0..end], NumberStyles.Float, Inv, out v);
-    }
+    /// <summary>The whole string as one number: the form of a source
+    /// literal, finite, with spaces and tabs either side, or false. VAL,
+    /// ISNUMERIC and VALOR all answer through this, and the lexer reads
+    /// the same form, so "IsNumeric(s) is true exactly when Val(s) would
+    /// not stop" is one fact. A trailing remainder is a refusal, never a
+    /// discard: "1.2.3" is not 1.2.</summary>
+    public static bool Strtod(string s, out double v) => Format.ReadPadded(s, out v);
 }

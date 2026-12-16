@@ -15,7 +15,7 @@
   <div class="row">
     <a class="phase" href="index.html"><img class="mark" src="media/brand/shoddy-icon.svg" alt="" width="23" height="23">Shoddy &middot; Documentation</a>
     <span class="spacer"></span>
-    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="https://shoddymills.github.io/shoddy-fettler/" class="tool">Fettler</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
+    <nav class="docnav meta" aria-label="About"><a href="https://github.com/shoddymills/shoddy" class="tool">GitHub</a><a href="heritage.html">Heritage</a><a href="authorship.html">Authorship</a></nav>
   </div>
   <nav class="docnav main" aria-label="Documentation"><a href="tutorials/index.html">Tutorials</a><a href="guide.html">Guide</a><a href="quickref.html">Reference</a><a href="machines/index.html">Machines</a><a href="mills/index.html">Mills</a><a href="stack.html">Stack</a><span class="here">Spec</span><a href="setup.html">Setup</a><a href="vscode.html">VS Code</a><a href="assistants.html">AI</a><a href="build.html">Toolchain</a><a href="hosting.html">Hosting</a><a href="errors.html">Errors</a></nav>
 </div></div>
@@ -70,9 +70,21 @@ only in <code>Main</code>.</li>
 </ul>
 <h2 id="lexical-structure">2. Lexical structure</h2>
 <ul>
+<li><strong>Source text</strong>: a source is UTF-8. A byte order mark
+at the start is passed over. A line that is not valid UTF-8 is refused
+at that line. No line may hold a control character other than a tab, or
+a character that changes the direction of text (U+061C, U+200E, U+200F,
+U+202A to U+202E, U+2066 to U+2069), strings and comments included.
+Outside a string or a comment, a character that is not printable ASCII
+must be a letter, a digit or a combining mark, so a word may be written
+in any script. Any other character there, such as a no-break space, is
+refused at that character.</li>
 <li><strong>Case-insensitive</strong>: the mill ignores letter
 case entirely, so <code>Map</code>, <code>MAP</code>, and
-<code>map</code> are the same word. Convention:
+<code>map</code> are the same word. A name beyond ASCII is folded with
+the Unicode upper-case mapping after composing it to NFC, so
+<code>Caf&eacute;</code>, <code>CAF&Eacute;</code> and the spelling with
+a combining accent are one name. Convention:
 <strong>PascalCase</strong> for keywords, types, functions, and field
 accessors (<code>Def</code>, <code>Number</code>, <code>MatMul</code>,
 <code>Score</code>); <strong>camelCase</strong> for variables and
@@ -81,14 +93,41 @@ in their declared spelling.</li>
 <li><strong>Self-delimiting characters</strong>: <code>( ) { } [ ] ,</code>;
 everything else splits on whitespace.</li>
 <li><strong>Numbers</strong>: <code>42</code>, <code>-3</code>,
-<code>1.5</code>. Every number is an IEEE double, the 64-bit
-decimal format most languages use, exact for whole numbers up to
-2<sup>53</sup>.</li>
+<code>1.5</code>, <code>1e-7</code>. A minus sign written against the
+digits, with no space between, is part of the literal: <code>-1</code> is
+one number, so <code>5 -1 +</code> in a concatenative body adds 5 and
+&minus;1. Written with a space, as in <code>- 1</code>, the minus is the
+operator. Every number is an IEEE double, the 64-bit
+format most languages use, exact for whole numbers up to
+2<sup>53</sup>. A Number is always finite. A literal too large to hold,
+such as <code>1e999</code>, is refused where it is written.
+<code>Infinity</code> and <code>NaN</code> are ordinary names, not numbers.
+An operation or a builtin whose answer would be infinite or not a number
+stops the program. <code>Str</code> and <code>Print</code> give the
+shortest text that <code>Val</code> reads back to the same Number:
+<code>0.1</code>, <code>1e+21</code>, <code>1e-7</code>. Negative zero
+prints as <code>0</code>. <code>Val</code> reads exactly the form of a
+literal, with spaces and tabs allowed around it.</li>
 <li><strong>Strings</strong>: double-quoted, single line. Escapes:
 <code>\"</code> <code>\\</code> <code>\n</code> <code>\t</code>
-<code>\r</code>.</li>
-<li><strong>Comments</strong>: <code>Rem</code> or <code>'</code> to end
-of line.</li>
+<code>\r</code>. A backslash before any other character is refused at
+the backslash.</li>
+<li><strong>Commas</strong>: items in a call, a list, a pattern, a
+parameter list and a <code>With</code> are separated by exactly one
+comma. A missing comma, two commas together and a comma before the
+closing bracket are each refused where they stand.</li>
+<li><strong>Comments</strong>: a <code>'</code> outside a string, or the
+word <code>Rem</code> in any case, starts a comment that runs to the end of
+the line. A <code>'</code> needs no space before it. <code>Rem</code> counts
+only as a whole word, so <code>Remove</code> is an ordinary name and no name
+can be <code>Rem</code>. Inside a string, both are part of the text. No
+comment spans more than one line. A comment may hold any character that a
+string may: a control character other than a tab, or a character that
+changes the direction of text, is refused in a comment too.</li>
+<li><strong>Indentation</strong>: the indentation of a line is the
+width of the spaces and tabs it starts with. A space counts one column
+and a tab counts four, wherever the tab stands, so a tab and four spaces
+are the same indentation.</li>
 <li><strong>Line continuation</strong>: a line whose brackets are still
 open continues onto the next physical line. Wrap long calls after a
 <code>(</code>, <code>{</code>, <code>[</code>, or any comma inside
@@ -115,9 +154,13 @@ are untouched, since none of them contains a letter or digit. Number
 literals are exempt, so <code>1E+10</code> is still a number.
 <code>;</code> and <code>\</code> spell nothing in the language and may
 not appear in a word at all; <code>\</code> keeps its meaning inside a
-string literal. Not affected: <code>-</code>, which leads unary minus
-and stack effects (<code>--</code>), and <code>'</code>, so
-<code>y</code> and <code>y'</code> remain two distinct names.</li>
+string literal. <code>-</code> leads unary minus and stack effects
+(<code>--</code>) and may join two parts of a name, as in
+<code>auto-save</code>. When the part before it is a local, a
+<code>Let</code> or a <code>Def</code>, or the part after it is a number
+or a local, as in <code>count-1</code>, the word is refused with the
+same message. <code>'</code> is not affected, so <code>y</code> and
+<code>y'</code> remain two distinct names.</li>
 </ul>
 <h2 id="types">3. Types</h2>
 <table>
@@ -141,11 +184,11 @@ and stack effects (<code>--</code>), and <code>'</code>, so
 <td>Distinct type; numbers are never truthy</td>
 </tr>
 <tr>
-<td><code>List Of t</code></td>
+<td><code>List Of Any t</code></td>
 <td>Homogeneous, immutable; literal <code>{ 1, 2, 3 }</code></td>
 </tr>
 <tr>
-<td><code>Array Of t</code></td>
+<td><code>Array Of Any t</code></td>
 <td>Fixed-length, immutable, O(1) index; see &sect;9</td>
 </tr>
 <tr>
@@ -160,38 +203,54 @@ and stack effects (<code>--</code>), and <code>'</code>, so
 <td>User records declared with <code>Type</code>; see &sect;8</td>
 </tr>
 <tr>
-<td><code>[ t ... -- u ]</code></td>
+<td><code>[ Any t ... -- Any u ]</code></td>
 <td>Quotation (function value); arrow spelled as stack effect</td>
 </tr>
 </tbody>
 </table>
-<p>Type variables (stand-ins for &ldquo;any type&rdquo;)
-are single lowercase letters (<code>t</code>, <code>u</code>). You never
-declare them; using one is enough. Annotations use BASIC&rsquo;s
-<code>As</code>:</p>
-<pre class="basic"><code>Def CountIf(xs As List Of t, p As [ t -- Boolean ]) As Number
+<p>Annotations use BASIC&rsquo;s <code>As</code>, and are read without regard to case:
+<code>As string</code> is <code>As String</code>.
+A bare name in an annotation is the name of a Type.
+A type variable is written <code>Any</code> and a name (<code>Any t</code>, <code>Any item</code>): a stand-in for &ldquo;any type&rdquo;.
+You never declare one; using it is enough. The same name in the
+annotations of one Def is the same type, and names that differ only in
+case are the same name.
+A bare <code>Any</code> is a type of its own each time it is written.
+A type variable cannot take the name of a Type.</p>
+<pre class="basic"><code>Def CountIf(xs As List Of Any t, p As [ Any t -- Boolean ]) As Number
     Length(Filter(xs, p))</code></pre>
-<p><em>Implementation status:</em> annotations are documentation. The
-mill reads them and never checks them. Each operation checks its own
-operands at runtime, so a wrong type stops the program, with a line
-number, at the first word that cannot use it. The mill&rsquo;s weave-time linter performs stack-effect
-inference: net effects per <code>Def</code>, branch agreement,
+<p>Inside the Def a type variable is held: the body may do with the value
+only what works for every type, so <code>x + 1</code> on an
+<code>x As Any t</code> is refused. A comparison is allowed, and limits the
+variable to a Number or a String at each call. <code>Seq Of Any t</code>
+takes a List or an array.</p>
+<p>Annotations are checked. Before anything is built, the mill&rsquo;s
+type checker works out the type of every <code>Def</code>, value and field
+from the annotations written and the words called. An annotation left
+out is inferred, and a type variable stands for whatever the call site
+supplies. A value of the wrong type is a weave error that names its file,
+line and column, and nothing is built. The weave-time linter also performs
+stack-effect inference: net effects per <code>Def</code>, branch agreement,
 call-site depth against declared arities, and unknown words as weave
-errors. It warns only on what it can prove and skips what it cannot.
-See <a href="build.html#linter">The linter</a>. Full static
-<em>type</em> checking is future work.</p>
+errors. See <a href="build.html#linter">The linter and the type
+checker</a>, and <a href="errors.html#types">the errors page</a> for each
+message.</p>
 <h2 id="definitions">4. Definitions</h2>
 <p>Three header forms, dispatched by shape:</p>
-<pre class="basic"><code>Def Name(p As t, ...) As r      &#39; applicative body (expression syntax)
+<pre class="basic"><code>Def Name(p As Type, ...) As Type &#39; applicative body (expression syntax)
 Def Name ( t ... -- u ... )     &#39; concatenative body, effect signature
 Def Name                        &#39; concatenative body, undocumented effect</code></pre>
 <p>Applicative parameters perform an implicit <code>Take</code>. The
 body is a sequence of statements, and its final value is the result.
-<code>Def Main()</code> is the entry point.</p>
+<code>Def Main()</code> is the entry point. When <code>Main</code>
+returns, the program exits with code 0. A value that <code>Main</code>
+leaves is dropped: it is not printed, and the exit code is still 0.</p>
 <p>A fourth top-level form exists: <code>Let NAME = expr</code> at the
 left margin binds a program-wide constant. All top-level Lets are
 evaluated once, in textual order, before <code>Main</code>. Each sees
-the earlier ones and any Def. Together they form the outermost lexical
+the earlier ones and any Def. A top-level <code>Let</code> that names
+itself or one written below it is refused. A <code>Def</code> may name
+any top-level <code>Let</code>, wherever it is written. Together they form the outermost lexical
 scope: visible in every body, closed over by quotations, immutable like
 every binding. There is no separate <code>Const</code> keyword;
 a Let that can never rebind already is one.</p>
@@ -205,8 +264,8 @@ admits:</p>
 <li>Number and String literals, <code>{ &hellip; }</code> list literals
 and type constructors, nested to any depth.</li>
 <li>The arithmetic and concatenation operators
-<code>+ - * / ^ Mod &amp;</code> over constant operands, folded at
-compile time.</li>
+<code>+ - * / ^ Mod &amp;</code> over constant operands, and a minus sign
+in front of one, folded at compile time.</li>
 <li><code>ToArray</code> and <code>Dim</code> applied to constants,
 likewise folded. There is no array literal in the language, so an array
 constant is spelled <code>ToArray({ &hellip; })</code>.</li>
@@ -217,6 +276,9 @@ words, so a boolean constant is spelled with them.</li>
 folded for the same reason again. A Bytes value has no literal, so a
 lookup table of bytes is spelled <code>BytesOf({ &hellip; })</code>. No
 other Bytes word is admitted.</li>
+<li><code>Color</code> and <code>ColorA</code> applied to constants,
+folded so that a palette is built once. No other scribbler or image word
+is admitted.</li>
 <li>An earlier constant from the same file.</li>
 </ul>
 <p>Anything else is refused where it is written, naming the word that
@@ -236,7 +298,7 @@ then returns the same value every call:</p>
 <pre class="basic"><code>Let unitNames = { &quot;m&quot;, &quot;kg&quot;, &quot;s&quot; }
 
 Def Units() As List Of String
-    unitNames                   &#39; Units() = Units() is True</code></pre>
+    unitNames                   &#39; <span data-case="S1_7_constant_def_equal">Units() = Units()</span> is <span data-result="S1_7_constant_def_equal">True</span></code></pre>
 <p>That last line holds whether or not the list is a constant: two lists
 with the same items are <code>=</code> (&sect;7). What the constant buys
 is cost, not meaning: one value built once, where a zero-arg
@@ -253,10 +315,19 @@ runs.</p></li>
 <code>Or</code>; <code>And</code>; comparisons
 <code>= &lt;&gt; &lt; &gt; &lt;= &gt;=</code>; <code>+ - &amp;</code>;
 <code>* / Mod</code>; <code>^</code>. <code>^</code> is
-right-associative, so <code>2 ^ 3 ^ 2</code> is 512 and
-<code>-n ^ 2</code> is <code>-(n^2)</code>, as in classic BASIC.
-<code>Not</code> and unary <code>-</code> are prefix. Parentheses
-group.</p></li>
+right-associative, so <code data-case="S1_7_power_right_assoc">2 ^ 3 ^ 2</code> is <span data-result="S1_7_power_right_assoc">512</span>.
+<code>^</code> binds tighter than a minus sign, so <code>-n ^ 2</code>
+is <code>-(n^2)</code>, as in classic BASIC, and so is a signed literal:
+<code>-2 ^ 2</code> is -4. <code>Mod</code> keeps the sign of its left
+side, and <code>Wrap</code> the sign of its right side; both stop on a
+zero divisor.
+<code>Not</code> and unary <code>-</code> are prefix. <code>Not</code>
+takes the comparison that follows it, with everything that binds tighter
+than a comparison, and stops at <code>And</code> or <code>Or</code>: so
+<code>Not a = b</code> is <code>Not (a = b)</code>, and
+<code>Not a And b</code> is <code>(Not a) And b</code>. Unary
+<code>-</code> binds tighter than <code>*</code> and looser than
+<code>^</code>. Parentheses group.</p></li>
 <li><p><strong><code>And</code> and <code>Or</code> short-circuit</strong>
 in expression bodies: the right side evaluates only when it is needed.
 So <code>Not IsEmpty(xs) And First(xs) &gt; 0</code> is safe on an empty
@@ -279,22 +350,27 @@ Def EvenSquareSum(n As Number) As Number
 <li><p><strong>Conditionals</strong>: <code>If cond Then</code> with
 indented branches; <code>Else</code> alone on a line at the
 <code>If</code>&rsquo;s indent. <code>If</code> is an expression;
-each branch&rsquo;s final value is its result. Inline alternative:
-<code>Ifte(cond, t, f)</code>.</p></li>
+each branch&rsquo;s final value is its result. A <code>Let</code>
+inside a branch ends with the branch: after the <code>If</code>, a name
+means what it meant before it. Inline alternative:
+<code>Ifte(cond, t, f)</code>, which works out the condition and then
+only the chosen arm. A bare name in an arm is its value.</p></li>
 <li><p><strong><code>Select Case</code></strong>: QBasic&rsquo;s
 value matching, as an expression. The tested value (the scrutinee)
 evaluates exactly once, and the first matching clause&rsquo;s block is
 the result. The clause forms:</p>
 <ul>
 <li><code>Case expr</code>: equality.</li>
-<li><code>Case e1, e2, ...</code>: any of these.</li>
+<li><code>Case e1, e2, ...</code>: any of these. The values are
+worked out left to right and stop at the first that matches.</li>
 <li><code>Case a To b</code>: an inclusive range.</li>
 <li><code>Case [Is] &gt;= expr</code>: any comparison
 operator.</li>
 <li><code>Case Type(n1, ..., nk) [Where cond]</code>: record
 destructuring. It matches records of that Type and binds every field, in
 declaration order, to the given names. The names are in scope for the
-guard and the body.</li>
+guard and the body. A pattern binds each name once; <code>_</code> binds
+nothing and may stand more than once.</li>
 <li><code>Case Empty</code> and <code>Case Prepend(head, tail) [Where
 cond]</code>: list destructuring. <code>Empty</code> matches the empty
 list. <code>Prepend</code> matches a non-empty list and binds its first
@@ -307,8 +383,10 @@ patterns even when a binding of that name is in scope. A quotation that
 holds code matches neither.</li>
 <li><code>Case Else</code>: the default, last.</li>
 </ul>
-<p>With no <code>Case Else</code>, a non-match is a runtime error. The
-whole form desugars to nested <code>Ifte</code> over a hidden one-time
+<p>On a sum type, every case must be handled or <code>Case Else</code>
+given: the type checker refuses a <code>Select Case</code> that leaves one
+out, and names it. On any other value, with no <code>Case Else</code>, a
+non-match is a runtime error. The whole form desugars to nested <code>Ifte</code> over a hidden one-time
 binding. Note that <code>Case Type(...)</code> is always a pattern; to
 test equality against a constructed record, write
 <code>Case = Type(...)</code>.</p>
@@ -343,9 +421,11 @@ that is not a local binding is passed as a function value:
 <code>Fold(xs, 0, +)</code>, <code>Map(xs, Square)</code>,
 <code>Filter(xs, IsEven)</code>. To force a bare name to
 <em>evaluate</em> instead, parenthesize it: <code>f((g))</code>.</li>
-<li><strong>Sections</strong> pre-load an operator&rsquo;s trailing
+<li><strong>Sections</strong> pre-load a binary operator&rsquo;s trailing
 arguments: <code>Filter(xs, &gt;=(100))</code> (&ldquo;&ge; with
-100 pre-loaded&rdquo;) instead of <code>[ 100 &gt;= ]</code>.</li>
+100 pre-loaded&rdquo;) instead of <code>[ 100 &gt;= ]</code>.
+<code>Not(x)</code> and <code>-(x)</code> are not sections: they are
+the values <code>Not x</code> and <code>0 - x</code>.</li>
 <li><strong><code>Fn</code> lambdas</strong> for anything
 inline: <code>Filter(xs, Fn(x) =&gt; x Mod 2 = 0)</code>. Sugar for a
 quotation beginning with an implicit <code>Take</code>.</li>
@@ -355,7 +435,15 @@ without the quote marker, <code>If</code>&rsquo;s branches would run
 before <code>If</code> did.</li>
 </ol>
 <p><code>Call</code> applies a function value:
-<code>Call(f, acc, x)</code> &equiv; <code>acc x f Call</code>.</p>
+<code>Call(f, acc, x)</code> &equiv; <code>acc x f Call</code>. The
+function and then the arguments are worked out in the order written. A
+local or a <code>Let</code> that holds a function is called by writing
+it with brackets: <code>Let twice = Fn(n) =&gt; n * 2</code>, then
+<code>twice(21)</code>.</p>
+<p><strong>Each function value is its own.</strong> One <code>Fn</code>
+or section worked out twice gives two values that are not equal, even
+when they captured the same things. A function value equals
+itself.</p>
 <p><strong>Quotations are closures.</strong> A function value remembers
 the variables from the place it was written (lexical scoping):
 <code>Filter(xs, &gt;=(p))</code> still sees <code>p</code> when a
@@ -369,35 +457,44 @@ element, the rest of the list, and the length from there.
 <code>Rest</code> answers the tail cell itself and <code>Prepend</code>
 makes one new cell in front of a shared tail, so neither copies
 anything. The empty list is one shared cell.</p>
-<p>The cost of every list word. This table is the whole statement of
+<p>The cost of every list and array word. This table is the whole statement of
 list performance in this documentation; nothing else about it is
 documented anywhere, because nothing in a program has to work around
 it.</p>
 <table>
 <tr><th>Word</th><th>Cost</th></tr>
-<tr><td><code>First Rest Prepend Length IsEmpty</code></td><td>O(1)</td></tr>
-<tr><td><code>Nth</code></td><td>O(1) after the first call on a list. That first call is O(n), once: it builds the list&rsquo;s index, which a <code>Rest</code> of the list shares.</td></tr>
-<tr><td><code>SetNth</code></td><td>O(k): rebuilds the first k cells, shares the rest</td></tr>
-<tr><td><code>Append Concat Reverse Map Filter Fold Each Taken DropN ZipWith</code></td><td>O(n)</td></tr>
-<tr><td><code>Sort</code></td><td>O(n log n)</td></tr>
-<tr><td><code>=</code> on two lists</td><td>O(n) worst case; O(1) when they are the same list</td></tr>
+<tr><td><code>First Rest Prepend Length IsEmpty</code></td><td>Constant. <code>Rest</code> and <code>Prepend</code> take a list only.</td></tr>
+<tr><td><code>Nth</code></td><td>Constant on an array. On a list it is constant after the first call. The first call is linear in the length, once: it builds the list&rsquo;s index, which every <code>Rest</code> of the list shares. A list made by <code>Prepend</code> has a new first cell and no index, so its first <code>Nth</code> builds the index again, linear in the length.</td></tr>
+<tr><td><code>SetNth</code></td><td>On a list, linear in the position k: it rebuilds the first k cells and shares the rest. On an array, linear in the length: it copies the whole array.</td></tr>
+<tr><td><code>Concat Append</code></td><td>On two lists, linear in the length of the first: its cells are rebuilt and the second list is shared. On two arrays, linear in both lengths. <code>Append(xs, x)</code> is <code>Concat(xs, { x })</code>.</td></tr>
+<tr><td><code>Reverse ToArray ToList</code></td><td>Linear in the length. <code>ToArray</code> of an array and <code>ToList</code> of a list are constant: each answers the value it was given.</td></tr>
+<tr><td><code>Map Filter Fold Each</code></td><td>Linear in the length, with one call of the function for each item.</td></tr>
+<tr><td><code>ZipWith</code></td><td>Linear in the shorter length, with one call of the function for each pair.</td></tr>
+<tr><td><code>Taken</code></td><td>Linear in the count. Constant when the count is 0 or reaches the length, because the whole list is then shared.</td></tr>
+<tr><td><code>DropN</code></td><td>Linear in the count. Nothing is copied: the answer is a tail of the list.</td></tr>
+<tr><td><code>DropAt</code></td><td>Linear in the position k: it rebuilds the cells before k and shares the rest.</td></tr>
+<tr><td><code>Shuffle Sample</code></td><td>Linear in the length of the list, for a sample too: every item is copied out once, and each place drawn swaps two.</td></tr>
+<tr><td><code>Range Dim</code></td><td>Linear in the number of items made.</td></tr>
+<tr><td><code>Sort</code></td><td>n log n comparisons, for n items.</td></tr>
+<tr><td><code>=</code> on two lists</td><td>Linear in the length at worst. Constant when they are the same list, when their lengths differ, or when either holds code.</td></tr>
 </table>
 <p>Two lists are <code>=</code> when they have the same length and their
-items are <code>=</code> pairwise, so <code>{ 1, 2 } = { 1, 2 }</code> is
-True and a record holding a list compares all the way down. A quotation
+items are <code>=</code> pairwise, so <code data-case="S1_7_list_equal">{ 1, 2 } = { 1, 2 }</code> is
+<span data-result="S1_7_list_equal">True</span> and a record holding a list compares all the way down. A quotation
 holding code, a function, compares by identity: two separately built
-functions are never equal, whatever they compute. For data, identity is
+functions are never equal, whatever they compute. A scribbler also
+compares by identity. For data, identity is
 the fast path and not the rule.</p>
-<p>Strings are built the same way. <code>&amp;</code> is O(1): past a
-short threshold it makes one node over its two operands and copies
-nothing, and the text is laid down once, when the string is first read,
+<p>Strings are built the same way. <code>&amp;</code> is constant once its
+operands know their lengths, as the table below says: past a short
+threshold it makes one node over its two operands and copies nothing, and the text is laid down once, when the string is first read,
 then kept. <code>Len</code> reads the length without that read.</p>
 <table>
 <tr><th>Word</th><th>Cost</th></tr>
-<tr><td><code>&amp; Len</code></td><td>O(1)</td></tr>
-<tr><td>The first read of a built string (<code>Print</code>, <code>Mid</code>, <code>Instr</code>, <code>=</code>, &hellip;)</td><td>O(n), once</td></tr>
-<tr><td>Every later read</td><td>O(1) to reach the text</td></tr>
-<tr><td><code>Join Split</code></td><td>O(n) in the total length, one pass, however the pieces were built</td></tr>
+<tr><td><code>&amp; Len</code></td><td>Constant once each string knows how many characters it holds. A string built by <code>&amp;</code> knows it from its parts. Any other string counts its characters the first time <code>&amp;</code> or <code>Len</code> asks, once, linear in its length, and keeps the count. Below 64 characters in all, <code>&amp;</code> copies its two operands, which is at most 64 characters.</td></tr>
+<tr><td>The first read of a built string (<code>Print</code>, <code>Mid</code>, <code>Instr</code>, <code>=</code>, &hellip;)</td><td>Linear in the length, once</td></tr>
+<tr><td>Every later read</td><td>Constant to reach the text</td></tr>
+<tr><td><code>Join Split</code></td><td>Linear in the total length, one pass, however the pieces were built</td></tr>
 </table>
 <p>Primitives: <code>IsEmpty First Rest Prepend</code>. Library words
 (expressible in the language itself): <code>Map Filter Fold Each Times
@@ -420,26 +517,34 @@ use:</p>
 <li><strong>A constructor word</strong>, positional or named (not
 mixed): <code>Person(&quot;ANN&quot;, 34)</code> or
 <code>Person(Name = &quot;ANN&quot;, Age = 34)</code>. Positional arity
-is checked at parse time.</li>
+is checked at parse time. Named values are worked out in the order they
+are written. A comparison meant as a positional argument goes in
+brackets: <code>Flag((level = 3), 1)</code>.</li>
 <li><strong>Accessor words</strong> for each field, words that
 read one field out: <code>Name(p)</code>, <code>Age(p)</code>.
 Accessors are ordinary words, so they compose with everything:
 <code>Map(people, Name)</code>,
 <code>Filter(people, Fn(p) =&gt; Age(p) &gt;= 18)</code>, and in the
 concatenative core simply <code>p Age</code>. Two TYPEs may share a
-field name; the accessor dispatches on the record&rsquo;s tag at
-runtime. Do not name fields after builtins; the builtin
-wins. The <code>SHODDY_LINT</code> switch on the
-<a href="build.html#testing">Toolchain page</a> warns at weave time when
-a binding shadows an accessor.</li>
+field name. The type checker reads the field from the Type of the value
+it is given, and when that Type is not known it asks for the parameter
+to be annotated. Do not name fields after builtins; the builtin
+wins. <a href="build.html#linter">The linter</a> warns at weave time when
+a binding shadows an accessor the program reads.</li>
 <li><strong>Functional update</strong> via <code>With</code>, returning
 a new record: <code>With(p, Age = Age(p) + 1)</code>, with any number
 of <code>field = value</code> pairs.</li>
 </ul>
 <p>Records are immutable. They compare structurally with <code>=</code>,
 equal when their fields are equal. They nest freely
-(<code>Customer As Person</code>), and they print as valid input:
-<code>Person(Name = &quot;ANN&quot;, Age = 34)</code>.</p>
+(<code>Customer As Person</code>), and they print as a constructor call
+that names each field:
+<code data-result="S1_7_record_print">Person(Name = &quot;ANN&quot;, Age = 34)</code>.
+That text reads back as the same record only when every field&rsquo;s text
+does. A string field is printed between quotes with no escapes added, so a
+quote or a line end in it is printed as it is. A list prints as
+<code>[ 1 2 3 ]</code>, and a function, a Bytes value and a scribbler
+print in forms that are not source.</p>
 <p><strong>Sum types</strong> declare tagged alternatives on one
 line:</p>
 <pre class="basic"><code>Type Shape = Circle(r) | Rect(w, h)</code></pre>
@@ -488,9 +593,36 @@ match. <code>Select Case</code> is the way in, and the only one.</p>
     Case None
         Print(&quot;NOT A YES OR A NO&quot;)
         False</code></pre>
-<p>Declaring your own type named <code>Some</code>, <code>None</code>,
-<code>Ok</code> or <code>Err</code> is a duplicate-definition error, as
-it would be for any name already taken.</p>
+<p>Two <strong>records</strong> are predeclared as well, for the builtins
+whose answer has more than one part. <code>InputLine</code> answers an
+<code>InputText</code>: <code>InEnded</code>, a Boolean, and
+<code>InText</code>, a String. <code>ScribblerPoll</code> and
+<code>ScribblerWait</code> answer a <code>ScribblerRaw</code>:
+<code>EvKind</code>, <code>EvX</code>, <code>EvY</code>,
+<code>EvButton</code>, <code>EvKey</code>, <code>EvChar</code>,
+<code>EvMods</code> and <code>EvAt</code>, where <code>EvChar</code> is a
+String and the rest are Numbers. A record has one shape, so its accessors
+are never partial, and these two do have accessor words.</p>
+<p>Declaring your own type or constructor named <code>Option</code>,
+<code>Result</code>, <code>Some</code>, <code>None</code>,
+<code>Ok</code>, <code>Err</code>, <code>InputText</code> or
+<code>ScribblerRaw</code> is a duplicate-definition error, as it would be
+for any name already taken, in every file, one included
+<code>As</code> a namespace too. A type or constructor may not
+take a name an annotation reads as the language's own:
+<code>Number</code>, <code>String</code>, <code>Boolean</code>,
+<code>Bytes</code>, <code>Image</code>, <code>Scribbler</code>,
+<code>List</code>, <code>Array</code>, <code>Seq</code>,
+<code>Any</code> or <code>Of</code>, in any case. The checker refuses it at the name, once,
+and the annotation keeps its meaning. Nor may it take a keyword a line is
+read with (<code>As</code>, <code>Then</code>, <code>Def</code>,
+<code>Redef</code>, <code>If</code>, <code>Else</code>, <code>Case</code>,
+<code>Select</code>, <code>Where</code>, <code>Let</code>, <code>Fn</code>,
+<code>In</code>, <code>With</code>, <code>Take</code>, <code>Type</code>,
+<code>Include</code>), or <code>Empty</code>, which <code>Case Empty</code>
+reads as the empty-list pattern; the parser refuses each at the name. The
+name of a Type, a Def or a <code>Let</code> is a word: a number, a string
+or a mark where it goes is refused at that token.</p>
 <p><strong>Patterns nest.</strong> A sub-pattern may be a binder name or
 another <code>Type(...)</code> pattern, to any depth. <code>_</code> is
 an ordinary binder used by convention for ignored fields:</p>
@@ -507,10 +639,10 @@ functional <code>SetNth</code> that returns a new array by copying the
 whole of it. Use lists for structural recursion, arrays for
 <code>Dim</code>-shaped data and for <code>SetNth</code> by copy;
 matrices are arrays of arrays.</p>
-<pre class="basic"><code>Let a = ToArray(Range(1, 5))    &#39; Array(1, 2, 3, 4, 5)
-Nth(a, 3)                       &#39; 3, in o(1)
-SetNth(a, 3, 99)                &#39; Array(1, 2, 99, 4, 5) &mdash; original untouched
-Dim(3, 0)                       &#39; Array(0, 0, 0) &mdash; basic&#39;s keyword, reclaimed</code></pre>
+<pre class="basic"><code>Let a = <span data-case="S1_7_array_of_range">ToArray(Range(1, 5))</span>    &#39; <span data-result="S1_7_array_of_range">Array(1, 2, 3, 4, 5)</span>
+<span data-case="S1_7_array_nth">Nth(a, 3)</span>                       &#39; <span data-result="S1_7_array_nth">3</span>, in o(1)
+<span data-case="S1_7_array_setnth">SetNth(a, 3, 99)</span>                &#39; <span data-result="S1_7_array_setnth">Array(1, 2, 99, 4, 5)</span> &mdash; original untouched
+<span data-case="S1_7_array_dim">Dim(3, 0)</span>                       &#39; <span data-result="S1_7_array_dim">Array(0, 0, 0)</span> &mdash; basic&#39;s keyword, reclaimed</code></pre>
 <p><code>Map Filter Fold Each Length IsEmpty First Nth SetNth Reverse
 Concat Sort</code> are polymorphic over both kinds, and they preserve
 the input&rsquo;s kind: <code>Map</code> over an array yields an
@@ -526,32 +658,62 @@ on both.</p>
 <h2 id="word-reference">10. Word reference</h2>
 <dl class="doors">
 <dt>Arithmetic</dt>
-<dd><code>+ - * / Mod ^ Negate Abs Min Max Sqr Floor Ceil Round</code>. Owned and documented by <a href="machines/math.html">math</a>.</dd>
+<dd><code>+ - * / Mod ^ Negate Abs Min Max Sqr Floor Ceil Round</code>. <code>Round</code> rounds half up, toward the larger number. A word that needs a whole number (a position, a count, a size, a handle, a port, a coordinate, a channel) stops on a fraction and never cuts it; a word that takes milliseconds or a frequency takes a fraction. A position below 1 or a negative count stops. A count past the end gives what is there. Owned and documented by <a href="machines/math.html">math</a>.</dd>
 <dt>Math</dt>
-<dd><code>Sin Cos Tan Atn Atn2 Asin Acos Tanh Exp Log Log10 Pi Sgn Fix Wrap</code> (radians; <code>Log</code> is natural log; <code>Tanh</code> is the hyperbolic tangent, saturating to &plusmn;1; <code>Wrap</code> is floored modulo). Owned and documented by <a href="machines/math.html">math</a>.</dd>
+<dd><code>Sin Cos Tan Atn Atn2 Asin Acos Tanh Exp Log Log10 Pi Sgn Fix Wrap</code> (radians; <code>Log</code> is natural log; <code>Tanh</code> is the hyperbolic tangent, saturating to &plusmn;1; <code>Wrap</code> is floored modulo). <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> and <code>Sqr</code> give the correctly rounded IEEE answer, the same on every platform. <code>Sin</code>, <code>Cos</code>, <code>Tan</code>, <code>Atn</code>, <code>Atn2</code>, <code>Asin</code>, <code>Acos</code>, <code>Tanh</code>, <code>Exp</code>, <code>Log</code>, <code>Log10</code> and <code>^</code> come from the platform&rsquo;s mathematical library, and an answer may differ in the last place between platforms. Owned and documented by <a href="machines/math.html">math</a>.</dd>
 <dt>Special functions</dt>
 <dd><code>Erf GammaP BetaI</code>: the error function and the regularized incomplete gamma and beta functions. These are the native-precision primitives under stats.shoddy&rsquo;s probability curves. Owned and documented by <a href="machines/stats.html">stats</a>.</dd>
 <dt>Random</dt>
-<dd><code>Rnd</code>: uniform in [0, 1); impure, like <code>Print</code>. <code>Seed(n)</code> makes it reproducible. <code>Shuffle(xs)</code> and <code>Sample(xs, n)</code> draw from it, a random permutation and <code>n</code> distinct draws without replacement, and <code>DropAt(xs, k)</code>, the list without its k-th element, sits beside them. <code>Rnd</code>, <code>Shuffle</code>, <code>Sample</code> and <code>DropAt</code> are owned and documented by <a href="machines/random.html">random</a>; <code>Seed</code> by <a href="machines/math.html">math</a>, since random is seedless by construction</dd>
+<dd><code>Rnd</code>: uniform in [0, 1); impure, like <code>Print</code>. <code>Seed(n)</code> makes it reproducible. <code>Shuffle(xs)</code> and <code>Sample(xs, n)</code> draw from it, a random permutation and <code>n</code> distinct draws without replacement, and <code>DropAt(xs, k)</code>, the list without its k-th element, sits beside them. <code>Rnd</code>, <code>Shuffle</code>, <code>Sample</code> and <code>DropAt</code> are owned and documented by <a href="machines/random.html">random</a>; <code>Seed</code> by <a href="machines/math.html">math</a>, since random is seedless by construction.
+<p>The generator is xoshiro256**. <code>Seed(n)</code> fills its four 64-bit words from SplitMix64, started at the 64 bits of <code>n</code>. So every Number is a seed, and two different Numbers are two different seeds. Negative zero is the seed 0. <code>Rnd</code> takes the next word, keeps its top 53 bits, and divides them by 2 ^ 53, so it is at least 0 and below 1. A program that never calls <code>Seed</code> is seeded by the operating system, so two runs give different numbers.</p>
+<p><code>Shuffle(xs)</code> puts the <code>m</code> items into a row of places. For each place <code>i</code> from 1 to <code>m</code>, it draws one <code>Rnd</code> and swaps the item at <code>i + Floor(Rnd() * (m - i + 1))</code> into place <code>i</code>. <code>Sample(xs, n)</code> makes the same draws and stops after place <code>n</code>, so from one seed a sample is the first <code>n</code> items of the shuffle. A count above the length gives every item, shuffled.</p>
+<p>The first three numbers of <code>Rnd</code> after some seeds:</p>
+<table>
+<tr><th>Seed</th><th>Rnd, Rnd, Rnd</th></tr>
+<tr><td>42</td><td>0.8587981413313663, 0.2524601084204602, 0.9993385149297447</td></tr>
+<tr><td>0.25</td><td>0.379091586180644, 0.4663097703554875, 0.6973839063292081</td></tr>
+<tr><td>-3</td><td>0.16340426175533784, 0.6026557541037408, 0.5507332213592846</td></tr>
+<tr><td>0</td><td>0.6012629994179048, 0.7477740925472398, 0.10301998939503632</td></tr>
+<tr><td>2 ^ 60</td><td>0.5764161852641639, 0.4457637913999829, 0.585947447140206</td></tr>
+</table>
+<p>After <code>Seed(42)</code>, <code>Shuffle({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 })</code> is <code>[ 9 4 10 6 1 7 8 5 3 2 ]</code>, and the next <code>Rnd</code> is 0.02745244913539102.</p></dd>
 <dt>Bits</dt>
-<dd><code>BitAnd BitOr BitXor BitCount</code>. <code>BitAnd(a, b)</code>, <code>BitOr(a, b)</code> and <code>BitXor(a, b)</code> are AND, OR and XOR on the bits of two whole numbers, and <code>BitCount(a)</code> is how many bits of <code>a</code> are 1. Each takes whole numbers from 0 to 2 ^ 53 - 1, the whole numbers a Number holds exactly, and stops the program on a negative number, a fraction, a larger number, an infinity or a value that is not a number. Nothing is cut to fit, and negative zero is 0. There are still no bitwise operators: <code>And</code>, <code>Or</code> and <code>Not</code> are Boolean only, and a shift is arithmetic. Owned and documented by <a href="machines/bool.html">bool</a>, whose bit words check their arguments and then call these.</dd>
+<dd><code>BitAnd BitOr BitXor BitCount</code>. <code>BitAnd(a, b)</code>, <code>BitOr(a, b)</code> and <code>BitXor(a, b)</code> are AND, OR and XOR on the bits of two whole numbers, and <code>BitCount(a)</code> is how many bits of <code>a</code> are 1. Each takes whole numbers from 0 to 2 ^ 53 - 1, the whole numbers a Number holds exactly, and stops the program on a negative number, a fraction or a larger number. Nothing is cut to fit, and negative zero is 0. There are still no bitwise operators: <code>And</code>, <code>Or</code> and <code>Not</code> are Boolean only, and a shift is arithmetic. Owned and documented by <a href="machines/bool.html">bool</a>, whose bit words check their arguments and then call these.</dd>
 <dt>Comparison</dt>
-<dd><code>= &lt;&gt; &lt; &gt; &lt;= &gt;=</code> (numbers or strings) &rarr; Boolean</dd>
+<dd><code>= &lt;&gt; &lt; &gt; &lt;= &gt;=</code> &rarr; Boolean. <code>&lt; &gt; &lt;= &gt;=</code> take two numbers or two strings. <code>=</code> and <code>&lt;&gt;</code> take any two values: numbers, strings and booleans by value, records, arrays and lists item by item, and bytes and images by content. Functions and scribblers compare by identity. Two values of different kinds are not equal.</dd>
 <dt>Logic</dt>
 <dd><code>And Or Not True False</code> (strictly boolean)</dd>
 <dt>Strings</dt>
-<dd><code>&amp; Len Str Val Left Right Mid Chr Asc Upper Lower Instr InstrFrom Codes FromCodes CodeAt Split Join</code>. <code>Split(s, sep)</code> cuts <code>s</code> at every <code>sep</code>, empties kept, and refuses an empty separator; <code>Join(xs, sep)</code> glues a list of strings with <code>sep</code> between each pair, one pass however the pieces were built. <code>Mid</code> is 1-based: <code>Mid(&quot;HELLO&quot;, 2, 3)</code> &rarr; <code>&quot;ELL&quot;</code>. <code>Instr(s, sub)</code> is the 1-based position of SUB in S, 0 if absent. <code>InstrFrom(s, sub, from)</code> is the same from a position, answering 0 for a <code>from</code> past the end. <code>Codes(s)</code> is an <code>Array Of Number</code> of every UTF-16 code unit (the 16-bit pieces a string is stored as) and <code>FromCodes</code> is its exact inverse, NUL included, which <code>Chr</code> cannot build. <code>CodeAt(s, k)</code> <em>refuses</em> a position past the end, where <code>Mid</code> trims. It is how a character is read, and <code>Asc(Mid(s, k, 1))</code> is the trap it replaces. Owned and documented by <a href="machines/str.html">str</a>.</dd>
+<dd><code>&amp; Len Str Val Left Right Mid Chr Asc Upper Lower Instr InstrFrom Codes FromCodes CodeAt Split Join</code>. A character is one Unicode code point: an emoji is one character, and every position and length counts code points. Strings order by code point, the same on every machine. <code>Upper</code> and <code>Lower</code> use the Unicode simple case mapping, the same whatever the machine's language setting. <code>Chr(n)</code> and <code>FromCodes</code> stop the program on a code that is not a Unicode code point: below 0, above 1114111, not whole, or a surrogate (55296 to 57343). <code>Chr(0)</code> is the NUL character. <code>Split(s, sep)</code> cuts <code>s</code> at every <code>sep</code>, empties kept, and refuses an empty separator; <code>Join(xs, sep)</code> glues a list of strings with <code>sep</code> between each pair, one pass however the pieces were built. <code>Mid</code> is 1-based: <code data-case="S1_7_mid">Mid(&quot;HELLO&quot;, 2, 3)</code> &rarr; <code data-result="S1_7_mid">&quot;ELL&quot;</code>. <code>Instr(s, sub)</code> is the 1-based position of SUB in S, 0 if absent. <code>InstrFrom(s, sub, from)</code> is the same from a position, answering 0 for a <code>from</code> past the end. <code>Codes(s)</code> is an <code>Array Of Number</code> of the code point of every character and <code>FromCodes</code> is its exact inverse. <code>FromCodes</code> takes a list of codes as well as an array. <code>CodeAt(s, k)</code> <em>refuses</em> a position past the end, where <code>Mid</code> trims. It is how a character is read, and <code>Asc(Mid(s, k, 1))</code> is the trap it replaces. Owned and documented by <a href="machines/str.html">str</a>.</dd>
 <dt>Lists &amp; arrays</dt>
-<dd><code>IsEmpty First Nth SetNth Map Filter Fold Each Times Range Length Reverse Concat Sort ZipWith</code> (polymorphic; <code>Sort</code> ascending over all-numbers or all-strings; <code>ZipWith(xs, ys, f)</code> applies <code>f</code> to the pairs up to the shorter length and answers a list); <code>Rest Prepend Taken DropN</code> (lists only; <code>Taken(xs, n)</code> the first n, <code>DropN(xs, n)</code> everything after them); <code>Dim ToArray ToList</code> (arrays). Owned and documented by <a href="machines/seq.html">seq</a>.</dd>
+<dd><code>IsEmpty First Nth SetNth Map Filter Fold Each Length Reverse Concat Sort ZipWith</code> (polymorphic; <code>Sort</code> ascending over all-numbers or all-strings; <code>ZipWith(xs, ys, f)</code> applies <code>f</code> to the pairs up to the shorter length and answers a list); <code>Rest Prepend Taken DropN</code> (lists only; <code>Taken(xs, n)</code> the first n, <code>DropN(xs, n)</code> everything after them); <code>Dim ToArray ToList</code> (arrays). <code>Times(n, f)</code> and <code>Range(a, b)</code> take no sequence: <code>Times</code> runs <code>f</code> <code>n</code> times and passes it nothing, and <code>Range</code> makes the list <code>a</code>, <code>a + 1</code> and so on, up to <code>b</code>. Owned and documented by <a href="machines/seq.html">seq</a>.</dd>
 <dt>Records</dt>
 <dd><code>Type</code> declarations; per-type constructor and accessor words; <code>With</code> for functional update</dd>
 <dt>Functions</dt>
 <dd><code>Call Ifte</code>. Owned and documented by <a href="machines/lineshaft.html">lineshaft</a>.</dd>
 <dt>I/O</dt>
-<dd><code>Print(v)</code> writes any value and a newline; <code>Write(v)</code> writes the value with no newline and flushes, for a prompt whose answer follows on the same line, an echo of one key, or a line built in pieces. <code>Input(prompt)</code> prints the prompt and reads a line as a String (numbers via <code>Val</code>). <code>InputLine(prompt)</code> does the same but also answers <em>whether the read hit the end of the input</em>, as a 2-element Array <code>[atEof, text]</code>: element 1 a Boolean, True only at genuine end-of-input; element 2 the line, empty at the end. <code>Input</code> collapses end-of-input and a blank line into <code>&quot;&quot;</code>. So a program reading a redirected script can either reprompt on a blank line or stop at the end (never both), and <code>InputLine</code> is how you get both. It is a flat Array rather than a record because a builtin cannot reach a <code>Type</code>; lifting it into a sum type is the Shoddy caller&rsquo;s job. <code>InKey()</code> reads one pending keystroke without blocking or echoing; <code>&quot;&quot;</code> when none is pending. Arrow keys and PF1&ndash;4 arrive as their VT100 application-mode escape sequences. Owned and documented by <a href="machines/terminal.html">terminal</a>.</dd>
+<dd><code>Print(v)</code> writes any value and then a line feed, the one byte 10, on every platform, with no carriage return before it; <code>Write(v)</code> writes the value with no newline and flushes, for a prompt whose answer follows on the same line, an echo of one key, or a line built in pieces. <code>Input(prompt)</code> prints the prompt and reads a line as a String (numbers via <code>Val</code>). <code>InputLine(prompt)</code> does the same but also answers <em>whether the read hit the end of the input</em>, as an <code>InputText</code> record: <code>InEnded</code> a Boolean, True only at genuine end-of-input, and <code>InText</code> the line, empty at the end. <code>Input</code> collapses end-of-input and a blank line into <code>&quot;&quot;</code>. So a program reading a redirected script can either reprompt on a blank line or stop at the end (never both), and <code>InputLine</code> is how you get both. The console reads and writes UTF-8 on every platform, set so when a program starts, and input that is not valid UTF-8 stops the word that reads it with <code>WORD: the input is not valid UTF-8 text</code>. <code>InKey()</code> reads one key without waiting or echoing, from the console or from input piped in, and gives the same value for a key on every platform, as the table below lists. It gives <code>&quot;&quot;</code> when no key is ready, and returns at once. Once the input has ended it gives <code>Chr(4)</code>, every time it is called. An Esc that arrives alone is held: <code>InKey</code> gives <code>&quot;&quot;</code> until 50 ms pass with no further byte, then Esc, so a longer key whose bytes come within 50 ms is one key and never the sequence in pieces. A key the table does not list, such as one held with Alt or an arrow held with Ctrl, gives the one unknown value.
+<table>
+<tr><th>Key</th><th>Value</th></tr>
+<tr><td>A character key, in any script</td><td>The character, one code point</td></tr>
+<tr><td>Enter (from a pipe, <code>\r</code>, <code>\n</code> or <code>\r\n</code>)</td><td><code>Chr(13)</code></td></tr>
+<tr><td>Tab</td><td><code>Chr(9)</code></td></tr>
+<tr><td>Shift+Tab</td><td><code>Chr(27) &amp; &quot;[Z&quot;</code></td></tr>
+<tr><td>Backspace</td><td><code>Chr(127)</code></td></tr>
+<tr><td>Esc</td><td><code>Chr(27)</code></td></tr>
+<tr><td>Ctrl+A to Ctrl+Z</td><td><code>Chr(1)</code> to <code>Chr(26)</code>; Ctrl+I is Tab and Ctrl+J and Ctrl+M are Enter</td></tr>
+<tr><td>Up, Down, Right, Left</td><td><code>Chr(27) &amp; &quot;OA&quot;</code>, <code>&quot;OB&quot;</code>, <code>&quot;OC&quot;</code>, <code>&quot;OD&quot;</code></td></tr>
+<tr><td>F1 to F4</td><td><code>Chr(27) &amp; &quot;OP&quot;</code>, <code>&quot;OQ&quot;</code>, <code>&quot;OR&quot;</code>, <code>&quot;OS&quot;</code></td></tr>
+<tr><td>F5 to F12</td><td><code>Chr(27) &amp; &quot;[15~&quot;</code>, <code>&quot;[17~&quot;</code>, <code>&quot;[18~&quot;</code>, <code>&quot;[19~&quot;</code>, <code>&quot;[20~&quot;</code>, <code>&quot;[21~&quot;</code>, <code>&quot;[23~&quot;</code>, <code>&quot;[24~&quot;</code></td></tr>
+<tr><td>Home, Insert, Delete, End, Page Up, Page Down</td><td><code>Chr(27) &amp; &quot;[1~&quot;</code>, <code>&quot;[2~&quot;</code>, <code>&quot;[3~&quot;</code>, <code>&quot;[4~&quot;</code>, <code>&quot;[5~&quot;</code>, <code>&quot;[6~&quot;</code></td></tr>
+<tr><td>Any other key</td><td><code>Chr(27) &amp; &quot;?&quot;</code></td></tr>
+<tr><td>No key ready</td><td><code>&quot;&quot;</code></td></tr>
+<tr><td>End of input, or Ctrl+D</td><td><code>Chr(4)</code></td></tr>
+</table>
+The arrows and F1 to F4 are the VT100 application-mode sequences that vt100.shoddy&rsquo;s <code>EvalKey</code> classifies. Owned and documented by <a href="machines/terminal.html">terminal</a>.</dd>
 <dt>Files (text, whole-file)</dt>
-<dd>No handles: a text file is read or written whole, and paths resolve against the working directory. The words: <code>ReadFile(path)</code> &rarr; String (a missing file stops the program); <code>TryReadFile(path)</code> &rarr; <code>Result</code>, the same read with the failure <em>reported</em> rather than fatal; <code>TryReadLines(path)</code> &rarr; <code>Result</code>, the file as its lines, <code>Ok(lines)</code> with a <code>List Of String</code> or the same <code>Err</code>, read natively one line at a time so a file of any length loads; <code>WriteFile(path, s)</code> (overwrite); <code>TryWriteFile(path, s)</code> &rarr; Boolean, the same write with the failure <em>reported</em> rather than fatal; <code>AppendFile(path, s)</code>; <code>FileExists(path)</code> &rarr; Boolean; <code>DeleteFile(path)</code> (a missing file stops the program); <code>TryDeleteFile(path)</code> &rarr; Boolean, True if the file went, False if it was not there or could not be removed. Shoddy has no catchable errors, so the <code>Try</code> words are the only way to ask &quot;can this path be read?&quot;, &quot;can this path be written?&quot; or &quot;did this file go?&quot;. <code>FileExists</code> cannot answer any of them: a directory reports False, an existing file that cannot be opened reports True, and a file that exists can still be locked when a delete lands. Owned and documented by <a href="machines/file.html">file</a>.</dd>
-<dd><code>TryReadFile</code> answers the language&rsquo;s own <code>Result</code> (&sect;8.1) rather than a Boolean. Unlike <code>TryWriteFile</code>, it has a payload to carry on success, and reasons worth telling apart on failure: <code>Ok(text)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT READ &#39;path&#39; (&hellip;)</code> ending in one of <code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code> or <code>UNREADABLE</code>. The phrase is a closed set of Shoddy&rsquo;s own, never the host platform&rsquo;s exception text, which varies by OS and language setting. <code>At</code> is <code>0</code>: a failure to open the file has no position <em>in</em> it.
+<dd>No handles: a text file is read or written whole, and paths resolve against the working directory, or against a host&rsquo;s file root (&sect;10.1). Every text word reads and writes UTF-8 with no byte order mark; a read passes over a mark at the start, and bytes that are not UTF-8 stop <code>ReadFile</code> with <code>READFILE: not valid UTF-8: path</code> while the guarded reads answer <code>Err</code>. The words: <code>ReadFile(path)</code> &rarr; String (a missing file stops the program); <code>TryReadFile(path)</code> &rarr; <code>Result</code>, the same read with the failure <em>reported</em> rather than fatal; <code>TryReadLines(path)</code> &rarr; <code>Result</code>, the file as its lines, <code>Ok(lines)</code> with a <code>List Of String</code> or the same <code>Err</code>, a line ending at <code>\n</code>, <code>\r\n</code> or a lone <code>\r</code>; <code>WriteFile(path, s)</code> (overwrite; the write is not atomic: the file is emptied first and then written, so a write that fails part way, or a run that ends during it, can leave the file empty or holding only part of the text); <code>TryWriteFile(path, s)</code> &rarr; Boolean, the same write with the failure <em>reported</em> rather than fatal; <code>AppendFile(path, s)</code>; <code>TryAppendFile(path, s)</code> &rarr; <code>Result Of Number</code>, the same append with the failure reported, <code>Ok(n)</code> with the count of bytes added or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT WRITE &#39;path&#39; (&hellip;)</code> ending in one of <code>NO SUCH FOLDER</code>, <code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code>, <code>UNWRITABLE</code>, <code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>; <code>TryAppendLine(path, s)</code> &rarr; <code>Result Of Number</code>, the same for one line, with the same <code>Ok</code> and the same <code>Err</code> reasons. It puts a line end first when the file&rsquo;s last line has none, and a line that holds a line end stops the program with <code>TRYAPPENDLINE: the line holds a line end</code>. Both open the file to add to and never read it back, so a file that cannot be written is left as it was; <code>FileExists(path)</code> &rarr; Boolean, True when a file, not a folder, is at the path; it does not test whether the file can be read or written, and it answers False for a path outside a file root and when <code>file</code> is not granted; <code>DeleteFile(path)</code> (a missing file stops the program with <code>DELETEFILE: cannot delete &#39;path&#39;</code>); <code>TryDeleteFile(path)</code> &rarr; Boolean, True if the file went, False if it was not there or could not be removed. Shoddy has no catchable errors, so the <code>Try</code> words are the only way to ask &quot;can this path be read?&quot;, &quot;can this path be written?&quot; or &quot;did this file go?&quot;. <code>FileExists</code> cannot answer any of them: a directory reports False, an existing file that cannot be opened reports True, and a file that exists can still be locked when a delete lands. Owned and documented by <a href="machines/file.html">file</a>.</dd>
+<dd><code>TryReadFile</code> answers the language&rsquo;s own <code>Result</code> (&sect;8.1) rather than a Boolean. Unlike <code>TryWriteFile</code>, it has a payload to carry on success, and reasons worth telling apart on failure: <code>Ok(text)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT READ &#39;path&#39; (&hellip;)</code> ending in one of <code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code>, <code>UNREADABLE</code>, <code>NOT VALID UTF-8</code>, <code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>. The phrase is a closed set of Shoddy&rsquo;s own, never the host platform&rsquo;s exception text, which varies by OS and language setting. <code>At</code> is <code>0</code>: a failure to open the file has no position <em>in</em> it.
 <pre class="basic"><code>Select Case TryReadFile(path)
     Case Ok(text)
         text
@@ -559,27 +721,61 @@ on both.</p>
         Print(why)
         &quot;&quot;</code></pre></dd>
 <dt>Files (binary, random-access)</dt>
-<dd>Classic BASIC record files. <code>BOpen(path)</code> &rarr; a handle (a Number that stands for the open file) opening read/write and creating if absent, with up to 16 open at once. <code>TryBOpen(path)</code> &rarr; <code>Result</code>: <code>Ok(handle)</code>, or <code>Err(why, 0)</code> with <code>why</code> = <code>CANNOT OPEN &#39;path&#39; (&hellip;)</code> from the same closed set <code>TryReadFile</code> uses, plus <code>TOO MANY OPEN FILES</code>. It differs from <code>BOpen</code> twice over, and both differences are the point: the failure is <em>reported</em> rather than fatal, and it opens an <strong>existing file only</strong>. <code>BOpen</code>&rsquo;s open-or-create means a failed <em>read</em> leaves an empty file behind, so asking whether a binary file is there damages the answer. And since nothing can learn a file&rsquo;s size or its leading bytes without opening it, <code>TryBOpen</code> is the only way to test a binary read before committing to it. <code>BClose(h)</code>; <code>Seek(h, pos)</code>; byte positions are <strong>1-based</strong>; <code>BPos(h)</code> / <code>BSize(h)</code>. Transfer, each word advancing the position by what it moved: <code>BRead(h, n)</code> &rarr; exactly <code>n</code> bytes as a Bytes value, and <code>BWrite(h, b)</code> writes every byte of <code>b</code>; a Number field is <code>NumOfBytes(BRead(h, 8))</code> and <code>BWrite(h, BytesOfNum(x))</code>, a Boolean field one byte, 0 or 1; and <code>PutStr(h, s, Len)</code> / <code>GetStr(h, Len)</code>: <strong>fixed-length zero-padded fields</strong>. PutStr writes exactly Len bytes; an over-length string stops the program rather than silently truncating. GetStr reads exactly Len and strips the padding. Fixed field sizes make record layouts computable: a Name(12) + Score(8) record is 20 bytes, so record K starts at <code>1 + (k-1)*20</code>. Reading past the end of the file stops the program. All I/O words are effectful; by convention, <code>Main</code>&rsquo;s side of the program only. Owned and documented by <a href="machines/recio.html">recio</a>.</dd>
+<dd>Classic BASIC record files. <code>BOpen(path)</code> &rarr; a handle (a Number that stands for the open file) opening read/write and creating if absent, with up to 16 open at once. A run never gives the same handle number twice, to a file or to a socket: a handle used after it is closed stops with <code>WORD: handle N is closed</code>, and a socket handle given to a file word stops with <code>WORD needs a file handle, got a socket handle</code>. A path the program already has open stops <code>BOpen</code> with <code>BOPEN: &#39;path&#39; is already open</code>, on every platform. A file the program may read and not write opens for reading, and a write to it stops with <code>WORD: the file is read-only</code>. A write or a read the system refuses stops the program. Every handle still open when the run ends, however it ends, is closed and what was written reaches the file. <code>TryBOpen(path)</code> &rarr; <code>Result</code>: <code>Ok(handle)</code>, or <code>Err(why, 0)</code> with <code>why</code> = <code>CANNOT OPEN &#39;path&#39; (&hellip;)</code> ending in one of <code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code>, <code>UNREADABLE</code>, <code>TOO MANY OPEN FILES</code>, <code>ALREADY OPEN</code>, <code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>. It differs from <code>BOpen</code> twice over, and both differences are the point: the failure is <em>reported</em> rather than fatal, and it opens an <strong>existing file only</strong>. <code>BOpen</code>&rsquo;s open-or-create means a failed <em>read</em> leaves an empty file behind, so asking whether a binary file is there damages the answer. And since nothing can learn a file&rsquo;s size or its leading bytes without opening it, <code>TryBOpen</code> is the only way to test a binary read before committing to it. <code>BClose(h)</code>; <code>Seek(h, pos)</code>; byte positions are <strong>1-based</strong>; a position past the end is allowed and changes nothing until a write: <code>BPos</code> gives it, <code>BSize</code> is unchanged, a read there stops, and a write there lengthens the file, with zero bytes filling the gap; <code>BPos(h)</code> / <code>BSize(h)</code>. Transfer, each word advancing the position by what it moved: <code>BRead(h, n)</code> &rarr; exactly <code>n</code> bytes as a Bytes value, and <code>BWrite(h, b)</code> writes every byte of <code>b</code>; a Number field is <code>NumOfBytes(BRead(h, 8))</code> and <code>BWrite(h, BytesOfNum(x))</code>, a Boolean field one byte, 0 or 1; and <code>PutStr(h, s, Len)</code> / <code>GetStr(h, Len)</code>: <strong>fixed-length zero-padded fields</strong>. PutStr writes exactly Len bytes, the string in UTF-8; an over-length string stops the program rather than silently truncating. GetStr reads exactly Len and strips the zero bytes at the end, so a NUL before other characters is kept. Fixed field sizes make record layouts computable: a Name(12) + Score(8) record is 20 bytes, so record K starts at <code>1 + (k-1)*20</code>. Reading past the end of the file stops the program. All I/O words are effectful; by convention, <code>Main</code>&rsquo;s side of the program only. Owned and documented by <a href="machines/recio.html">recio</a>.</dd>
 <dt>Bytes</dt>
-<dd><code>BytesNew BytesOf BytesArray BytesLen ByteAt BytesSet BytesFill BytesPut BytesPart BytesJoin BytesOfText BytesText BytesOfNum NumOfBytes BytesLookup BytesSpread BytesPick BytesTurn BytesAnd BytesOr BytesXor ReadBytes TryReadBytes WriteBytes TryWriteBytes AppendBytes</code>. A Bytes value is a row of bytes, each a whole number from 0 to 255, held packed. It is a kind of value of its own, and it never changes once made. Positions count from 1. <code>BytesNew(n, v)</code> makes <code>n</code> bytes of <code>v</code>. <code>BytesOf(xs)</code> takes a list or an array of numbers, and <code>BytesArray(b)</code> gives them back as an array. <code>BytesLen(b)</code> and <code>ByteAt(b, k)</code> read. <code>BytesSet(b, k, v)</code>, <code>BytesFill(b, start, len, v)</code> and <code>BytesPut(b, start, src)</code> each give a new value and leave <code>b</code> as it was. <code>BytesPart(b, start, len)</code> cuts, and <code>BytesJoin(a, b)</code> joins. <code>BytesOfText(s)</code> and <code>BytesText(b)</code> pass to and from the String that carries one byte in each character. <code>BytesOfNum(x)</code> is the 8 bytes of a Number, its IEEE double with the lowest byte first, and <code>NumOfBytes(b)</code> takes exactly those 8 back. <code>ReadBytes(path)</code>, <code>WriteBytes(path, b)</code> and <code>AppendBytes(path, b)</code> file a value byte for byte. <code>TryReadBytes(path)</code> &rarr; <code>Result</code> and <code>TryWriteBytes(path, b)</code> &rarr; Boolean report a failure rather than stop. Four words change a whole value in one pass: <code>BytesLookup(b, table)</code> replaces each byte <code>v</code> with the byte of a 256-byte table at <code>v + 1</code>; <code>BytesSpread(b, table, n)</code> replaces it with the <code>n</code> bytes of a <code>256 * n</code>-byte table from <code>v * n + 1</code>; <code>BytesPick(b, order)</code> takes byte <code>i</code> from position <code>order(i)</code>; and <code>BytesTurn(b, k)</code> starts at byte <code>k + 1</code> and wraps round, with <code>k</code> taken modulo the length. <code>BytesAnd(a, b)</code>, <code>BytesOr(a, b)</code> and <code>BytesXor(a, b)</code> do the bit words byte by byte on two values of one length. A number that is not a byte, a position outside the value, or a range that runs past the end stops the program, and nothing is cut to fit. No value is longer than 268,435,456 bytes. <code>=</code> and <code>&lt;&gt;</code> compare two Bytes values byte by byte, <code>Print</code> shows <code>Bytes(n)</code>, and every other existing word stops when handed one. Owned and documented by <a href="machines/bytes.html">bytes</a>.</dd>
+<dd><code>BytesNew BytesOf BytesArray BytesLen ByteAt BytesSet BytesFill BytesPut BytesPart BytesJoin BytesOfText BytesText BytesOfNum NumOfBytes BytesLookup BytesSpread BytesPick BytesTurn BytesAnd BytesOr BytesXor ReadBytes TryReadBytes WriteBytes TryWriteBytes AppendBytes</code>. A Bytes value is a row of bytes, each a whole number from 0 to 255, held packed. It is a kind of value of its own, and it never changes once made. Positions count from 1. <code>BytesNew(n, v)</code> makes <code>n</code> bytes of <code>v</code>. <code>BytesOf(xs)</code> takes a list or an array of numbers, and <code>BytesArray(b)</code> gives them back as an array. <code>BytesLen(b)</code> and <code>ByteAt(b, k)</code> read. <code>BytesSet(b, k, v)</code>, <code>BytesFill(b, start, len, v)</code> and <code>BytesPut(b, start, src)</code> each give a new value and leave <code>b</code> as it was. <code>BytesPart(b, start, len)</code> cuts, and <code>BytesJoin(a, b)</code> joins. <code>BytesOfText(s)</code> gives the UTF-8 bytes of a String, and <code>BytesText(b)</code> reads UTF-8 bytes back as a String, stopping on bytes that are not UTF-8. <code>BytesOfNum(x)</code> is the 8 bytes of a Number, its IEEE double with the lowest byte first, and <code>NumOfBytes(b)</code> takes exactly those 8 back. <code>ReadBytes(path)</code>, <code>WriteBytes(path, b)</code> and <code>AppendBytes(path, b)</code> file a value byte for byte. <code>TryReadBytes(path)</code> &rarr; <code>Result</code> and <code>TryWriteBytes(path, b)</code> &rarr; Boolean report a failure rather than stop. <code>TryReadBytes</code> answers <code>Ok(bytes)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT READ &#39;path&#39; (&hellip;)</code> ending in one of <code>NO SUCH FILE</code>, <code>IS A DIRECTORY</code>, <code>ACCESS DENIED</code>, <code>UNREADABLE</code>, <code>TOO LONG</code> for a file above 268,435,456 bytes, <code>OUTSIDE THE FILE ROOT</code> or <code>FILE IS NOT GRANTED</code>. Four words change a whole value in one pass: <code>BytesLookup(b, table)</code> replaces each byte <code>v</code> with the byte of a 256-byte table at <code>v + 1</code>; <code>BytesSpread(b, table, n)</code> replaces it with the <code>n</code> bytes of a <code>256 * n</code>-byte table from <code>v * n + 1</code>; <code>BytesPick(b, order)</code> takes byte <code>i</code> from position <code>order(i)</code>; and <code>BytesTurn(b, k)</code> starts at byte <code>k + 1</code> and wraps round, with <code>k</code> taken modulo the length. <code>BytesAnd(a, b)</code>, <code>BytesOr(a, b)</code> and <code>BytesXor(a, b)</code> do the bit words byte by byte on two values of one length. A number that is not a byte, a position outside the value, or a range that runs past the end stops the program, and nothing is cut to fit. No value is longer than 268,435,456 bytes. <code>=</code> and <code>&lt;&gt;</code> compare two Bytes values byte by byte, <code>Print</code> shows <code>Bytes(n)</code>, and every other existing word stops when handed one. Owned and documented by <a href="machines/bytes.html">bytes</a>.</dd>
 <dt>TCP/IP sockets (gated)</dt>
-<dd>A network capability, off unless the mill runs with <code>--allow-net</code> (which sets <code>SHODDY_ALLOW_NET</code>, so a standalone woven exe honors the same switch). The first socket word otherwise stops the program. <strong>Two words are the exception, and they exist so guarded code can reach the family at all.</strong> <code>NetAllowed()</code> &rarr; Boolean answers whether the capability is on, and is <em>not</em> itself gated: the question has to stay askable when the answer is no, or nothing could tell &quot;no network&quot; from &quot;no answer&quot; without ending the run. <code>TryTcpConnect(host, port)</code> &rarr; <code>Result</code> is <code>TCPConnect</code> with all three of its failure modes reported instead: <code>Ok(handle)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT REACH &#39;host:port&#39; (&hellip;)</code> ending in one of <code>NETWORK IS DISABLED</code>, <code>TOO MANY OPEN SOCKETS</code>, <code>TIMED OUT</code> or <code>NO SUCH HOST OR REFUSED</code>, a closed set of Shoddy&rsquo;s own, never the platform&rsquo;s socket text. <code>TryTcpRequest(host, port, secure, msg)</code> &rarr; <code>Result</code> guards the <em>whole conversation</em> rather than a step of it: connect, optionally secure, send, read to the end of the reply, close, answering <code>Ok(reply)</code> or the same shape of <code>Err</code>. It exists because guarding the steps is not enough. <code>TCPSend</code> and <code>TCPRecv</code> fail eight ways between them on ordinary network faults, so a caller composing guarded parts would have to close the socket on each of a dozen error paths, and would leak it on the one missed. Here the socket cannot outlive the word. It is also the only network read that <em>cannot hang</em>: it is bounded by a deadline, where a poll-until-closed loop never returns against a peer that keeps the connection open. Handles are Numbers, like file handles (up to 16 open); payloads are Strings, one byte per character (the Latin-1 convention), or Bytes values through the two Bytes words. The family: <code>TCPConnect(host, port)</code> &rarr; handle (bounded 10-second handshake; stops the program if unreachable); <code>TCPListen(host, port)</code> &rarr; handle, binding an IP literal (<code>&quot;127.0.0.1&quot;</code> loopback, <code>&quot;0.0.0.0&quot;</code> any); <code>TCPAccept(h)</code> &rarr; a connection handle, or <strong>0</strong> when none is waiting; <code>TCPSend(h, s)</code>; <code>TCPRecv(h, max)</code> &rarr; up to max bytes, <code>&quot;&quot;</code> when nothing is pending <em>or</em> the peer has closed; <code>TcpSendBytes(h, b)</code> and <code>TcpRecvBytes(h, max)</code> &rarr; Bytes, the same two words for a Bytes value, with an empty value standing where <code>&quot;&quot;</code> does and no byte passing through a string; <code>TCPEof(h)</code> &rarr; Boolean, telling those two apart; <code>TCPPoll(h)</code> &rarr; Boolean, whether Recv/Accept would find something now; <code>TCPPeer(h)</code> &rarr; the remote <code>&quot;ip:port&quot;</code>; <code>TCPClose(h)</code>; <code>TCPSecure(h, host)</code> upgrades a connected socket to TLS (encrypted transport) in place, the host name driving both the request and the certificate check (a failed handshake closes the handle). Every readiness word on a <strong>plain</strong> socket is <strong>non-blocking</strong>: a program polls, optionally around <code>Sleep</code>, so a socket never freezes a scribbler window or a debug session. A <strong>secured</strong> handle is the deliberate exception. There, <code>TCPRecv</code> blocks until data, end-of-stream or a 30-second timeout and returns <code>&quot;&quot;</code> only at the end; <code>TCPEof</code> reads a flag rather than polling; and <code>TCPPoll</code> <em>refuses</em>, because once TLS records wrap the stream a TCP-level poll cannot answer correctly about the decrypted data. TLS is for request/response at the edges; the polling contract is for game loops on plain sockets. net.shoddy layers Connect/RecvAll/Request/HttpGet/Listen/Serve1 on top. Owned and documented by <a href="machines/net.html">net</a>.</dd>
+<dd>The <code>net</code> capability (&sect;10.1): off unless the mill runs with <code>--allow-net</code> before the program file, the program was woven with <code>--allow-net</code>, or a host grants it. A plain socket word otherwise stops the program with <code>WORD needs the net capability, which this host did not grant</code>, and under <code>mill run</code> and in a woven program the message adds <code>Run or weave the program with --allow-net</code>. <strong>Five words are the exception, and they exist so guarded code can reach the family at all.</strong> <code>NetAllowed()</code> &rarr; Boolean answers whether the capability is on, and is <em>not</em> itself gated: the question has to stay askable when the answer is no, or nothing could tell &quot;no network&quot; from &quot;no answer&quot; without ending the run. The four <code>TryTcp</code> words answer <code>Err</code> with the reason <code>NET IS NOT GRANTED</code> instead of stopping. <code>TryTcpConnect(host, port)</code> &rarr; <code>Result</code> is <code>TCPConnect</code> with all three of its failure modes reported instead: <code>Ok(handle)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT REACH &#39;host:port&#39; (&hellip;)</code> ending in <code>NET IS NOT GRANTED</code>, <code>TOO MANY OPEN SOCKETS</code> or a network reason. The network reasons are <code>TIMED OUT</code>, <code>REFUSED</code>, <code>NO SUCH HOST</code>, <code>RESET BY THE PEER</code>, <code>CLOSED BY THE PEER</code>, <code>UNREACHABLE</code> and <code>THE CONNECTION BROKE PART WAY THROUGH</code>, a closed set of Shoddy&rsquo;s own, never the platform&rsquo;s socket text. <code>TryTcpRequest(host, port, secure, msg)</code> &rarr; <code>Result</code> guards the <em>whole conversation</em> rather than a step of it: connect, optionally secure, send, read to the end of the reply, close, answering <code>Ok(reply)</code> or the same shape of <code>Err</code>. A caller composing the steps would have to close the socket on each of a dozen error paths, and would leak it on the one missed. Here the socket cannot outlive the word. It is also the only network read that <em>cannot hang</em>: one deadline of 30 seconds covers the whole conversation, connecting, securing, sending and reading, where a poll-until-closed loop never returns against a peer that keeps the connection open. A reply is never <code>Ok</code> in part. Its reasons are <code>NET IS NOT GRANTED</code>, a network reason, <code>TLS HANDSHAKE TIMED OUT</code>, <code>TLS HANDSHAKE FAILED (WRONG HOST NAME, OR AN UNTRUSTED CERTIFICATE)</code>, <code>TOO LARGE</code> for a reply above 16,777,216 bytes, and <code>NOT VALID UTF-8</code>. It holds no handle, so it never answers <code>TOO MANY OPEN SOCKETS</code>. <code>TryTcpSend(h, s)</code> &rarr; <code>Result Of Number</code> is <code>TCPSend</code> with a failure of the connection reported: <code>Ok(bytes sent)</code>, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT SEND (&hellip;)</code> ending in <code>NET IS NOT GRANTED</code> or a network reason. <code>TryTcpRecv(h, max)</code> &rarr; <code>Result Of String</code> is <code>TCPRecv</code> the same way: <code>Ok(text)</code>, <code>Ok(&quot;&quot;)</code> when nothing has arrived, or <code>Err(why, 0)</code> where <code>why</code> is <code>CANNOT RECEIVE (&hellip;)</code> ending in <code>NET IS NOT GRANTED</code>, a network reason or <code>NOT VALID UTF-8</code>; a peer that has closed is <code>CLOSED BY THE PEER</code>, so a server reading a rude client goes on to its next one. A closed handle, a handle of the wrong kind and a count out of range stop these two, as they stop the plain words. Handles are Numbers, like file handles (up to 16 sockets open), and each is a <em>listener</em> or a <em>connection</em>: a word given the other kind stops with <code>WORD needs a connection, got a listener</code> or <code>WORD needs a listener, got a connection</code>. Text crosses as UTF-8, the same as the text file words: a string is sent as its UTF-8 bytes, and a text receive keeps the bytes of a character that has not all arrived until the rest come, so it may take up to three bytes more than <code>max</code> to finish one. Bytes that are not UTF-8 stop a text receive with <code>WORD: the peer sent bytes that are not valid UTF-8</code>. Raw bytes go as Bytes values through the two Bytes words. A receive asks for at most 16,777,216 bytes, and a larger count stops with <code>WORD: byte count N is above the limit of 16777216</code>. A plain word stops with the reason when the peer resets (<code>WORD: the connection was reset by the peer</code>) or has closed (<code>WORD: the peer closed the connection</code>). The family: <code>TCPConnect(host, port)</code> &rarr; handle (bounded 10-second handshake; stops the program if unreachable); <code>TCPListen(host, port)</code> &rarr; a listener, binding an IP literal (<code>&quot;127.0.0.1&quot;</code> loopback, <code>&quot;0.0.0.0&quot;</code> or <code>&quot;::&quot;</code> every interface, which takes IPv4 and IPv6 clients both); <code>TCPAccept(h)</code> on a listener &rarr; a connection handle, or <strong>0</strong> when none is waiting; <code>TCPSend(h, s)</code>; <code>TCPRecv(h, max)</code> &rarr; up to max bytes, <code>&quot;&quot;</code> when nothing is pending <em>or</em> the peer has closed; <code>TcpSendBytes(h, b)</code> and <code>TcpRecvBytes(h, max)</code> &rarr; Bytes, the same two words for a Bytes value, with an empty value standing where <code>&quot;&quot;</code> does and no byte passing through a string; <code>TCPEof(h)</code> &rarr; Boolean, telling those two apart; <code>TCPPoll(h)</code> &rarr; Boolean, whether Recv/Accept would find something now; <code>TCPPeer(h)</code> &rarr; the remote <code>&quot;ip:port&quot;</code>; <code>TCPClose(h)</code>; <code>TCPSecure(h, host)</code> upgrades a connected socket to TLS (encrypted transport) in place, the host name driving both the request and the certificate check (a failed handshake closes the handle). Every readiness word on a <strong>plain</strong> socket is <strong>non-blocking</strong>: a program polls, optionally around <code>Sleep</code>, so a socket never freezes a scribbler window or a debug session. A <strong>secured</strong> handle is the deliberate exception. There, <code>TCPRecv</code> blocks until data, end-of-stream or 30 seconds in which the peer sends nothing, and returns <code>&quot;&quot;</code> only at the end; <code>TCPEof</code> reads a flag rather than polling; and <code>TCPPoll</code> <em>refuses</em>, because once TLS records wrap the stream a TCP-level poll cannot answer correctly about the decrypted data. TLS is for request/response at the edges; the polling contract is for game loops on plain sockets. The network waits are fixed, and a program cannot change them: a connect by <code>TCPConnect</code> or <code>TryTcpConnect</code> waits at most 10 seconds; the TLS handshake of <code>TCPSecure</code> waits at most 10 seconds; a send on a plain socket whose send buffer is full waits at most 5 seconds for room, and then stops with <code>WORD: send timed out</code>, or answers <code>TIMED OUT</code> from <code>TryTcpSend</code>; a receive on a secured handle waits until the peer has sent nothing for 30 seconds, and then stops with <code>WORD: secure read timed out</code>, or answers <code>TIMED OUT</code> from <code>TryTcpRecv</code>; and <code>TryTcpRequest</code> has one deadline of 30 seconds over the whole conversation. A send on a secured handle has no wait of its own beyond what TCP gives. net.shoddy layers Connect/RecvAll/Request/HttpGet/Listen/Serve1 on top. Owned and documented by <a href="machines/net.html">net</a>.</dd>
 <dt>Command line</dt>
 <dd><code>Args()</code> &rarr; List Of String, the program&rsquo;s arguments. Core, and also documented in <a href="machines/terminal.html">terminal</a>, but not terminal-exclusive: a headless service or a GUI-launched program has arguments too.</dd>
 <dt>Time</dt>
-<dd><code>Ticks()</code> &rarr; monotonic milliseconds (fractional) for measuring; <code>Sleep(ms)</code> yields the thread; <code>Clock()</code> &rarr; a 7-element Array of wall-clock now: year, month, day, hour, minute, second, millisecond. Owned and documented by <a href="machines/clock.html">clock</a>.</dd>
+<dd><code>Ticks()</code> &rarr; monotonic milliseconds (fractional) for measuring, from an origin that means nothing: only the difference between two readings has a meaning, and a later reading is never below an earlier one; <code>Sleep(ms)</code> yields the thread; <code>Clock()</code> &rarr; a 7-element Array of the local wall clock now, in the time zone the computer is set to: year, month, day, hour, minute, second, millisecond; <code>ClockUtc()</code> &rarr; the same 7-element <code>Array Of Number</code> in UTC. Owned and documented by <a href="machines/clock.html">clock</a>.</dd>
 <dt>Graphics (the scribbler)</dt>
-<dd><code>ScribblerOpen(w, h)</code> &rarr; handle. It requires the window backend (<code>mill run</code>/<code>mill dap</code>); woven output run via bare <code>dotnet</code> stops the program. <code>ScribblerClose ScribblerTitle ScribblerPixel ScribblerFill ScribblerText ScribblerGetPixel ScribblerWidth ScribblerHeight ScribblerBlit ScribblerSetInterval ScribblerPoll ScribblerWait</code>. Every word leaves exactly one value: mutators return the scribbler, so <code>Let sc = ...</code> chains read functionally even though the pixel buffer changes in place. Nothing shows until <code>ScribblerBlit</code>. <code>ScribblerPoll</code>/<code>ScribblerWait</code> &rarr; a raw 8-element event array (kind 0 = none; Wait blocks at zero CPU, and stops the program headless, since nothing would ever wake it); scribbler.shoddy decodes it to a <code>ScribblerEvent</code>. <code>ScribblerSetInterval(sc, ms)</code> asks for tick events (0 = off). <code>ScribblerSave(sc, path)</code> writes the buffer to a PNG (eight-bit truecolour, alpha dropped, no window consulted), so it works headless and under <code>--no-window</code>. <code>ScribblerPlace(sc, x, y)</code> asks for the window&rsquo;s top-left corner in desktop pixels; a window manager may ignore it, and nothing reads it back.</dd>
-<dd><strong>Three words reach the same windows by SLOT NUMBER</strong>, and they exist for one caller. A <code>Scribbler</code> is its own kind of value, so unlike a file handle it cannot be carried by a number, and a number is what a reckoner seed needs, since a resource held in reckoner&rsquo;s named table is found again by an integer the binding carries. <code>TryScribblerOpen(w, h)</code> &rarr; <code>Result</code> is <code>ScribblerOpen</code> with both of its failure modes reported rather than fatal (no window backend, and a size below 1&times;1), answering <code>Ok(slot)</code> rather than the window itself. <code>ScribblerOf(n)</code> &rarr; the window that slot names. <code>ScribblerShut(n)</code> &rarr; Boolean closes it and frees the slot, answering False for one already let go, so that closing twice cannot end a run. An ordinary program takes the window from <code>ScribblerOpen</code> and never sees a slot. Owned and documented by <a href="machines/scribbler.html">scribbler</a>.</dd>
+<dd><code>ScribblerOpen(w, h)</code> &rarr; handle. It requires a host with windows: the mill under <code>mill run</code>/<code>mill dap</code>, the MAUI host, which shows each window as a page, or Sparky, whose surface has no screen and keeps a copy of each blit; woven output run via bare <code>dotnet</code> stops the program. Each side is 1 to 8192, and a program holds at most 16 windows open at once; a window closed by the program or by the user frees its place. A side out of range, a 17th window and a machine with no display each stop the program with a message naming the cause. <code>ScribblerClose ScribblerTitle ScribblerPixel ScribblerFill ScribblerText ScribblerGetPixel ScribblerWidth ScribblerHeight ScribblerBlit ScribblerSetInterval ScribblerPoll ScribblerWait</code>. Every word leaves exactly one value: mutators return the scribbler, so <code>Let sc = ...</code> chains read functionally even though the pixel buffer changes in place. Nothing shows until <code>ScribblerBlit</code>. A pixel written outside the window is left out, not moved to its edge, and nothing stops. A new scribbler&rsquo;s picture is black: every pixel is (0, 0, 0), and a new window shows black until the first <code>ScribblerBlit</code>. <code>ScribblerPoll</code>/<code>ScribblerWait</code> &rarr; a <code>ScribblerRaw</code> record with one field per item of the event, <code>EvKind EvX EvY EvButton EvKey EvChar EvMods EvAt</code>, the character a String and the rest Numbers (<code>EvKind</code> 0 = none; Wait blocks at zero CPU, and stops the program headless, and on a window hidden by <code>--no-window</code> with no timer set, since nothing would ever wake it); scribbler.shoddy decodes it to a <code>ScribblerEvent</code>. Every host gives the same events with the same values: a button is 1 left, 2 right, 3 middle and 0 any other; a pointer position is held inside the picture; each typed character is one event, one above U+FFFF included; and consecutive moves still waiting merge into the newest. A key held down repeats at the rate the system sets: each repeat is a further key-down event, and for a key that types, a further character event, with no key-up between them; one key-up comes when the key is released. A window holds at most 2048 waiting events, and when it is full the oldest event that is not a tick or a Quit is dropped to make room; a tick or a Quit is never dropped, and at most one tick waits at a time. A Quit is queued when the user closes a window, never when the program does. A closed scribbler, closed by the program or by the user, keeps its picture and its size: every drawing word, <code>ScribblerGetPixel</code>, <code>ScribblerWidth</code>, <code>ScribblerHeight</code>, <code>ScribblerSave</code> and <code>ImageOf</code> work on it as before. <code>ScribblerBlit</code>, <code>ScribblerTitle</code>, <code>ScribblerPlace</code> and <code>ScribblerSetInterval</code> show nothing, and <code>ScribblerClose</code> on it again does nothing. <code>ScribblerPoll</code> gives the events still waiting and then none, and <code>ScribblerWait</code> gives the events still waiting and then a Quit, every time it is called. <code>ScribblerSetInterval(sc, ms)</code> asks for tick events (0 = off): the interval is the nearest whole millisecond and never less than 1, and a negative one stops the program. The window shows the picture as it was at <code>ScribblerBlit</code>, whole, whatever the program draws next. <code>ScribblerText</code> draws every character as itself: printable ASCII, Latin-1 from 160 to 191, the block sextants U+1FB00 to U+1FB3B with the half and full blocks U+258C, U+2590 and U+2588, and light box drawing U+2500 to U+253C; any other character is blank, and only what falls inside the window is drawn. <code>ScribblerSave(sc, path)</code> writes the buffer to a PNG (eight-bit truecolour, alpha dropped, no window consulted), so it works headless and under <code>--no-window</code>. It writes a file, so it needs the <code>file</code> capability, and under a file root its path is held inside the root (&sect;10.1). <code>ScribblerPlace(sc, x, y)</code> asks for the window&rsquo;s top-left corner in desktop pixels; a window manager may ignore it, and nothing reads it back. Title and place differ by host: the desktop window is titled <code>Scribbler</code> until <code>ScribblerTitle</code> sets it, and moves to the place asked for; the MAUI host and Sparky do nothing with either.</dd>
+<dd><strong>Three words reach the same windows by SLOT NUMBER</strong>, and they exist for one caller. A <code>Scribbler</code> is its own kind of value, so unlike a file handle it cannot be carried by a number, and a number is what a reckoner seed needs, since a resource held in reckoner&rsquo;s named table is found again by an integer the binding carries. <code>TryScribblerOpen(w, h)</code> &rarr; <code>Result</code> is <code>ScribblerOpen</code> with its failures reported rather than fatal, each with its own reason, answering <code>Ok(slot)</code> rather than the window itself. Its <code>Err(why, 0)</code> has <code>why</code> <code>CANNOT OPEN A WINDOW (&hellip;)</code> ending in <code>SCRIBBLER IS NOT GRANTED</code>, <code>WxH IS SMALLER THAN 1x1</code>, <code>WxH IS LARGER THAN 8192x8192</code>, <code>ALL 16 WINDOWS ARE OPEN</code> or <code>THERE IS NO DISPLAY</code>, and on a host with no window backend <code>why</code> is <code>CANNOT OPEN A WINDOW. THIS HOST HAS NO WINDOW, SO RUN THE PROGRAM WITH `mill run`</code>. <code>ScribblerOf(n)</code> &rarr; the window that slot names. <code>ScribblerShut(n)</code> &rarr; Boolean closes it as <code>ScribblerClose</code> does and frees the slot, answering False for one already let go, by the program or by the user, so that closing twice cannot end a run. An ordinary program takes the window from <code>ScribblerOpen</code> and never sees a slot. Owned and documented by <a href="machines/scribbler.html">scribbler</a>.</dd>
 <dt>Colours and images</dt>
-<dd><code>Color ColorA RedOf GreenOf BlueOf AlphaOf ImageNew ImageOf ImageFrom ImagePart ImageFlip ImageColored ImageWidth ImageHeight ImageColor ImageOfBytes ImageBytes ScribblerImage ScribblerIndexed ScribblerCanvas</code>. A colour is one Number that packs red, green, blue and alpha: <code>((r * 256 + g) * 256 + b) * 256 + a</code>, red the highest byte and alpha the lowest, the order of the pixel buffer and of a PNG. <code>Color(r, g, b)</code> sets alpha 255 and <code>ColorA(r, g, b, a)</code> sets all four; each part is cut toward zero and held at 0 to 255, as <code>ScribblerPixel</code> reads a channel, and <code>ColorA(0, 0, 0, 0)</code> is 0, the see-through colour. <code>RedOf GreenOf BlueOf AlphaOf</code> read a part back. A palette is an ordinary array or list of colours, and a machine may hold one in a top-level <code>Let</code>. An image is a kind of value of its own, full colour or indexed, and it never changes once made. Positions count from 0, each side is 1 to 16,384, and an image holds at most 67,108,864 pixels. <code>ImageNew(w, h, c)</code>; <code>ImageOf(sc)</code>, the buffer as it stands with every alpha 255; and <code>ImageFrom(w, h, f)</code>, pixel (x, y) from <code>f(x, y)</code> called once a pixel row by row, make full-colour images. <code>ImageOfBytes(b, w, h, &quot;index&quot;)</code> makes an indexed one, one byte one index row by row from the top, and <code>ImageBytes(img, &quot;index&quot;)</code> gives the bytes back; <code>&quot;index&quot;</code> is the one format. <code>ImagePart(img, x, y, w, h)</code> and <code>ImageFlip(img, across, down)</code> keep the kind they are given. <code>ImageColored(img, palette)</code> turns an indexed image into a full-colour one, index <code>i</code> taking entry <code>i + 1</code>, and nothing turns one back. <code>ImageWidth ImageHeight</code>; <code>ImageColor(img, x, y)</code> is the colour, or the index of an indexed image, and stops outside the image. <code>ScribblerImage(sc, img, x, y, w, h)</code> draws a full-colour image scaled to <code>w</code> by <code>h</code>: pixel (dx, dy) of the box takes image pixel <code>(floor(dx * iw / w), floor(dy * ih / h))</code>, each source pixel blended by its alpha, a channel becoming <code>(src * a + dst * (255 - a) + 127) / 255</code>; alpha 0 leaves the buffer as it was, and the buffer pixel&rsquo;s alpha is 255 afterwards. <code>ScribblerIndexed(sc, img, x, y, w, h, palette)</code> is the same draw for an indexed image, index <code>i</code> as entry <code>i + 1</code>; an entry whose alpha is 0 and an index past the end draw nothing. The box is cut to the buffer before any pixel is visited, so a box of any size costs at most the buffer&rsquo;s pixels. <code>ScribblerCanvas(w, h)</code> &rarr; a scribbler with no window on every host: every drawing word and <code>ScribblerSave</code> work on it, the window words return it and do nothing, <code>ScribblerPoll</code> gives no event, <code>ScribblerWait</code> stops the program, and it is not counted as an open window. A colour that is not a whole number from 0 to 4,294,967,295, a side outside its range, a position outside the image or a format other than <code>&quot;index&quot;</code> stops the program. <code>=</code> compares two images by kind, size and pixels, <code>Print</code> shows <code>Image(8, 4)</code> or <code>Image(8, 4, &quot;index&quot;)</code>, and every other existing word stops when handed one. Owned and documented by <a href="machines/scribbler.html">scribbler</a>.</dd>
+<dd><code>Color ColorA RedOf GreenOf BlueOf AlphaOf ImageNew ImageOf ImageFrom ImagePart ImageFlip ImageColored ImageWidth ImageHeight ImageColor ImageOfBytes ImageBytes ScribblerImage ScribblerIndexed ScribblerCanvas</code>. A colour is one Number that packs red, green, blue and alpha: <code>((r * 256 + g) * 256 + b) * 256 + a</code>, red the highest byte and alpha the lowest, the order of the pixel buffer and of a PNG. <code>Color(r, g, b)</code> sets alpha 255 and <code>ColorA(r, g, b, a)</code> sets all four; each part must be a whole number from 0 to 255, as <code>ScribblerPixel</code> reads a channel, or the program stops, and <code data-case="S1_7_colora_clear">ColorA(0, 0, 0, 0)</code> is <span data-result="S1_7_colora_clear">0</span>, the see-through colour. <code>RedOf GreenOf BlueOf AlphaOf</code> read a part back. A palette is an ordinary array or list of colours, and a machine may hold one in a top-level <code>Let</code>. An image is a kind of value of its own, full colour or indexed, and it never changes once made. Positions count from 0, each side is 1 to 16,384, and an image holds at most 67,108,864 pixels. <code>ImageNew(w, h, c)</code>; <code>ImageOf(sc)</code>, the buffer as it stands with every alpha 255; and <code>ImageFrom(w, h, f)</code>, pixel (x, y) from <code>f(x, y)</code> called once a pixel row by row, make full-colour images. <code>ImageOfBytes(b, w, h, &quot;index&quot;)</code> makes an indexed one, one byte one index row by row from the top, and <code>ImageBytes(img, &quot;index&quot;)</code> gives the bytes back; <code>&quot;index&quot;</code> is the one format. <code>ImagePart(img, x, y, w, h)</code> and <code>ImageFlip(img, across, down)</code> keep the kind they are given. <code>ImageColored(img, palette)</code> turns an indexed image into a full-colour one, index <code>i</code> taking entry <code>i + 1</code>, and nothing turns one back. <code>ImageWidth ImageHeight</code>; <code>ImageColor(img, x, y)</code> is the colour, or the index of an indexed image, and stops outside the image. <code>ScribblerImage(sc, img, x, y, w, h)</code> draws a full-colour image scaled to <code>w</code> by <code>h</code>: pixel (dx, dy) of the box takes image pixel <code>(floor(dx * iw / w), floor(dy * ih / h))</code>, each source pixel blended by its alpha, a channel becoming <code>(src * a + dst * (255 - a) + 127) / 255</code>; alpha 0 leaves the buffer as it was, and the buffer pixel&rsquo;s alpha is 255 afterwards. <code>ScribblerIndexed(sc, img, x, y, w, h, palette)</code> is the same draw for an indexed image, index <code>i</code> as entry <code>i + 1</code>; an entry whose alpha is 0 and an index past the end draw nothing. The box is cut to the buffer before any pixel is visited, so a box of any size costs at most the buffer&rsquo;s pixels. <code>ScribblerCanvas(w, h)</code> &rarr; a scribbler with no window on every host: every drawing word and <code>ScribblerSave</code> work on it, the window words return it and do nothing, <code>ScribblerPoll</code> gives no event, <code>ScribblerWait</code> stops the program until <code>ScribblerClose</code> closes the canvas, and gives a Quit after that, as on any closed scribbler, and it is not counted as an open window. A colour that is not a whole number from 0 to 4,294,967,295, a side outside its range, a position outside the image or a format other than <code>&quot;index&quot;</code> stops the program. <code>=</code> compares two images by kind, size and pixels, <code>Print</code> shows <code data-result="S1_7_image_print">Image(8, 4)</code> or <code data-result="S1_7_image_index_print">Image(8, 4, &quot;index&quot;)</code>, and every other existing word stops when handed one. Owned and documented by <a href="machines/scribbler.html">scribbler</a>.</dd>
 <dt>Sound (the buzzer)</dt>
-<dd><code>Sound(freq, ms) NoteOn(ch, freq) NoteOff(ch) SoundQueue(ch, freq, ms) SoundStop(ch) SoundGain(ch, vol) SoundWave(ch, wave)</code>: channels 1&ndash;8, and three note-lifetime models: fire-and-forget pool, held until released, and queued back-to-back sample-accurately. For <code>SoundQueue</code>, freq 0 is a rest, and queueing more than five minutes ahead stops the program; <code>SoundQueued(ch)</code> &rarr; the milliseconds already queued ahead, which is the only way to see that cap coming. <code>SoundWave</code> picks a channel&rsquo;s timbre, sticky like gain: 0 square (default), 1 triangle, 2 sine. A held note re-voices in place; the anonymous pool is square only. Sound never blocks and never fails the program: audible under <code>mill run</code>/<code>mill dap</code>, a silent no-op headless. But bad arguments (channel 0, a negative duration, wave 3) raise even in silence. Owned and documented by <a href="machines/buzzer.html">buzzer</a>.</dd>
+<dd><code>Sound(freq, ms) NoteOn(ch, freq) NoteOff(ch) SoundQueue(ch, freq, ms) SoundStop(ch) SoundGain(ch, vol) SoundWave(ch, wave)</code>: channels 1&ndash;8, and three note-lifetime models: fire-and-forget pool, held until released, and queued back-to-back sample-accurately. For <code>SoundQueue</code>, freq 0 is a rest, and queueing more than five minutes ahead on one channel stops the program with <code>SoundQueue: more than 5 minutes queued ahead on channel {ch}. Queue a long score a part at a time from Tick events</code>, with a sound device or without one; <code>SoundQueued(ch)</code> &rarr; the milliseconds already queued ahead, which is the only way to see that cap coming. <code>SoundWave</code> picks a channel&rsquo;s timbre, sticky like gain: 0 square (default), 1 triangle, 2 sine. A held note re-voices in place, notes already queued keep the wave they were queued with, and the anonymous pool is square only. A held note sounds until <code>NoteOff</code>, <code>SoundStop</code>, a <code>SoundQueue</code> of more than 0 ms on its channel, or the end of the run. <code>NoteOn</code> on a channel holding a note retunes it in place with no new attack; on any other channel it starts a new note, and drops what the channel had queued. A frequency is from 1 to 20000 Hz, and a duration from 0 to 300000 ms; a value outside stops the program with a message that names the range. <code>SoundQueue</code> with a duration of 0 queues nothing and leaves a held note sounding. <code>SoundGain</code> applies to the note sounding and to every note queued on the channel, before it or after it. <code>NoteOff</code> and <code>SoundStop</code> on a held note return at once, and the note fades over about 5 ms. The sound belongs to the run: a run starts silent, with every channel at gain 1 and the square wave, whatever a run before it in the same host left. When <code>Main</code> returns, held notes stop, whether or not a window is still open, and one-off and queued sound plays to its end; the program exits then, at most 100 ms after that end, and at once when there is no sound device. A program that stops does not wait for its sound. Sound never blocks and never fails the program: audible under <code>mill run</code>/<code>mill dap</code>, a silent no-op headless. But bad arguments (channel 0, a negative duration, wave 3) and the five-minute cap stop the program even in silence. Owned and documented by <a href="machines/buzzer.html">buzzer</a>.</dd>
 <dt>Errors</dt>
 <dd><code>Error ( s -- )</code> stops the program with the message and line number; <code>Assert(cond, msg)</code> stops it unless COND is True. Owned and documented by <a href="machines/lineshaft.html">lineshaft</a>.</dd>
 <dt>Stack (concatenative bodies)</dt>
 <dd><code>Dup Drop Swap Over Rot Nip Tuck Depth</code></dd>
 </dl>
+<h3 id="capabilities">10.1 Capabilities</h3>
+<p>A program reaches the world only through the capabilities its run is granted. There are seven: <code>terminal</code>, <code>clock</code>, <code>random</code>, <code>file</code>, <code>net</code>, <code>scribbler</code> and <code>buzzer</code>. The grants come from whoever starts the run and from nowhere else. <code>mill run</code> grants every capability but <code>net</code>, and grants <code>net</code> when <code>--allow-net</code> comes before the program file. A woven program grants what <code>mill weave</code> was told: every capability but <code>net</code>, and <code>net</code> when it was woven with <code>--allow-net</code>. A host grants what its options name (see <a href="hosting.html#grants">Hosting</a>). No program argument and no environment variable changes a grant.</p>
+<p>Every builtin that reaches the world is listed under the one capability it needs, and a builtin not listed needs none. A plain word whose capability is not granted stops the program with <code>WORD needs the CAP capability, which this host did not grant</code>; under <code>mill run</code> and in a woven program the network's message adds <code>Run or weave the program with --allow-net</code>. A guarded word answers instead: one that answers a <code>Result</code> gives <code>Err</code> with the reason <code>CAP IS NOT GRANTED</code>, as in <code>CANNOT READ &#39;notes.txt&#39; (FILE IS NOT GRANTED)</code>, and <code>FileExists</code>, <code>TryWriteFile</code>, <code>TryDeleteFile</code> and <code>TryWriteBytes</code> answer False. <code>NetAllowed</code> needs no capability: it answers whether <code>net</code> is granted. <code>ScribblerSave</code> writes a file, so it needs <code>file</code>, and its path is held inside a file root like any file word&rsquo;s; the scribbler it saves can only come from a word that needs <code>scribbler</code>.</p>
+<table id="capability-table">
+<tr><th>Capability</th><th>Builtins</th></tr>
+<tr><td><code>terminal</code></td><td><code>Print</code> <code>Write</code> <code>Input</code> <code>InputLine</code> <code>InKey</code></td></tr>
+<tr><td><code>clock</code></td><td><code>Clock</code> <code>ClockUtc</code> <code>Ticks</code> <code>Sleep</code></td></tr>
+<tr><td><code>random</code></td><td><code>Rnd</code> <code>Seed</code> <code>Shuffle</code> <code>Sample</code></td></tr>
+<tr><td><code>file</code></td><td><code>ReadFile</code> <code>TryReadFile</code> <code>TryReadLines</code> <code>WriteFile</code> <code>AppendFile</code> <code>TryWriteFile</code> <code>TryAppendFile</code> <code>TryAppendLine</code> <code>FileExists</code> <code>DeleteFile</code> <code>TryDeleteFile</code> <code>BOpen</code> <code>TryBOpen</code> <code>BClose</code> <code>Seek</code> <code>BPos</code> <code>BSize</code> <code>BRead</code> <code>BWrite</code> <code>PutStr</code> <code>GetStr</code> <code>ReadBytes</code> <code>TryReadBytes</code> <code>WriteBytes</code> <code>TryWriteBytes</code> <code>AppendBytes</code> <code>ScribblerSave</code></td></tr>
+<tr><td><code>net</code></td><td><code>TCPConnect</code> <code>TryTcpConnect</code> <code>TryTcpRequest</code> <code>TryTcpSend</code> <code>TryTcpRecv</code> <code>TCPListen</code> <code>TCPAccept</code> <code>TCPSend</code> <code>TCPRecv</code> <code>TCPEof</code> <code>TCPPoll</code> <code>TCPPeer</code> <code>TCPClose</code> <code>TCPSecure</code> <code>TcpSendBytes</code> <code>TcpRecvBytes</code></td></tr>
+<tr><td><code>scribbler</code></td><td><code>ScribblerOpen</code> <code>TryScribblerOpen</code> <code>ScribblerOf</code> <code>ScribblerShut</code> <code>ScribblerPixel</code> <code>ScribblerFill</code> <code>ScribblerText</code> <code>ScribblerGetPixel</code> <code>ScribblerWidth</code> <code>ScribblerHeight</code> <code>ScribblerBlit</code> <code>ScribblerClose</code> <code>ScribblerTitle</code> <code>ScribblerPoll</code> <code>ScribblerWait</code> <code>ScribblerSetInterval</code> <code>ScribblerPlace</code> <code>ScribblerImage</code> <code>ScribblerIndexed</code> <code>ScribblerCanvas</code></td></tr>
+<tr><td><code>buzzer</code></td><td><code>Sound</code> <code>NoteOn</code> <code>NoteOff</code> <code>SoundQueue</code> <code>SoundQueued</code> <code>SoundStop</code> <code>SoundGain</code> <code>SoundWave</code></td></tr>
+</table>
+<p>The guarded words are <code>TryReadFile</code>, <code>TryReadLines</code>, <code>TryWriteFile</code>, <code>TryAppendFile</code>, <code>TryAppendLine</code>, <code>TryDeleteFile</code>, <code>FileExists</code>, <code>TryBOpen</code>, <code>TryReadBytes</code>, <code>TryWriteBytes</code>, <code>TryTcpConnect</code>, <code>TryTcpRequest</code>, <code>TryTcpSend</code>, <code>TryTcpRecv</code> and <code>TryScribblerOpen</code>. Every other listed builtin is plain.</p>
+<p><strong>The file root.</strong> A host may give a run a file root, a folder its file words may not reach outside of. A relative path is then taken against the root, and a path that lands outside it, by <code>..</code>, by an absolute path or through a symbolic link, is refused: a plain word stops with <code>WORD: &#39;path&#39; is outside the file root</code>, and a guarded word answers <code>Err</code> with <code>OUTSIDE THE FILE ROOT</code>, or False. An empty path, and a path the system cannot read as a path, are refused the same way. An absolute path that lands inside the root is allowed. Every folder and file along the path that exists is followed to where its links lead before the check, so a link part way along cannot lead outside. Names compare as the root&rsquo;s volume compares them: where the volume tells case apart, a folder whose name differs from the root&rsquo;s only in case is outside, and where it does not, the root written in another case is the root. Every message and every <code>Err</code> shows the path as the program gave it, and no part of the host&rsquo;s path to the root. <code>mill run</code> and a woven program have no file root, and a relative path is taken against the working directory.</p>
+<p><strong>Certificates.</strong> <code>TCPSecure</code> and <code>TryTcpRequest</code> accept a server&rsquo;s certificate when the system trusts it and its name matches the host. A host may add root certificates of its own to those the system trusts, and a certificate that chains to one is accepted when its name matches too. Nothing turns the check off.</p>
+<h3 id="outside-inputs">10.2 What the mill and the engine read from outside</h3>
+<p>This is every environment variable and every flag the mill and the engine read. Only the mill&rsquo;s grant flag, <code>--allow-net</code>, changes a capability, and nothing here changes how a certificate is checked. Every flag of <code>mill run</code> comes before the program file: the file and everything after it are the program&rsquo;s, and reach <code>Args</code> unchanged. The other verbs take their flags anywhere.</p>
+<table id="outside-inputs-table">
+<tr><th>Name</th><th>Read by</th><th>What it does</th></tr>
+<tr><td><code>--allow-net</code></td><td><code>mill run</code>, <code>mill weave</code></td><td>Grants <code>net</code> to the run, or to the woven program</td></tr>
+<tr><td><code>--no-window</code></td><td><code>mill run</code></td><td>Opens every window hidden</td></tr>
+<tr><td><code>--no-lint</code></td><td>every verb</td><td>Silences the lint&rsquo;s warnings</td></tr>
+<tr><td><code>--lint-verbose</code></td><td>every verb</td><td>Adds the lint&rsquo;s advisory findings</td></tr>
+<tr><td><code>--lib</code></td><td>every verb</td><td>Names a compiled library that <code>Include</code> resolves against</td></tr>
+<tr><td><code>--libsrc</code></td><td>every verb</td><td>Names a library&rsquo;s source folder</td></tr>
+<tr><td><code>--perch</code></td><td><code>mill run</code></td><td>Runs the program for the debugger, connecting back to the port given</td></tr>
+<tr><td><code>-o</code>, <code>--out</code>, <code>--gate</code>, <code>--mode</code>, <code>--sources</code>, <code>--write</code>, <code>--inputs</code>, <code>--debug</code>, <code>--library</code></td><td>the verbs that build</td><td>Where a verb writes and what it builds</td></tr>
+<tr><td><code>--version</code></td><td>the mill</td><td>Prints the mill&rsquo;s version</td></tr>
+<tr><td><code>SHODDYLIB</code></td><td>the mill, the engine&rsquo;s debugger</td><td>The folder the standard machines&rsquo; source is found in</td></tr>
+<tr><td><code>SHODDYLIBBIN</code></td><td>the mill</td><td>The folder the compiled libraries are found in</td></tr>
+<tr><td><code>SHODDY_LINT</code></td><td>the mill</td><td><code>0</code> silences the lint, as <code>--no-lint</code> does</td></tr>
+<tr><td><code>SHODDY_PERCH</code></td><td>a host</td><td>The port a host serves the debugger on</td></tr>
+</table>
 <h2 id="desugaring-summary">11. Desugaring summary</h2>
 <table>
 <thead>
@@ -606,7 +802,7 @@ on both.</p>
 <td><code>e</code> <code>Take x</code></td>
 </tr>
 <tr>
-<td><code>Def f(a As t, ...) As r</code></td>
+<td><code>Def f(a As Type, ...) As Type</code></td>
 <td><code>Def f</code> + implicit <code>Take</code></td>
 </tr>
 <tr>
@@ -644,18 +840,37 @@ on both.</p>
 </tbody>
 </table>
 <h2 id="tail-calls-and-errors">12. Tail calls and errors</h2>
-<p>Tail calls are the language&rsquo;s loop. When a function&rsquo;s
-last act is a call, to itself or to any other <code>Def</code> in the
-program, the mill compiles that call into a jump, so the
-<code>Fact</code>-with-accumulator shape runs in constant stack space
-and so does mutual recursion (two functions calling each other). A call
-into a separately compiled machine stays a call. A recursion that is
-not in tail position costs a frame per level; every launcher gives a
-program a 1 GB stack, reserved rather than committed, which takes
-millions of frames, and past it a stack overflow is still a process
-kill rather than an <code>Error</code>. Runtime errors (stack underflow,
+<p>Tail calls are the language&rsquo;s loop. A call that is the last act
+of a function is in tail position, and every call in tail position is a
+jump. A jump uses no stack, so a loop written as calls runs in constant
+stack space however it is written. The rule holds for a call to the same
+<code>Def</code>, to any other <code>Def</code>, and to a word of a
+compiled machine. It holds for <code>Call</code> and <code>Ifte</code>,
+which jump to the function they chose. It holds for the last act of a
+lambda and of a quotation.</p>
+<p>The tail positions are the last act of a <code>Def</code>, of each
+branch of an <code>If</code>, of each arm of a <code>Select Case</code>,
+and of a body after its <code>Let</code> and <code>Where</code> lines.</p>
+<p>A call whose result is used afterwards, as in
+<code>1 + F(n - 1)</code>, is not a jump. It is an ordinary call and
+costs a frame for each level. On the desktop engine 2,500,000 calls may
+wait for a result at once, or fewer when the program&rsquo;s 1 GB stack
+fills first. Past that the program stops with
+<code>the calls went too deep</code>. Runtime errors (stack underflow,
 type mismatch, unknown word, division by zero) stop the program with a
 message and a source line number.</p>
+<p id="limits">A limit is the engine&rsquo;s own. This table gives each
+one for the desktop engine.</p>
+<table>
+<thead>
+<tr><th>Limit</th><th>Desktop engine</th><th>Past it</th></tr>
+</thead>
+<tbody>
+<tr><td>Calls waiting for a result at once</td><td>2,500,000, or fewer
+when the 1 GB stack fills first</td><td>The program stops with
+<code>the calls went too deep</code>.</td></tr>
+</tbody>
+</table>
 <h2 id="include-and-the-standard-library">13. Include and the standard library</h2>
 <p><code>Include &quot;FILE.SHODDY&quot;</code> at the left margin
 splices another source file in at that point, once per file however
@@ -708,7 +923,8 @@ first the namespace the use site is itself written in (a file&rsquo;s
 own names come first, so qualifying two files that share a helper name
 breaks neither), then an exact declaration, then a unique namespaced
 name. Only a real collision between two namespaces forces you to
-choose, and the error names both candidates. (This chooses which
+choose: the word as written is unknown, and the message names each
+namespace that declares it and the <code>In</code> that chooses one. (This chooses which
 <em>declaration</em> a name refers to. What a word means when local
 bindings, Defs, builtins, and accessors all compete is the separate
 chain described on the <a href="build.html#testing">Toolchain
@@ -752,7 +968,10 @@ either.</li>
 twice is an error that names the earlier file and line. And a
 <code>Def</code> whose name is a builtin is refused, because a Def
 outranks a builtin everywhere in the program. Write <code>Redef</code>
-in place of <code>Def</code> when the override is deliberate.</p>
+in place of <code>Def</code> when the override is deliberate.
+<code>Redef</code> applies only to a builtin, and the duplicate check
+still applies to it. A machine constant may not use a builtin the machine
+replaces with <code>Redef</code>.</p>
 <p>The standard library is written in Shoddy itself:</p>
 <ul>
 <li><strong>seq.shoddy</strong>: the Fold/Map companions,
@@ -883,11 +1102,10 @@ RxQuote</code>, with <code>RxNoOpts</code>/<code>RxFoldOpts</code> for
 ASCII folding, dot-all and multiline. The price of the guarantee,
 refused <em>by name</em> at its offset: no backreferences, no
 lookaround, no atomic or possessive forms, no named groups, no scoped
-inline flags. The domain is UTF-16 code units classed as ASCII, so a NUL
-is an ordinary literal that <code>FromCodes</code> can build and
-<code>\0</code> matches; semantics are leftmost-first (Perl), not
+inline flags. The domain is Unicode code points classed as ASCII, so a
+NUL is an ordinary literal that <code>\0</code> matches; semantics are leftmost-first (Perl), not
 leftmost-longest (POSIX). A counted repetition compiles by duplication,
-so <code>RxMaxCode()</code> caps the program at 2000 instructions and
+so <code data-case="S1_7_rx_max_code">RxMaxCode()</code> caps the program at <span data-result="S1_7_rx_max_code">2000</span> instructions and
 refuses past it at parse time. Includes nothing: every word it needs is
 a builtin.</li>
 <li><strong>bool.shoddy</strong>: the binary layer, and the
@@ -932,7 +1150,7 @@ bit</strong> of a row index. Reading external text answers the
 language&rsquo;s <code>Result</code> (<code>BoolFromBase</code>,
 <code>BoolFromBcd</code>), and an absent bit answers <code>Option</code>
 (<code>BoolLowBit</code>, <code>BoolHighBit</code>); no
-&minus;1 sentinel anywhere. <code>BoolMaxVars()</code> = 12 is a hard
+&minus;1 sentinel anywhere. <code data-case="S1_7_bool_max_vars">BoolMaxVars()</code> = <span data-result="S1_7_bool_max_vars">12</span> is a hard
 refusal, since a 2<sup>16</sup>-row table is not a slow answer but a
 hang. Includes <code>seq</code>, <code>sinq</code> and
 <code>str</code>.</li>
@@ -1021,18 +1239,20 @@ duplicate. Reading is a guard pair: <code>JsonParse</code> stops the
 program on bad input; <code>JsonRead</code> is total and returns
 <code>JOk</code> or <code>JErr(why, at)</code> with the 1-based offset,
 which is how a program survives input it did not write. The character
-scanners are self-tail-recursive, so they compile to loops and a long
-document costs no stack. Value/array/object recursion is mutual, and
-therefore bounded by a depth limit, 200 by default. Numbers are
+scanners call themselves in tail position, so each call is a jump and a
+long document costs no stack. Value/array/object recursion is not in
+tail position, so it is bounded by a depth limit, 200 by default. Numbers are
 validated against the JSON grammar before <code>Val</code> sees them,
-since <code>Val</code> is <code>strtod</code> and far laxer.
+since <code>Val</code> reads Shoddy's own number form, which allows what
+JSON does not, such as <code>+1</code> and <code>.5</code>. A number past the
+largest Number, such as <code>1e999</code>, is a <code>JErr</code>.
 <code>JsonRead JsonReadDepth JsonParse JsonLoad   JsonText JsonPretty
 JsonSave JsonEscape JsonCanonical   JGet JGetOr JHas JNth JPath JPathOr
 JKeys JCount JEqual IsJNull   JStrOr JNumOr JBoolOr JPut JDel JNumList
-JStrList IsFinite</code>. Known limits: <code>Str</code> gives ten
-significant digits, so arbitrary doubles do not round-trip bit-exactly;
-a string cannot carry NUL, since <code>Chr(0)</code> is the empty
-string, so <code> </code> is a <code>JErr</code>; duplicate keys
+JStrList</code>. A <code>&#92;u0000</code> escape reads as the NUL character, which is one
+character: <code data-case="S1_7_chr_zero">Len(Chr(0))</code> is <span data-result="S1_7_chr_zero">1</span>.
+A surrogate pair of escapes reads as the one character it stands for, and a
+surrogate escape on its own is a <code>JErr</code>. Known limits: duplicate keys
 collapse with the last value winning; and documents compare by their
 contents with <code>=</code>, or with <code>JEqual</code> when member
 order should not matter. Includes <code>seq</code>, <code>dict</code>,
@@ -1050,10 +1270,10 @@ element. <code>XmlRead</code> is total
 <code>XmlParse</code> stops the program on bad input. The five
 predefined entities and numeric references only. The doctype internal
 subset is deliberately not read, which is also what makes the
-billion-laughs expansion attack impossible. Numeric references decode to
-their <strong>UTF-8 bytes</strong>, because <code>ReadFile</code> is one
-byte to one character and a literal character in the file already is
-those bytes. <code>XmlPretty</code> refuses to re-indent mixed content
+billion-laughs expansion attack impossible. Numeric references decode to the
+character they name, the same string <code>ReadFile</code> gives for the
+character written literally, and a reference to a code point XML does not
+allow is refused. <code>XmlPretty</code> refuses to re-indent mixed content
 or anything holding CDATA. Namespaces are carried literally, not
 resolved. Includes <code>seq</code>, <code>dict</code>,
 <code>sinq</code> and <code>str</code>.</li>
@@ -1276,7 +1496,7 @@ per-epoch shuffle; <code>Seed</code> once for reproducible runs.
 Classroom scale. Includes <code>seq</code>, <code>matrix</code>,
 <code>random</code>, <code>file</code> and <code>recio</code>.</li>
 <li><strong>clock.shoddy</strong>: timing over the
-<code>Ticks</code>/<code>Sleep</code>/<code>Clock</code> builtins:
+<code>Ticks</code>, <code>Sleep</code>, <code>Clock</code> and <code>ClockUtc</code> builtins:
 monotonic measuring (<code>Elapsed TimeIt SleepUntil</code>) and
 wall-clock stamping (<code>Stamp StampDate StampTime DateOf
 TimeOf</code>, ISO-8601 shapes) plus <code>FormatDuration</code>, and
@@ -1414,8 +1634,13 @@ and shapes over the one pixel primitive: <code>DrawHLine DrawVLine
 DrawLine</code> (Bresenham) <code>DrawRect FillRect DrawCircle
 FillCircle</code> (midpoint) <code>DrawPolyline DrawPolygon</code>
 (<code>Type Point</code>) <code>FloodFill</code> (scanline, worklist;
-no recursion depth). Every drawing word returns the scribbler.
-Includes <code>seq</code>.shoddy and clock.shoddy.</li>
+no recursion depth), with <code>CheckColor IsWholeEnd</code> beneath them.
+Every drawing word returns the scribbler, leaves out the pixels outside the
+window, and stops on a colour channel outside 0 to 255 even when it draws
+nothing. A width or height of 0 or less draws nothing, a line end that is
+not a whole number stops the program, and so does a frame rate of 0 or
+less.
+Includes <code>seq</code>.shoddy.</li>
 <li><strong>turtle.shoddy</strong>: purely functional turtle
 graphics drawing into a scribbler: <code>Type Turtle</code> threaded
 through <code>NewTurtle Home Blit Close Title Forward Back TurnLeft
@@ -1436,7 +1661,8 @@ numbers, and a GW-BASIC-subset MML player (MML is a tiny text
 notation for tunes) over the sound builtins (<code>Sound NoteOn
 NoteOff SoundQueue SoundStop SoundGain SoundWave</code>, channels
 1&ndash;8; audible under <code>mill run</code>/<code>mill dap</code>, a
-silent no-op headless; bad arguments raise even in silence).
+silent no-op headless; bad arguments and more than five minutes queued
+ahead stop the program even in silence).
 <code>Type BuzzerNote</code> (<code>FreqHz</code>/<code>Ms</code>; 0 =
 rest), <code>WaveSquare WaveTriangle WaveSine</code> (names for
 <code>SoundWave</code>&rsquo;s argument), <code>MidiFreq NoteMidi
@@ -1454,7 +1680,7 @@ WaitRecv RecvAll Request HttpGet</code>, their Bytes twins
 <code>SendBytes RecvBytes WaitRecvBytes RecvAllBytes RequestBytes</code>,
 server <code>Listen ListenOn
 Accept WaitAccept Serve1</code>, either end <code>Ready Eof Peer
-Close</code>. Handles are Numbers, shared with the 16-handle file table.
+Close</code>. Handles are Numbers, like file handles.
 Include it under a namespace
 (<code>Include &quot;net.shoddy&quot; As Sock</code>) only if the
 same program also includes <a href="machines/turtle.html">turtle</a>,
@@ -1558,7 +1784,7 @@ linter checks call sites against the declared arity (see
 <li><strong>Why no sigils?</strong> <code>a%</code>/<code>a#</code> were
 the type system of a language without declarations. <code>As</code>
 types make them a second, contradictable spelling of the same fact, and
-no sigil exists for <code>List Of t</code> or a generic return.
+no sigil exists for <code>List Of Any t</code> or a generic return.
 <code>!</code> (mutation, in the Scheme/Ruby reading) is banned by
 semantics; reserving it is the most purely functional decision
 available.</li>

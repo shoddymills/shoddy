@@ -64,16 +64,21 @@ public class StringCodeTests
         => Assert.Contains("CODEAT: position 1 is past the end of a 0-character string",
                            Fails("Print(CodeAt(\"\", 1))"));
 
-    // ---- FROMCODES refuses what CHR would wrap --------------------------
+    // ---- FROMCODES refuses what is not a code point ---------------------
 
     [Fact]
-    public void FromCodesAbove65535WouldWrapAndIsRefused()
-        => Assert.Contains("FROMCODES: code 65536 is outside 0 to 65535",
-                           Fails("Print(FromCodes(ToArray({ 65, 65536 })))"));
+    public void FromCodesAboveTheLastCodePointIsRefused()
+        => Assert.Contains("FROMCODES: 1114112 is not a Unicode code point",
+                           Fails("Print(FromCodes(ToArray({ 65, 1114112 })))"));
+
+    [Fact]
+    public void FromCodesOfASurrogateIsRefused()
+        => Assert.Contains("FROMCODES: 55296 is not a Unicode code point",
+                           Fails("Print(FromCodes(ToArray({ 55296 })))"));
 
     [Fact]
     public void FromCodesBelowZeroIsRefused()
-        => Assert.Contains("FROMCODES: code -1 is outside 0 to 65535",
+        => Assert.Contains("FROMCODES: -1 is not a Unicode code point",
                            Fails("Print(FromCodes(ToArray({ 0 - 1 })))"));
 
     [Fact]
@@ -129,18 +134,16 @@ public class StringCodeTests
     // ---- the identities, at the level where NUL can be written ----------
 
     [Fact]
-    public void TheRoundTripIsExactThroughANulChrCannotBuild()
+    public void TheRoundTripIsExactThroughANul()
     {
-        // Chr(0) is "" because NUL ends a C string, so a Map over Chr
-        // silently loses the character and the round trip is only nearly
-        // exact. FromCodes appends a real NUL, which is the whole reason
-        // it exists as a word rather than as a machine Def.
-        Assert.Equal("3\nArray(72, 0, 73)\nTrue\n\n", Runs(
+        // FromCodes and Chr both build the NUL character, so the round
+        // trip through Codes is exact.
+        Assert.Equal("3\nArray(72, 0, 73)\nTrue\n1\n", Runs(
             "Let s = FromCodes(ToArray({ 72, 0, 73 }))",
             "Print(Len(s))",
             "Print(Codes(s))",
             "Print(Codes(s) = ToArray({ 72, 0, 73 }))",
-            "Print(Chr(0))"));
+            "Print(Len(Chr(0)))"));
     }
 
     [Fact]

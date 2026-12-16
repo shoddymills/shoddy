@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Build / run the tally mill (Windows).
-# Unix users: use build.sh (same commands).
+# Build / run the tally mill.
 #
 #   ./build.ps1 run [SPEC]       read the spec, print the report, show the chart
 #   ./build.ps1 capture [SPEC]   the same, with nothing on screen - the PNG is the output
@@ -11,7 +10,7 @@
 # EVERY TARGET RUNS FROM THIS DIRECTORY, which is how every other mill
 # works and what makes tally usable by somebody sitting in this folder.
 # SPEC defaults to files/grades.spec and a SPEC you name resolves the
-# same way, so .\build.ps1 run files\marks.spec does what it reads like
+# same way, so ./build.ps1 run files/marks.spec does what it reads like
 # from here.
 #
 # Paths INSIDE a spec - data.file, window.capture - are resolved by

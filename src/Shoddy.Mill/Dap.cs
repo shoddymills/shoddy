@@ -14,7 +14,8 @@ namespace Shoddy.Mill;
 /// The debugger's two processes, as the full mill provides them. The
 /// protocol server itself lives in Shoddy.Perch, transport-parameterized
 /// (D5); this is the mill-only half: the transports, program compilation
-/// with debug instrumentation (Weaver.BuildDebug), lint-before-launch,
+/// with debug instrumentation (Weaver.BuildDebug), lint and type check
+/// before launch,
 /// and the scribbler-window wait.
 ///
 ///   mill dap                     the adapter, for an editor: the protocol
@@ -90,19 +91,38 @@ public static class DapServer
             // program steps into every machine it calls, and a
             // breakpoint in a machine's source binds.
             MachineSet machines = MachineSet.Default(debug: true);
-            List<Line> lines = Lexer.ReadProgram(program, (p, q) => MachineResolve.Resolve(machines, p, q));
-            var prog = new ShoddyProgram();
-            machines.SeedInto(prog);
-            ShoddyProgram parsed = Parser.Parse(lines, prog);
+            List<Line> lines;
+            ShoddyProgram parsed;
+            try
+            {
+                lines = Lexer.ReadProgram(program, (p, q) => MachineResolve.Resolve(machines, p, q));
+                var prog = new ShoddyProgram();
+                machines.SeedInto(prog);
+                parsed = Parser.Parse(lines, prog);
+            }
+            catch (ShoddyError e) when (e.Line > 0)
+            {
+                // A refusal before the checker, placed as mill check
+                // places it. One with no line (the program itself cannot
+                // be opened) has no place to give.
+                TypeMessage m = MillVerbs.Placed(e, Path.GetFullPath(program));
+                throw new ShoddyError(m.Line, m.File, m.Text) { Col = m.Col };
+            }
             // And lint it, for the unknown words the weave would
             // otherwise turn into a runtime failure at whatever line
             // happened to reach them — a debugger that launches a
             // program the runner rejects is the wrong way round.
             Lint.Result lint = Lint.Run(parsed, lines);
-            if (lint.UnknownWords.Count > 0)
+            // And check it: a program the build refuses is not launched.
+            // The editor shows the launch error, so it names the first of
+            // the problems a build would print; mill check lists them all.
+            List<TypeMessage> ms = TypeChecker.Problems(parsed, lint, program);
+            if (ms.Count > 0)
             {
-                (string msg, string? f, int ln) = lint.UnknownWords[0];
-                throw new ShoddyError(ln, f, msg);
+                TypeMessage m = ms[0];
+                throw new ShoddyError(m.Line, m.File, ms.Count == 1
+                    ? m.Text
+                    : $"{m.Text} (and {ms.Count - 1} more: mill check lists them)") { Col = m.Col };
             }
             // The build carries the evaluator too: the Debug Console,
             // watches, hovers, breakpoint conditions, logpoint messages

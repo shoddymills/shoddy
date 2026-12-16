@@ -1,6 +1,6 @@
 # tally spec - the shape of the final marks, and who sat where
 #
-#     ./build.sh capture files/marks.spec
+#     ./build.ps1 capture files/marks.spec
 #
 # Paths are relative to the directory the mill is run from; both build
 # wrappers run from this mill's folder, so files/... names what sits

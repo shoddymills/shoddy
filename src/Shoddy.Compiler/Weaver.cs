@@ -27,8 +27,14 @@ public static class Weaver
                                         bool debug = false,
                                         IReadOnlyList<MachineInfo>? deps = null,
                                         string? ownFile = null,
-                                        string? dbgSourceDir = null) =>
-        new CodeGen(prog, machineClass, debug, deps, ownFile, dbgSourceDir).Generate();
+                                        string? dbgSourceDir = null,
+                                        bool allowNet = false) =>
+        new CodeGen(prog, machineClass, debug, deps, ownFile, dbgSourceDir, allowNet: allowNet).Generate();
+
+    /// <summary>The woven program's Run that takes its grants.</summary>
+    static MethodInfo RunWithGrants(Assembly asm) =>
+        asm.GetType("Woven")!.GetMethod("Run",
+            new[] { typeof(TextWriter), typeof(TextReader), typeof(string[]), typeof(Grants) })!;
 
     /// <summary>Compile a debug-instrumented (perch) build to memory and
     /// return its Run entry point, which takes the program's output,
@@ -57,16 +63,18 @@ public static class Weaver
             image = pe.ToArray();
         }
         Assembly asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(image));
-        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run")!;
+        MethodInfo run = RunWithGrants(asm);
         return new DebugBuild(prog, machines ?? Array.Empty<MachineInfo>(), image,
             gen.DefMembers, gen.TypeMembers,
-            (o, i, args) => (int)run.Invoke(null, new object?[] { o, i, args })!);
+            (o, i, args) => (int)run.Invoke(null, new object?[] { o, i, args, Grants.Process })!);
     }
 
     /// <summary>Compile to memory and run immediately: the `mill run`
-    /// path. Returns the program's exit code.</summary>
+    /// path, with the grants given, or the process's when none are.
+    /// Returns the program's exit code.</summary>
     public static int Execute(ShoddyProgram prog, IReadOnlyList<MachineInfo>? machines,
-                              TextWriter output, TextReader input, string[]? args = null)
+                              TextWriter output, TextReader input, string[]? args = null,
+                              Grants? grants = null)
     {
         using var pe = new MemoryStream();
         // Unique name: repeated in-process runs must not collide.
@@ -76,8 +84,9 @@ public static class Weaver
         // Libraries were Assembly.LoadFrom'd while reading manifests, which
         // lands them in the default context — references resolve by name.
         Assembly asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(pe);
-        MethodInfo run = asm.GetType("Woven")!.GetMethod("Run")!;
-        return (int)run.Invoke(null, new object?[] { output, input, args ?? Array.Empty<string>() })!;
+        MethodInfo run = RunWithGrants(asm);
+        return (int)run.Invoke(null, new object?[]
+            { output, input, args ?? Array.Empty<string>(), grants ?? Grants.Process })!;
     }
 
     /// <summary>The distinct compiled assemblies behind a set of machines:
@@ -102,13 +111,14 @@ public static class Weaver
     /// Truncating under that reader is an MSB3246 "bad image" in its
     /// build.</summary>
     public static void Weave(ShoddyProgram prog, string outDll,
-                             IReadOnlyList<MachineInfo>? machines = null)
+                             IReadOnlyList<MachineInfo>? machines = null,
+                             bool allowNet = false)
     {
         string outDir = Path.GetDirectoryName(Path.GetFullPath(outDll))!;
         Directory.CreateDirectory(outDir);
         using (var pe = new MemoryStream())
         {
-            Compile(GenerateSource(prog), pe, OutputKind.ConsoleApplication, machines,
+            Compile(GenerateSource(prog, allowNet: allowNet), pe, OutputKind.ConsoleApplication, machines,
                     Path.GetFileNameWithoutExtension(outDll));
             Publish(outDll, pe.ToArray());
         }

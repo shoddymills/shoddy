@@ -1,6 +1,5 @@
 #!/usr/bin/env pwsh
-# Run the spirograph (Windows).
-# Unix users: use build.sh (same commands).
+# Run the spirograph.
 #
 #   ./build.ps1          draw the spiral in a window
 #   ./build.ps1 run      same as above
@@ -17,11 +16,6 @@
 # one does NOT source scripts/shoddy-mill-common.ps1 the way a mill's build.ps1
 # does: mill-common assumes the repository layout, and a tutorial meant to
 # be copied out of the tree cannot.
-#
-# This twin was missing. build.ps1 at the root refuses a mill that has only
-# one of the pair, and nothing made the same check for tutorials, so spiro
-# shipped a .sh alone - on a Windows machine, where the .ps1 is the half
-# that actually gets run.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Command = 'run'

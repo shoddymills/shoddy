@@ -3,7 +3,7 @@
 //   node scripts/verify-suites.js
 //
 // Every tst/*.shoddy must be named by scripts/suites.mjs - CORE_SUITES,
-// MACHINE_SUITES or DEDICATED, all of which build.ps1/build.sh run - or
+// MACHINE_SUITES or DEDICATED, all of which build.ps1 runs - or
 // sit in TST_EXCLUSIONS with its reason written down. Both directions are
 // checked: a listed suite whose file is gone is as much a lie as a file no
 // list runs. This check exists because suites keep falling out of
@@ -11,13 +11,11 @@
 // seedterminaltest again in 2026 - and a suite that stops being run proves
 // nothing while looking like it does.
 //
-// The mills need no roster: build.ps1/build.sh walk every directory under
-// mills/ and run its own build script's `test` verb, so a new mill cannot
-// fall out of a list that does not exist. What CAN still go wrong is a
-// mill shipping only one of its build-script twins - the walk runs
-// build.ps1 on Windows and build.sh everywhere else, so a mill with one
-// twin is a mill that fails for half the maintainers. That is checked
-// here.
+// The mills need no roster: build.ps1 walks every directory under mills/
+// and runs its own build.ps1's `test` verb, so a new mill cannot fall out
+// of a list that does not exist. What CAN still go wrong is a mill
+// directory with no build.ps1, which the walk cannot test. That is
+// checked here.
 
 const fs = require("fs");
 const path = require("path");
@@ -58,22 +56,18 @@ const root = path.resolve(__dirname, "..");
       bad++;
     }
 
-  // Both twins, or the suite passes on one platform and not the other.
+  // Every mill directory carries a build.ps1, or the suite walk cannot test it.
   const millsDir = path.join(root, "mills");
   const onDisk = fs.readdirSync(millsDir, { withFileTypes: true })
     .filter(e => e.isDirectory())
-    .map(e => e.name)
-    .filter(n => fs.existsSync(path.join(millsDir, n, "build.ps1"))
-              || fs.existsSync(path.join(millsDir, n, "build.sh")));
+    .map(e => e.name);
 
   for (const m of onDisk)
-    for (const twin of ["build.ps1", "build.sh"])
-      if (!fs.existsSync(path.join(millsDir, m, twin))) {
-        console.log("mills/" + m + "/" + twin + " is missing — the suite walk runs "
-          + "build.ps1 on Windows and build.sh elsewhere, so this mill is "
-          + "unprovable on one of them");
-        bad++;
-      }
+    if (!fs.existsSync(path.join(millsDir, m, "build.ps1"))) {
+      console.log("mills/" + m + "/build.ps1 is missing — the suite walk in "
+        + "build.ps1 runs every mill's build.ps1 test, so this mill is unprovable");
+      bad++;
+    }
 
   console.log(bad === 0
     ? "ALL SUITES AND MILLS ACCOUNTED FOR"

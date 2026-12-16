@@ -9,8 +9,8 @@ name: Release
 # THE TAG IS THE VERSION. Nothing in the repository records a release
 # number: Directory.Build.props and vscode-shoddy/package.json carry
 # development defaults. The version reaches the binaries as an argument to
-# the same verbs CI and `build prove` run - `build.sh all X.Y.Z` stages and
-# packages at X.Y.Z, `hosts/mcp/build.sh publish X.Y.Z` publishes at it -
+# the same verbs CI and `build prove` run - `build.ps1 all X.Y.Z` stages and
+# packages at X.Y.Z, `hosts/mcp/build.ps1 publish X.Y.Z` publishes at it -
 # so there is no stamping step here that nothing else exercises, no
 # version-bump commit, no release branch, and nothing to merge back.
 #
@@ -20,10 +20,12 @@ name: Release
 # runs both on every push, at a throwaway version.
 #
 # The staged mill is framework-dependent and carries every RID's natives
-# (see build.sh `stage`), so a package built here on Linux is the same
+# (see build.ps1 `stage`), so a package built here on Linux is the same
 # artifact as one built on Windows. The unix sparky archives are cut on
 # hosts/mcp's publish, on this Linux runner, which is load-bearing: the
 # executable bit only survives a tar made on a filesystem that has one.
+#
+# Every step runs in PowerShell 7 (pwsh), as every build script does.
 on:
   push:
     tags: ['v*']
@@ -41,6 +43,10 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -56,19 +62,23 @@ jobs:
       # stamped into a binary and printed on an archive.
       - name: Read the version from the tag
         id: ver
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            version='${{ github.event.inputs.version }}'
-            tag="v$version"
-          else
-            tag="${GITHUB_REF#refs/tags/}"
-            version="${tag#v}"
-          fi
-          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
-            echo "the tag '$tag' does not carry an exact X.Y.Z version"; exit 1; }
-          echo "tag=$tag"         >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building $tag"
+          if ($env:INPUT_VERSION) {
+            $version = $env:INPUT_VERSION
+            $tag = "v$version"
+          } else {
+            $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
+            $version = $tag -replace '^v', ''
+          }
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            Write-Host "the tag '$tag' does not carry an exact X.Y.Z version"
+            exit 1
+          }
+          "tag=$tag"         | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building $tag"
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -78,7 +88,7 @@ jobs:
         with:
           node-version: '22'
 
-      # Exactly the vsce CI packages with: build.sh's VSCE_VERSION.
+      # Exactly the vsce CI packages with: build.ps1's $VsceVersion.
       - name: Install vsce
         run: npm install -g @vscode/vsce@3.2.1
 
@@ -88,7 +98,7 @@ jobs:
       # mill reports it and the package is named for it, which the vsix
       # verb asserts. A red test stops everything with nothing published.
       - name: Build, test, package
-        run: ./build.sh all ${{ steps.ver.outputs.version }}
+        run: ./build.ps1 all ${{ steps.ver.outputs.version }}
 
       # The MCP lane ships beside the extension: sparky as a
       # self-contained single-file binary per OS, so a user needs
@@ -97,7 +107,7 @@ jobs:
       # a binary the fold or the protocol would fail.
       - name: Test the MCP lane
         working-directory: hosts/mcp
-        run: ./build.sh test
+        run: ./build.ps1 test
 
       # Published at the tag's version. The executable bit only survives
       # a tar made on a filesystem that has one, which is why this runner
@@ -105,44 +115,45 @@ jobs:
       # linux binary and checks it reports this version.
       - name: Publish sparky binaries
         working-directory: hosts/mcp
-        run: ./build.sh publish ${{ steps.ver.outputs.version }}
+        run: ./build.ps1 publish ${{ steps.ver.outputs.version }}
 
       # Hand-written notes win. scripts/shoddy-ship.ps1 refuses to tag without
       # them, so the fallback here is for a tag pushed by hand: never
       # empty, and never worth linking to.
       - name: Compose release notes
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          COMPARE: ${{ github.server_url }}/${{ github.repository }}/compare
         run: |
-          TAG='${{ steps.ver.outputs.tag }}'
-          if [ -f "release-notes/$TAG.md" ]; then
-            echo "Using checked-in notes: release-notes/$TAG.md"
-            cp "release-notes/$TAG.md" NOTES.md
-          else
-            echo "::warning::No release-notes/$TAG.md in the tagged commit; generating from history."
-            PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
-            if [ -n "$PREV" ]; then RANGE="$PREV..$TAG"; else RANGE="$TAG"; fi
-            {
-              echo '## Changes'
-              echo
-              git log --no-merges --format='- %s' "$RANGE" || echo '- Maintenance release.'
-              if [ -n "$PREV" ]; then
-                echo
-                echo "**Full changelog**: ${{ github.server_url }}/${{ github.repository }}/compare/$PREV...$TAG"
-              fi
-            } > NOTES.md
-          fi
-          echo '--- release body ---'
-          cat NOTES.md
+          $notes = "release-notes/$env:TAG.md"
+          if (Test-Path $notes) {
+            Write-Host "Using checked-in notes: $notes"
+            Copy-Item $notes NOTES.md
+          } else {
+            Write-Host "::warning::No $notes in the tagged commit; generating from history."
+            $prev = git describe --tags --abbrev=0 "$env:TAG^" 2>$null
+            if ($LASTEXITCODE -ne 0) { $prev = '' }
+            $range = if ($prev) { "$prev..$env:TAG" } else { $env:TAG }
+            $log = @(git log --no-merges --format='- %s' $range)
+            if ($LASTEXITCODE -ne 0 -or $log.Count -eq 0) { $log = @('- Maintenance release.') }
+            $body = @('## Changes', '') + $log
+            if ($prev) { $body += @('', "**Full changelog**: $env:COMPARE/$prev...$env:TAG") }
+            $body | Set-Content NOTES.md
+          }
+          Write-Host '--- release body ---'
+          Get-Content NOTES.md
+          exit 0
 
       - name: Publish the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          gh release create "${{ steps.ver.outputs.tag }}" \
-            "vscode-shoddy/vscode-shoddy-${{ steps.ver.outputs.version }}.vsix" \
-            artifacts/publish/sparky-* \
-            --title "${{ steps.ver.outputs.tag }}" \
-            --notes-file NOTES.md
+          $archives = @(Get-ChildItem artifacts/publish/sparky-* | ForEach-Object FullName)
+          gh release create $env:TAG "vscode-shoddy/vscode-shoddy-$env:VERSION.vsix" @archives `
+            --title $env:TAG --notes-file NOTES.md
 
       # The repo home's Deployments sidebar is where a passer-by sees what
       # this repository puts into the world - Pages lists the docs site
@@ -155,12 +166,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          id=$(gh api "repos/${{ github.repository }}/deployments" \
-            -f ref="${{ steps.ver.outputs.tag }}" -f environment=sparky \
-            -f description="sparky - the reckoner as an MCP server, one self-contained executable per OS" \
-            -F auto_merge=false -f "required_contexts[]" --jq .id)
-          gh api "repos/${{ github.repository }}/deployments/$id/statuses" \
-            -f state=success \
-            -f environment_url="https://github.com/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}" \
-            -f description="${{ steps.ver.outputs.tag }}"
+          $id = gh api "repos/$env:REPO/deployments" `
+            -f "ref=$env:TAG" -f environment=sparky `
+            -f "description=sparky - the reckoner as an MCP server, one self-contained executable per OS" `
+            -F auto_merge=false -f "required_contexts[]" --jq .id
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh api "repos/$env:REPO/deployments/$id/statuses" `
+            -f state=success `
+            -f "environment_url=https://github.com/$env:REPO/releases/tag/$env:TAG" `
+            -f "description=$env:TAG"

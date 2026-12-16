@@ -23,6 +23,13 @@ public sealed class ShoddyMachineAttribute : Attribute
     /// <summary>The source file the machine was woven from, by name:
     /// seq.shoddy. What a program writes in an Include to reach it.</summary>
     public string Source { get; }
+
+    /// <summary>The manifest carries types: each word's on its
+    /// <see cref="ShoddyDefAttribute"/>, each field's on its
+    /// <see cref="ShoddyTypeAttribute"/>. A machine woven before the type
+    /// checker has none, and a program that includes it is refused.</summary>
+    public bool Typed { get; set; }
+
     public ShoddyMachineAttribute(string source) => Source = source;
 }
 
@@ -38,6 +45,11 @@ public sealed class ShoddyDefAttribute : Attribute
     /// word are skipped, not guessed.</summary>
     public int Pops { get; set; } = -1;
     public int Pushes { get; set; } = -1;
+
+    /// <summary>The word's type as the checker found it, a stack effect
+    /// such as <c>[ List Of Any t1 -- Number ]</c>; empty when the checker
+    /// could not type it.</summary>
+    public string Type { get; set; } = "";
 
     public ShoddyDefAttribute(string name, string method) { Name = name; Method = method; }
 }
@@ -64,6 +76,15 @@ public sealed class ShoddyTypeAttribute : Attribute
     public string Field { get; }
     public string[] Fields { get; }
     public string[] FDisp { get; }
+
+    /// <summary>Each field's annotation, in the form a manifest writes a
+    /// type; empty for a field that carries none.</summary>
+    public string[] FieldTypes { get; set; } = Array.Empty<string>();
+
+    /// <summary>The sum type this constructor belongs to, folded, and
+    /// as declared; empty for a record declared on its own.</summary>
+    public string Union { get; set; } = "";
+    public string UnionDisp { get; set; } = "";
 
     public ShoddyTypeAttribute(string name, string disp, string field,
                                string[] fields, string[] fdisp)

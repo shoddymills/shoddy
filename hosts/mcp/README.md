@@ -94,6 +94,7 @@ the grounding prompt for anywhere without a server to ask.
 Two lines on stdin check it without any client at all:
 
 ```sh
+mkdir -p /tmp/sparky
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"eval","arguments":{"lines":["{ 12500 13100 11900 } MEAN"]}}}' \

@@ -92,9 +92,23 @@ public class PerchLaunchTests
     public void InKeyReadsTheKeyboard(bool inRepo)
     {
         string dir = Folder(inRepo);
+        // InKey never waits, and the keys reach the program through a pump
+        // thread: on a loaded runner the first call can come before "qz"
+        // has arrived, and answer "". So the program waits for each key
+        // itself, as a real key-driven program does. It cannot spin
+        // forever: once the input ends InKey answers Chr(4), never "".
         string prog = Program(dir, "keys.shoddy", """
+            Def NextKey() As String
+                Let k = InKey()
+                If k = "" Then
+                    NextKey()
+                Else
+                    k
+
             Def Main()
-                Print("[" & InKey() & InKey() & "]")
+                Let a = NextKey()
+                Let b = NextKey()
+                Print("[" & a & b & "]")
             """);
 
         using var s = PerchSession.Start(dir, prog, stdin: "qz");

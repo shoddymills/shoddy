@@ -31,6 +31,16 @@ namespace Shoddy.Tests;
 ///
 /// The fix is to have BOTH reads already in flight before blocking on
 /// either, so neither pipe can fill while the other is being drained.
+///
+/// The second way to wait on a pipe that never closes: `dotnet build`,
+/// `run` and `pack` start helpers that outlive the command (reused
+/// MSBuild worker nodes, the MSBuild server, the compiler server), and
+/// they inherit its stdout and stderr. The command exits, but its pipes
+/// stay open until the last helper does, and a reused MSBuild node idles
+/// for fifteen minutes first. Each ProofTests build sat out exactly that
+/// timeout, 1h50m of a 2h CI run, every one of them passing. So no child
+/// started here leaves a build helper behind. A caller that sets one of
+/// these variables itself keeps its own value.
 /// </summary>
 internal static class ProcessRun
 {
@@ -38,6 +48,9 @@ internal static class ProcessRun
     {
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
+        psi.Environment.TryAdd("MSBUILDDISABLENODEREUSE", "1");
+        psi.Environment.TryAdd("DOTNET_CLI_USE_MSBUILD_SERVER", "0");
+        psi.Environment.TryAdd("UseSharedCompilation", "false");
         using Process p = Process.Start(psi)!;
 
         // Started, not awaited: both pipes are draining concurrently from here.
